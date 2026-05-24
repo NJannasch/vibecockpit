@@ -31,7 +31,7 @@ func launch(cfg *config.Config, provName, bin string, args []string, dir string)
 			return fmt.Errorf(
 				"could not find %q in PATH.\n\n"+
 					"Install it with:\n\n  %s\n\n"+
-					"Or set a custom path in Settings → Provider binary paths.", bin, hint)
+					"Or set a custom path in Settings > Provider binary paths", bin, hint)
 		}
 		configPath := config.Path()
 		return fmt.Errorf(

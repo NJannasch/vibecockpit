@@ -47,8 +47,8 @@ func (a *Agy) NewCommand(_ string) (string, []string) {
 }
 
 func (a *Agy) DeleteSession(id string) error {
-	os.Remove(filepath.Join(a.baseDir, "conversations", id+".pb"))
-	os.RemoveAll(filepath.Join(a.baseDir, "brain", id))
+	_ = os.Remove(filepath.Join(a.baseDir, "conversations", id+".pb"))
+	_ = os.RemoveAll(filepath.Join(a.baseDir, "brain", id))
 	return nil
 }
 
@@ -327,6 +327,7 @@ func loadProjectName(brainDir string) string {
 	return ""
 }
 
+//nolint:gosec // paths are extracted from local brain files, not external input
 func extractPathFromBrain(brainDir string) string {
 	files := []string{"walkthrough.md", "implementation_plan.md", "task.md"}
 	if entries, err := os.ReadDir(brainDir); err == nil {

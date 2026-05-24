@@ -78,13 +78,13 @@ func extractJSONLMessages(path string) ([]Message, error) {
 	first := scanner.Bytes()
 
 	if bytes.Contains(first, []byte(`"source"`)) && bytes.Contains(first, []byte(`"step_index"`)) {
-		return extractAgyMessages(first, scanner)
+		return extractAgyMessages(first, scanner), nil
 	}
 
-	return extractClaudeMessages(first, scanner)
+	return extractClaudeMessages(first, scanner), nil
 }
 
-func extractClaudeMessages(firstLine []byte, scanner *bufio.Scanner) ([]Message, error) {
+func extractClaudeMessages(firstLine []byte, scanner *bufio.Scanner) []Message {
 	var msgs []Message
 	idx := 0
 
@@ -131,12 +131,12 @@ func extractClaudeMessages(firstLine []byte, scanner *bufio.Scanner) ([]Message,
 	for scanner.Scan() {
 		process(scanner.Bytes())
 	}
-	return msgs, nil
+	return msgs
 }
 
 // extractAgyMessages handles the agy/Antigravity CLI transcript format.
 // Each line has source (USER_EXPLICIT, MODEL, SYSTEM), type, and content.
-func extractAgyMessages(firstLine []byte, scanner *bufio.Scanner) ([]Message, error) {
+func extractAgyMessages(firstLine []byte, scanner *bufio.Scanner) []Message {
 	var msgs []Message
 	idx := 0
 
@@ -196,7 +196,7 @@ func extractAgyMessages(firstLine []byte, scanner *bufio.Scanner) ([]Message, er
 	for scanner.Scan() {
 		process(scanner.Bytes())
 	}
-	return msgs, nil
+	return msgs
 }
 
 // decodeContent handles both shapes Claude uses for message.content:
