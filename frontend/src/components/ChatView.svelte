@@ -22,7 +22,7 @@
     try {
       const r = await fetch("/api/tools");
       if (r.ok) runnableTools = await r.json();
-    } catch {}
+    } catch { /* ignored */ }
   }
 
   async function loadSessionData() {
