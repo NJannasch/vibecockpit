@@ -159,6 +159,10 @@ code{
 
 /* ─── App layout ─── */
 .app-content{margin-left:200px;min-height:100vh}
+.broadcast-banner{background:var(--primary);color:#fff;padding:.5rem 1rem;font-size:.85rem;display:flex;justify-content:space-between;align-items:center}
+.broadcast-dismiss{background:none;border:none;color:#fff;cursor:pointer;font-size:1rem;padding:0 .25rem;opacity:.7}
+.broadcast-dismiss:hover{opacity:1}
+.broadcast-force{background:var(--danger,#dc2626)}
 
 /* ─── Page bar (consistent header across pages) ─── */
 .page-bar{

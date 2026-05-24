@@ -810,6 +810,14 @@
   </div>
 </aside>
 <div class="app-content">
+{#if versionInfo?.message && (versionInfo.messageForce || localStorage.getItem('vc_dismissed_msg') !== versionInfo.message)}
+  <div class="broadcast-banner" class:broadcast-force={versionInfo.messageForce}>
+    <span>{versionInfo.message}</span>
+    {#if !versionInfo.messageForce}
+      <button class="broadcast-dismiss" onclick={() => { localStorage.setItem('vc_dismissed_msg', versionInfo.message); versionInfo = { ...versionInfo, message: '' }; }}>&#x2715;</button>
+    {/if}
+  </div>
+{/if}
 {#if !lastScanned && scanning}
   <main>
     <div style="max-width:800px;margin:3rem auto;padding:0 1rem">
