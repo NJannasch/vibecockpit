@@ -21,6 +21,14 @@
   let allModels = $state([]);
   let knownProjects = $state([]);
   let customProject = $state(false);
+  let runnableTools = $state([]);
+
+  async function loadTools() {
+    try {
+      const r = await fetch("/api/tools");
+      if (r.ok) runnableTools = await r.json();
+    } catch { /* ignored */ }
+  }
 
   async function loadSessionData() {
     try {
@@ -94,6 +102,7 @@
 
   load();
   loadSessionData();
+  loadTools();
   loadBoards();
   let pollInterval = setInterval(load, 10000);
 
@@ -342,10 +351,12 @@
         <div class="form-group">
           <label for="job-tool">Tool</label>
           <select id="job-tool" bind:value={form.tool} onchange={() => { form.model = ''; }}>
-            <option value="claude">Claude</option>
-            <option value="codex">Codex</option>
-            <option value="gemini">Gemini</option>
-            <option value="opencode">OpenCode</option>
+            {#each runnableTools.filter(t => t.installed) as t (t.id)}
+              <option value={t.id}>{t.name}</option>
+            {/each}
+            {#if !runnableTools.length}
+              <option value="claude">Claude</option>
+            {/if}
           </select>
         </div>
         <div class="form-group">

@@ -204,6 +204,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("PUT /api/config", s.handlePutConfig)
 	mux.HandleFunc("GET /api/costs", s.handleCosts)
 	mux.HandleFunc("GET /api/inventory", s.handleInventory)
+	mux.HandleFunc("GET /api/tools", s.handleTools)
 	mux.HandleFunc("GET /api/stats", s.handleStats)
 	mux.HandleFunc("GET /api/inventory/file", s.handleInventoryFile)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
@@ -846,6 +847,45 @@ func (s *server) handleInventory(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(inv)
+}
+
+func (s *server) handleTools(w http.ResponseWriter, _ *http.Request) {
+	supported := make(map[string]bool)
+	for _, id := range runner.SupportedTools() {
+		supported[id] = true
+	}
+
+	var inv *inventory.Inventory
+	if s.inventoryCache != nil && time.Since(s.inventoryCachedAt) < s.inventoryTTL {
+		inv = s.inventoryCache
+	} else {
+		all := s.sessionCache.getSessions(false)
+		inv = inventory.Scan(all, s.cfg.NewProjectDir)
+		s.inventoryCache = inv
+		s.inventoryCachedAt = time.Now()
+	}
+
+	type toolEntry struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Installed bool   `json:"installed"`
+		Version   string `json:"version,omitempty"`
+	}
+	var tools []toolEntry
+	for _, t := range inv.Tools {
+		if !supported[t.ID] {
+			continue
+		}
+		tools = append(tools, toolEntry{
+			ID:        t.ID,
+			Name:      t.Name,
+			Installed: t.Installed,
+			Version:   t.Version,
+		})
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(tools)
 }
 
 func (s *server) handleInventoryFile(w http.ResponseWriter, r *http.Request) {

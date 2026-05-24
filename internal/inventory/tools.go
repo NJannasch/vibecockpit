@@ -11,12 +11,13 @@ import (
 )
 
 type toolDef struct {
-	ID        string
-	Name      string
-	Binary    string
-	ConfigDir string // relative to home
-	DataDir   string // relative to home
+	ID          string
+	Name        string
+	Binary      string
+	ConfigDir   string // relative to home
+	DataDir     string // relative to home
 	VersionFlag string
+	InstallHint string
 }
 
 var toolDefs = []toolDef{
@@ -24,26 +25,31 @@ var toolDefs = []toolDef{
 		ID: "claude", Name: "Claude Code", Binary: "claude",
 		ConfigDir: ".claude", DataDir: ".claude/projects",
 		VersionFlag: "--version",
+		InstallHint: "npm install -g @anthropic-ai/claude-code",
 	},
 	{
 		ID: "codex", Name: "Codex CLI", Binary: "codex",
 		ConfigDir: ".codex", DataDir: ".codex",
 		VersionFlag: "--version",
+		InstallHint: "npm install -g @openai/codex",
 	},
 	{
 		ID: "copilot", Name: "Copilot CLI", Binary: "github-copilot",
 		ConfigDir: ".copilot", DataDir: ".copilot/session-state",
 		VersionFlag: "--version",
+		InstallHint: "npm install -g @github/copilot",
 	},
 	{
 		ID: "gemini", Name: "Gemini CLI", Binary: "gemini",
 		ConfigDir: ".gemini", DataDir: ".gemini/tmp",
 		VersionFlag: "--version",
+		InstallHint: "npm install -g @google/gemini-cli",
 	},
 	{
 		ID: "opencode", Name: "OpenCode", Binary: "opencode",
 		ConfigDir: ".config/opencode", DataDir: ".local/share/opencode",
 		VersionFlag: "--version",
+		InstallHint: "go install github.com/opencode-ai/opencode@latest",
 	},
 	{
 		ID: "cursor-cli", Name: "Cursor Agent (CLI)", Binary: "agent",
@@ -54,35 +60,48 @@ var toolDefs = []toolDef{
 		ID: "cursor-ide", Name: "Cursor (IDE)", Binary: "cursor",
 		ConfigDir: ".config/Cursor", DataDir: ".config/Cursor/User/globalStorage",
 		VersionFlag: "--version",
+		InstallHint: "Download from cursor.com",
 	},
 	{
 		ID: "antigravity", Name: "Antigravity", Binary: "antigravity",
 		ConfigDir: ".gemini/antigravity", DataDir: ".gemini/antigravity/conversations",
 		VersionFlag: "--version",
+		InstallHint: "Download from developers.google.com/gemini",
+	},
+	{
+		ID: "agy", Name: "Agy CLI", Binary: "agy",
+		ConfigDir: ".gemini/antigravity-cli", DataDir: ".gemini/antigravity-cli/conversations",
+		VersionFlag: "--version",
+		InstallHint: "npm install -g agy",
 	},
 	{
 		ID: "aider", Name: "Aider", Binary: "aider",
 		VersionFlag: "--version",
+		InstallHint: "pip install aider-chat",
 	},
 	{
 		ID: "goose", Name: "Goose", Binary: "goose",
 		ConfigDir: ".config/goose",
 		VersionFlag: "--version",
+		InstallHint: "Download from github.com/block/goose/releases",
 	},
 	{
 		ID: "amp", Name: "Amp", Binary: "amp",
 		ConfigDir: ".config/amp",
 		VersionFlag: "--version",
+		InstallHint: "npm install -g @sourcegraph/amp",
 	},
 	{
 		ID: "devin", Name: "Devin", Binary: "devin",
 		ConfigDir: ".config/devin",
 		VersionFlag: "--version",
+		InstallHint: "Download from devin.ai",
 	},
 	{
 		ID: "amazonq", Name: "Amazon Q Developer", Binary: "q",
 		ConfigDir: ".aws/amazonq",
 		VersionFlag: "--version",
+		InstallHint: "Download from aws.amazon.com/q/developer",
 	},
 	{
 		ID: "continue", Name: "Continue.dev", Binary: "continue",
@@ -91,9 +110,11 @@ var toolDefs = []toolDef{
 	{
 		ID: "windsurf", Name: "Windsurf", Binary: "windsurf",
 		ConfigDir: ".codeium/windsurf",
+		InstallHint: "Download from windsurf.com",
 	},
 	{
 		ID: "trae", Name: "Trae", Binary: "trae",
+		InstallHint: "Download from trae.ai",
 	},
 	{
 		ID: "kilo", Name: "Kilo Code", Binary: "kilo",
@@ -103,6 +124,15 @@ var toolDefs = []toolDef{
 		ID: "qwen", Name: "Qwen Code", Binary: "qwen",
 		ConfigDir: ".qwen",
 	},
+}
+
+func InstallHint(binary string) string {
+	for _, def := range toolDefs {
+		if def.Binary == binary {
+			return def.InstallHint
+		}
+	}
+	return ""
 }
 
 func init() {
@@ -122,8 +152,9 @@ func scanTools() []ToolInfo {
 
 	for _, def := range toolDefs {
 		t := ToolInfo{
-			ID:   def.ID,
-			Name: def.Name,
+			ID:          def.ID,
+			Name:        def.Name,
+			InstallHint: def.InstallHint,
 		}
 
 		if bin, err := exec.LookPath(def.Binary); err == nil {

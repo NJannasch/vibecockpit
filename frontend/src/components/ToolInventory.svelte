@@ -367,6 +367,11 @@
               <span class="tool-name">{tool.name}</span>
               <span class="tool-absent">Not found</span>
             </div>
+            {#if tool.installHint}
+              <div class="tool-detail" style="padding:.3rem .6rem .4rem">
+                <div class="tool-row"><span class="row-label">Install</span><code class="install-hint">{tool.installHint}</code></div>
+              </div>
+            {/if}
           </div>
         {/each}
       </div>

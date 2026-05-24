@@ -23,8 +23,16 @@
   let knownProjects = $state([]);
   let modelsByProvider = $state({});
   let allModels = $state([]);
+  let runnableTools = $state([]);
   let pollTimer;
   let logTimer;
+
+  async function loadTools() {
+    try {
+      const r = await fetch("/api/tools");
+      if (r.ok) runnableTools = await r.json();
+    } catch { /* ignored */ }
+  }
 
   async function loadSessionData() {
     try {
@@ -221,6 +229,7 @@
   onMount(() => {
     loadAgents();
     loadSessionData();
+    loadTools();
     pollTimer = setInterval(() => {
       loadAgents();
       if (selectedAgent?.status === "running") {
@@ -535,10 +544,12 @@
       <div class="qr-field">
         <label for="qr-tool">Tool</label>
         <select id="qr-tool" bind:value={quickForm.tool} onchange={() => { quickForm.model = ''; }}>
-          <option value="claude">Claude</option>
-          <option value="codex">Codex</option>
-          <option value="gemini">Gemini</option>
-          <option value="opencode">OpenCode</option>
+          {#each runnableTools.filter(t => t.installed) as t (t.id)}
+            <option value={t.id}>{t.name}</option>
+          {/each}
+          {#if !runnableTools.length}
+            <option value="claude">Claude</option>
+          {/if}
         </select>
       </div>
       <div class="qr-field">

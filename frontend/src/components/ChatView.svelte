@@ -15,7 +15,15 @@
   let knownProjects = $state([]);
   let modelsByProvider = $state({});
   let allModels = $state([]);
+  let runnableTools = $state([]);
   let messagesEnd = $state();
+
+  async function loadTools() {
+    try {
+      const r = await fetch("/api/tools");
+      if (r.ok) runnableTools = await r.json();
+    } catch { /* ignored */ }
+  }
 
   async function loadSessionData() {
     try {
@@ -180,6 +188,7 @@
   onMount(() => {
     loadChats();
     loadSessionData();
+    loadTools();
   });
 </script>
 
@@ -215,10 +224,12 @@
           <div class="chat-form-field">
             <label for="chat-tool">Tool</label>
             <select id="chat-tool" bind:value={newChatForm.tool} onchange={() => { newChatForm.model = ''; }}>
-              <option value="claude">Claude</option>
-              <option value="codex">Codex</option>
-              <option value="gemini">Gemini</option>
-              <option value="opencode">OpenCode</option>
+              {#each runnableTools.filter(t => t.installed) as t (t.id)}
+                <option value={t.id}>{t.name}</option>
+              {/each}
+              {#if !runnableTools.length}
+                <option value="claude">Claude</option>
+              {/if}
             </select>
           </div>
           <div class="chat-form-field">
@@ -335,10 +346,9 @@
         <div class="chat-input-opts">
           <select class="chat-opt-select" bind:value={msgTool} title="Tool for this message">
             <option value="">{activeChat.tool}</option>
-            <option value="claude">Claude</option>
-            <option value="codex">Codex</option>
-            <option value="gemini">Gemini</option>
-            <option value="opencode">OpenCode</option>
+            {#each runnableTools.filter(t => t.installed && t.id !== activeChat.tool) as t (t.id)}
+              <option value={t.id}>{t.name}</option>
+            {/each}
           </select>
           <select class="chat-opt-select" bind:value={msgModel} title="Model for this message">
             <option value="">{activeChat.model || 'default'}</option>

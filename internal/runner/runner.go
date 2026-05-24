@@ -345,6 +345,12 @@ func toolConfigFor(tool string) toolConfig {
 			mcpFile: ".gemini/settings.json",
 			mcpKey:  "mcpServers",
 		}
+	case "agy":
+		return toolConfig{
+			bin:     "agy",
+			mcpFile: ".gemini/settings.json",
+			mcpKey:  "mcpServers",
+		}
 	case "opencode":
 		return toolConfig{
 			bin:    "opencode",
@@ -378,6 +384,8 @@ func buildArgs(tc toolConfig, model, prompt string) []string {
 			args = append(args, "--model", model)
 		}
 		return args
+	case "agy":
+		return []string{"--dangerously-skip-permissions", "-p", prompt}
 	case "opencode":
 		args := []string{"run"}
 		if model != "" {
@@ -554,6 +562,7 @@ var toolConfigMap = map[string][]string{
 	"claude":   {".mcp.json"},
 	"codex":    {"codex.json", ".codex/config.toml"},
 	"gemini":   {".gemini/settings.json"},
+	"agy":      {".gemini/settings.json"},
 	"opencode": {"opencode.json"},
 	"cursor":   {".cursor/mcp.json"},
 }
@@ -645,6 +654,11 @@ func defaultAllowedTools() []string {
 		"Bash(test *)", "Bash(echo *)", "Bash(mkdir *)", "Bash(cp *)", "Bash(mv *)",
 		"mcp__vibecockpit",
 	}
+}
+
+// SupportedTools returns tool IDs that have explicit non-interactive support.
+func SupportedTools() []string {
+	return []string{"claude", "codex", "gemini", "agy", "opencode"}
 }
 
 // ToolConfigFor exposes toolConfigFor for use by the chat package.

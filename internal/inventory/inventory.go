@@ -3,13 +3,14 @@ package inventory
 import "time"
 
 type ToolInfo struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Installed  bool     `json:"installed"`
-	Version    string   `json:"version,omitempty"`
-	BinaryPath string   `json:"binaryPath,omitempty"`
-	ConfigDir  string   `json:"configDir,omitempty"`
-	DataDir    string   `json:"dataDir,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Installed   bool   `json:"installed"`
+	Version     string `json:"version,omitempty"`
+	BinaryPath  string `json:"binaryPath,omitempty"`
+	ConfigDir   string `json:"configDir,omitempty"`
+	DataDir     string `json:"dataDir,omitempty"`
+	InstallHint string `json:"installHint,omitempty"`
 }
 
 type ModelUsage struct {
