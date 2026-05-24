@@ -23,6 +23,7 @@ import (
 	"vibecockpit/internal/plugin/builtin"
 	"vibecockpit/internal/plugin/remote"
 	"vibecockpit/internal/provider"
+	"vibecockpit/internal/provider/agy"
 	"vibecockpit/internal/provider/antigravity"
 	"vibecockpit/internal/provider/claude"
 	"vibecockpit/internal/provider/claudedesktop"
@@ -228,6 +229,7 @@ func buildRegistry(cfg *config.Config) *plugin.Registry {
 	reg.Register(builtin.New("gemini", "Gemini CLI", "✦", gemini.New(), gemini.New().Available))
 	reg.Register(builtin.New("cursor", "Cursor Agent", "●", cursoragent.New(), cursoragent.Available))
 	reg.Register(builtin.New("antigravity", "Antigravity", "▲", antigravity.New(cfg.NewProjectDir), antigravity.Available))
+	reg.Register(builtin.New("agy", "Agy CLI", "◈", agy.New(cfg.NewProjectDir), agy.Available))
 
 	for i, src := range cfg.RemoteSources {
 		id := fmt.Sprintf("remote-%d", i)

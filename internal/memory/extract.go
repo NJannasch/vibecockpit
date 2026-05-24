@@ -60,7 +60,8 @@ func ExtractMessages(dataPath string) ([]Message, error) {
 
 // extractJSONLMessages handles the Claude Code transcript format. Each
 // line is a JSON object with `type` and `message.content` (string or
-// content blocks).
+// content blocks). It also auto-detects the agy/Antigravity transcript
+// format (keyed on `"source"` + `"step_index"`) and delegates accordingly.
 func extractJSONLMessages(path string) ([]Message, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -68,18 +69,31 @@ func extractJSONLMessages(path string) ([]Message, error) {
 	}
 	defer f.Close()
 
-	var msgs []Message
-	idx := 0
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 1024*1024), 8*1024*1024)
 
-	for scanner.Scan() {
+	if !scanner.Scan() {
+		return nil, nil
+	}
+	first := scanner.Bytes()
+
+	if bytes.Contains(first, []byte(`"source"`)) && bytes.Contains(first, []byte(`"step_index"`)) {
+		return extractAgyMessages(first, scanner)
+	}
+
+	return extractClaudeMessages(first, scanner)
+}
+
+func extractClaudeMessages(firstLine []byte, scanner *bufio.Scanner) ([]Message, error) {
+	var msgs []Message
+	idx := 0
+
+	process := func(line []byte) {
 		if len(msgs) >= MaxMessagesPerSession {
-			break
+			return
 		}
-		line := scanner.Bytes()
 		if !bytes.Contains(line, []byte(`"message"`)) {
-			continue
+			return
 		}
 		var entry struct {
 			Type      string `json:"type"`
@@ -90,14 +104,14 @@ func extractJSONLMessages(path string) ([]Message, error) {
 			} `json:"message"`
 		}
 		if err := json.Unmarshal(line, &entry); err != nil {
-			continue
+			return
 		}
 		if entry.Type != "user" && entry.Type != "assistant" {
-			continue
+			return
 		}
 		text := decodeContent(entry.Message.Content)
 		if text == "" {
-			continue
+			return
 		}
 		if len(text) > MaxMessageBytes {
 			text = text[:MaxMessageBytes]
@@ -111,6 +125,76 @@ func extractJSONLMessages(path string) ([]Message, error) {
 			Content:   text,
 		})
 		idx++
+	}
+
+	process(firstLine)
+	for scanner.Scan() {
+		process(scanner.Bytes())
+	}
+	return msgs, nil
+}
+
+// extractAgyMessages handles the agy/Antigravity CLI transcript format.
+// Each line has source (USER_EXPLICIT, MODEL, SYSTEM), type, and content.
+func extractAgyMessages(firstLine []byte, scanner *bufio.Scanner) ([]Message, error) {
+	var msgs []Message
+	idx := 0
+
+	process := func(line []byte) {
+		if len(msgs) >= MaxMessagesPerSession {
+			return
+		}
+		var entry struct {
+			Source    string `json:"source"`
+			Type     string `json:"type"`
+			Content  string `json:"content"`
+			Thinking string `json:"thinking"`
+			CreatedAt string `json:"created_at"`
+		}
+		if err := json.Unmarshal(line, &entry); err != nil {
+			return
+		}
+		var role, text string
+		switch {
+		case entry.Source == "USER_EXPLICIT" && entry.Type == "USER_INPUT":
+			role = "user"
+			text = entry.Content
+			if i := strings.Index(text, "<USER_REQUEST>"); i >= 0 {
+				text = text[i+len("<USER_REQUEST>"):]
+			}
+			if i := strings.Index(text, "</USER_REQUEST>"); i >= 0 {
+				text = text[:i]
+			}
+		case entry.Source == "MODEL" && entry.Type == "PLANNER_RESPONSE":
+			role = "assistant"
+			text = entry.Content
+			if text == "" {
+				text = entry.Thinking
+			}
+		default:
+			return
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return
+		}
+		if len(text) > MaxMessageBytes {
+			text = text[:MaxMessageBytes]
+		}
+		text = sanitize.Text(text)
+		ts, _ := time.Parse(time.RFC3339, entry.CreatedAt)
+		msgs = append(msgs, Message{
+			Idx:       idx,
+			Role:      role,
+			Timestamp: ts,
+			Content:   text,
+		})
+		idx++
+	}
+
+	process(firstLine)
+	for scanner.Scan() {
+		process(scanner.Bytes())
 	}
 	return msgs, nil
 }

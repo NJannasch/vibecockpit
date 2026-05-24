@@ -1,0 +1,538 @@
+package agy
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"vibecockpit/internal/provider"
+)
+
+type Agy struct {
+	baseDir      string
+	workspaceDir string
+}
+
+func New(workspaceDir string) *Agy {
+	home, _ := os.UserHomeDir()
+	return &Agy{
+		baseDir:      filepath.Join(home, ".gemini", "antigravity-cli"),
+		workspaceDir: workspaceDir,
+	}
+}
+
+func Available() bool {
+	home, _ := os.UserHomeDir()
+	_, err := os.Stat(filepath.Join(home, ".gemini", "antigravity-cli", "conversations"))
+	return err == nil
+}
+
+func (a *Agy) Name() string { return "agy" }
+func (a *Agy) Icon() string { return "◈" }
+
+func (a *Agy) ResumeCommand(s provider.Session) (string, []string) {
+	return "agy", []string{"--conversation", s.ID}
+}
+
+func (a *Agy) NewCommand(_ string) (string, []string) {
+	return "agy", nil
+}
+
+func (a *Agy) DeleteSession(id string) error {
+	os.Remove(filepath.Join(a.baseDir, "conversations", id+".pb"))
+	os.RemoveAll(filepath.Join(a.baseDir, "brain", id))
+	return nil
+}
+
+func (a *Agy) ScanSessions(_ context.Context) ([]provider.Session, error) {
+	model := a.loadModel()
+	history := a.loadHistory()
+	active := scanActivePIDs()
+
+	convDir := filepath.Join(a.baseDir, "conversations")
+	entries, err := os.ReadDir(convDir)
+	if err != nil {
+		return nil, err
+	}
+
+	var sessions []provider.Session
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".pb") {
+			continue
+		}
+		id := strings.TrimSuffix(entry.Name(), ".pb")
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		sessions = append(sessions, a.buildSession(id, info, model, history, active))
+	}
+
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].Modified.After(sessions[j].Modified)
+	})
+	return sessions, nil
+}
+
+type convMeta struct {
+	workspace   string
+	firstPrompt string
+	created     time.Time
+}
+
+type historyEntry struct {
+	Display        string `json:"display"`
+	Timestamp      int64  `json:"timestamp"`
+	Workspace      string `json:"workspace"`
+	ConversationID string `json:"conversationId"`
+}
+
+type transcriptEntry struct {
+	Source    string `json:"source"`
+	Type     string `json:"type"`
+	Content  string `json:"content"`
+	CreatedAt string `json:"created_at"`
+}
+
+type brainMeta struct {
+	Summary   string `json:"summary"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+func (a *Agy) loadModel() string {
+	data, err := os.ReadFile(filepath.Join(a.baseDir, "settings.json"))
+	if err != nil {
+		return "gemini"
+	}
+	var s struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal(data, &s) == nil && s.Model != "" {
+		return s.Model
+	}
+	return "gemini"
+}
+
+func (a *Agy) loadHistory() map[string]*convMeta {
+	result := make(map[string]*convMeta)
+
+	f, err := os.Open(filepath.Join(a.baseDir, "history.jsonl"))
+	if err == nil {
+		defer f.Close()
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 256*1024), 256*1024)
+
+		var pending *historyEntry
+		for scanner.Scan() {
+			var entry historyEntry
+			if json.Unmarshal(scanner.Bytes(), &entry) != nil {
+				continue
+			}
+			if entry.ConversationID == "" {
+				pending = &entry
+				continue
+			}
+			if _, ok := result[entry.ConversationID]; !ok {
+				meta := &convMeta{workspace: entry.Workspace}
+				if pending != nil && pending.Workspace == entry.Workspace {
+					meta.firstPrompt = truncate(pending.Display, 200)
+					meta.created = time.UnixMilli(pending.Timestamp)
+				} else {
+					meta.firstPrompt = truncate(entry.Display, 200)
+					meta.created = time.UnixMilli(entry.Timestamp)
+				}
+				result[entry.ConversationID] = meta
+			}
+			pending = nil
+		}
+	}
+
+	if data, err := os.ReadFile(filepath.Join(a.baseDir, "cache", "last_conversations.json")); err == nil {
+		var lastConvs map[string]string
+		if json.Unmarshal(data, &lastConvs) == nil {
+			for workspace, convID := range lastConvs {
+				if _, ok := result[convID]; !ok {
+					result[convID] = &convMeta{workspace: workspace}
+				}
+			}
+		}
+	}
+
+	return result
+}
+
+func (a *Agy) buildSession(id string, convInfo os.FileInfo, model string, history map[string]*convMeta, active map[string]int) provider.Session {
+	modified := convInfo.ModTime()
+	created := modified
+
+	var projectPath, firstPrompt, summary string
+	var messageCount int
+
+	if meta, ok := history[id]; ok {
+		projectPath = meta.workspace
+		firstPrompt = meta.firstPrompt
+		if !meta.created.IsZero() {
+			created = meta.created
+		}
+	}
+
+	transcriptPath := filepath.Join(a.baseDir, "brain", id, ".system_generated", "logs", "transcript.jsonl")
+	if tc := parseTranscript(transcriptPath); tc != nil {
+		messageCount = tc.messageCount
+		if firstPrompt == "" && tc.firstPrompt != "" {
+			firstPrompt = tc.firstPrompt
+		}
+		if !tc.created.IsZero() && tc.created.Before(created) {
+			created = tc.created
+		}
+	}
+
+	brainDir := filepath.Join(a.baseDir, "brain", id)
+	summary = loadBrainSummary(brainDir)
+
+	if messageCount == 0 {
+		if entries, err := os.ReadDir(brainDir); err == nil {
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), "task.md.resolved.") {
+					messageCount++
+				}
+			}
+		}
+	}
+
+	if projectPath == "" {
+		projectPath = extractPathFromBrain(brainDir)
+	}
+	if projectPath == "" {
+		projectPath = a.fuzzyMatchWorkspace(loadProjectName(brainDir))
+	}
+
+	projectName := filepath.Base(projectPath)
+	if projectPath == "" {
+		projectName = "agy-session"
+	}
+
+	var gitBranch string
+	var isActive bool
+	var activePID int
+
+	if projectPath != "" {
+		gitBranch = detectGitBranch(projectPath)
+	}
+
+	if pid, ok := active[id]; ok {
+		isActive = true
+		activePID = pid
+	}
+
+	dataPath := transcriptPath
+	if _, err := os.Stat(dataPath); err != nil {
+		dataPath = filepath.Join(a.baseDir, "conversations", id+".pb")
+	}
+
+	return provider.Session{
+		ID:           id,
+		Provider:     "agy",
+		ProjectName:  projectName,
+		ProjectPath:  projectPath,
+		Summary:      truncate(summary, 200),
+		FirstPrompt:  firstPrompt,
+		Model:        model,
+		GitBranch:    gitBranch,
+		MessageCount: messageCount,
+		Created:      created,
+		Modified:     modified,
+		IsActive:     isActive,
+		ActivePID:    activePID,
+		DataPath:     dataPath,
+	}
+}
+
+type transcriptInfo struct {
+	messageCount int
+	firstPrompt  string
+	created      time.Time
+}
+
+func parseTranscript(path string) *transcriptInfo {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	info := &transcriptInfo{}
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 256*1024), 256*1024)
+
+	for scanner.Scan() {
+		var entry transcriptEntry
+		if json.Unmarshal(scanner.Bytes(), &entry) != nil {
+			continue
+		}
+		if entry.Source == "USER_EXPLICIT" && entry.Type == "USER_INPUT" {
+			info.messageCount++
+			if info.firstPrompt == "" {
+				content := entry.Content
+				if idx := strings.Index(content, "<USER_REQUEST>"); idx >= 0 {
+					content = content[idx+len("<USER_REQUEST>"):]
+				}
+				if idx := strings.Index(content, "</USER_REQUEST>"); idx >= 0 {
+					content = content[:idx]
+				}
+				info.firstPrompt = truncate(strings.TrimSpace(content), 200)
+			}
+			if info.created.IsZero() && entry.CreatedAt != "" {
+				if t, err := time.Parse(time.RFC3339, entry.CreatedAt); err == nil {
+					info.created = t
+				}
+			}
+		}
+	}
+	return info
+}
+
+func loadBrainSummary(brainDir string) string {
+	for _, name := range []string{"walkthrough.md.metadata.json", "task.md.metadata.json", "implementation_plan.md.metadata.json"} {
+		data, err := os.ReadFile(filepath.Join(brainDir, name))
+		if err != nil {
+			continue
+		}
+		var meta brainMeta
+		if json.Unmarshal(data, &meta) == nil && meta.Summary != "" {
+			return meta.Summary
+		}
+	}
+	return ""
+}
+
+func loadProjectName(brainDir string) string {
+	for _, name := range []string{"walkthrough.md", "task.md"} {
+		data, err := os.ReadFile(filepath.Join(brainDir, name))
+		if err != nil {
+			continue
+		}
+		if title := extractTitle(string(data)); title != "" {
+			return title
+		}
+	}
+	return ""
+}
+
+func extractPathFromBrain(brainDir string) string {
+	files := []string{"walkthrough.md", "implementation_plan.md", "task.md"}
+	if entries, err := os.ReadDir(brainDir); err == nil {
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".resolved") || strings.Contains(e.Name(), ".resolved.") {
+				files = append(files, e.Name())
+			}
+		}
+	}
+
+	for _, name := range files {
+		data, err := os.ReadFile(filepath.Join(brainDir, name))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			idx := strings.Index(line, "/home/")
+			if idx < 0 {
+				idx = strings.Index(line, "/Users/")
+			}
+			if idx < 0 {
+				continue
+			}
+			path := line[idx:]
+			for _, suffix := range []string{")", "]", "`", "\"", "'"} {
+				if i := strings.Index(path, suffix); i > 0 {
+					path = path[:i]
+				}
+			}
+			if strings.Contains(path, "/.gemini/") {
+				continue
+			}
+			dir := filepath.Dir(path)
+			candidate := dir
+			for candidate != "/" && candidate != "." {
+				if _, err := os.Stat(filepath.Join(candidate, ".git")); err == nil {
+					return candidate
+				}
+				candidate = filepath.Dir(candidate)
+			}
+			candidate = dir
+			var found string
+			for candidate != "/" && candidate != "." {
+				if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+					for _, marker := range []string{"package.json", "go.mod", "Cargo.toml", "pyproject.toml", "Makefile"} {
+						if _, err := os.Stat(filepath.Join(candidate, marker)); err == nil {
+							found = candidate
+						}
+					}
+				}
+				candidate = filepath.Dir(candidate)
+			}
+			if found != "" {
+				return found
+			}
+			if info, err := os.Stat(dir); err == nil && info.IsDir() {
+				return dir
+			}
+		}
+	}
+	return ""
+}
+
+func (a *Agy) fuzzyMatchWorkspace(projectName string) string {
+	if projectName == "" || projectName == "agy-session" || a.workspaceDir == "" {
+		return ""
+	}
+
+	keywords := tokenize(projectName)
+	if len(keywords) == 0 {
+		return ""
+	}
+
+	var bestMatch string
+	bestScore := 0
+
+	entries, err := os.ReadDir(a.workspaceDir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		score := matchScore(keywords, tokenize(e.Name()))
+		if score > bestScore {
+			bestScore = score
+			bestMatch = filepath.Join(a.workspaceDir, e.Name())
+		}
+	}
+
+	if bestScore >= 2 || (bestScore == 1 && len(keywords) == 1) {
+		return bestMatch
+	}
+	return ""
+}
+
+func tokenize(s string) []string {
+	s = strings.ToLower(s)
+	for _, c := range []string{"-", "_", ".", "(", ")", ",", ":", "!", "/"} {
+		s = strings.ReplaceAll(s, c, " ")
+	}
+	var tokens []string
+	for _, w := range strings.Fields(s) {
+		if len(w) >= 3 {
+			tokens = append(tokens, w)
+		}
+	}
+	return tokens
+}
+
+func matchScore(projectKeywords, dirTokens []string) int {
+	score := 0
+	for _, kw := range projectKeywords {
+		for _, dt := range dirTokens {
+			if kw == dt {
+				score += 3
+			} else if strings.Contains(dt, kw) || strings.Contains(kw, dt) {
+				score += 2
+			}
+		}
+	}
+	unmatched := len(dirTokens) - len(projectKeywords)
+	if unmatched > 0 && score > 0 {
+		score -= unmatched
+	}
+	return score
+}
+
+func extractTitle(md string) string {
+	for _, line := range strings.SplitN(md, "\n", 5) {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "# ") {
+			title := strings.TrimPrefix(line, "# ")
+			for _, suffix := range []string{" - Task Breakdown", " - Task List", " - Implementation Complete", " - Walkthrough", " Walkthrough"} {
+				title = strings.TrimSuffix(title, suffix)
+			}
+			for _, prefix := range []string{"Walkthrough - ", "Walkthrough: "} {
+				title = strings.TrimPrefix(title, prefix)
+			}
+			if len(title) > 100 {
+				title = title[:100]
+			}
+			return title
+		}
+	}
+	return ""
+}
+
+func truncate(s string, max int) string {
+	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+		s = s[:idx]
+	}
+	if len(s) > max {
+		s = s[:max-3] + "..."
+	}
+	return s
+}
+
+func detectGitBranch(dir string) string {
+	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// scanActivePIDs finds running agy processes and maps conversation IDs to PIDs.
+func scanActivePIDs() map[string]int {
+	result := make(map[string]int)
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return result
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if len(name) == 0 || name[0] < '0' || name[0] > '9' {
+			continue
+		}
+		pid, err := strconv.Atoi(name)
+		if err != nil {
+			continue
+		}
+		if err := syscall.Kill(pid, 0); err != nil {
+			continue
+		}
+		data, err := os.ReadFile("/proc/" + name + "/cmdline")
+		if err != nil {
+			continue
+		}
+		args := strings.Split(string(data), "\x00")
+		if len(args) == 0 {
+			continue
+		}
+		base := filepath.Base(args[0])
+		if base != "agy" {
+			continue
+		}
+		for i, arg := range args {
+			if arg == "--conversation" && i+1 < len(args) {
+				result[args[i+1]] = pid
+				break
+			}
+		}
+	}
+	return result
+}

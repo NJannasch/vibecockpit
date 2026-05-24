@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"vibecockpit/internal/config"
+	"vibecockpit/internal/inventory"
 	"vibecockpit/internal/provider"
 )
 
@@ -25,6 +26,13 @@ func LaunchNew(cfg *config.Config, prov provider.Provider, dir string) error {
 func launch(cfg *config.Config, provName, bin string, args []string, dir string) error {
 	binPath := resolveBinary(cfg, provName, bin)
 	if binPath == "" {
+		hint := inventory.InstallHint(bin)
+		if hint != "" {
+			return fmt.Errorf(
+				"could not find %q in PATH.\n\n"+
+					"Install it with:\n\n  %s\n\n"+
+					"Or set a custom path in Settings → Provider binary paths.", bin, hint)
+		}
 		configPath := config.Path()
 		return fmt.Errorf(
 			"could not find %q in PATH. Configure its location in settings:\n\n"+
@@ -104,10 +112,20 @@ func envForLaunch(cfg *config.Config, binPath string) []string {
 	return env
 }
 
+func shellQuote(s string) string {
+	if s == "" {
+		return "''"
+	}
+	if !strings.ContainsAny(s, " \t\n\"'\\$`!#&|;(){}[]<>?*~") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
 func launchTerminal(cfg *config.Config, terminal, binPath string, args []string, dir string) error {
-	fullCmd := binPath
+	fullCmd := shellQuote(binPath)
 	for _, a := range args {
-		fullCmd += " " + a
+		fullCmd += " " + shellQuote(a)
 	}
 
 	var cmd *exec.Cmd
@@ -128,17 +146,17 @@ func launchTerminal(cfg *config.Config, terminal, binPath string, args []string,
 	case "konsole":
 		cmd = exec.Command("konsole", append([]string{"--workdir", dir, "-e"}, append([]string{binPath}, args...)...)...)
 	case "xterm":
-		cmd = exec.Command("xterm", "-e", "cd "+dir+" && "+fullCmd)
+		cmd = exec.Command("xterm", "-e", "cd "+shellQuote(dir)+" && "+fullCmd)
 	case "iterm2":
 		script := fmt.Sprintf(`tell application "iTerm2"
 			create window with default profile command "cd %s && %s"
-		end tell`, dir, fullCmd)
+		end tell`, shellQuote(dir), fullCmd)
 		cmd = exec.Command("osascript", "-e", script)
 	case "terminal.app":
 		script := fmt.Sprintf(`tell application "Terminal"
 			do script "cd %s && %s"
 			activate
-		end tell`, dir, fullCmd)
+		end tell`, shellQuote(dir), fullCmd)
 		cmd = exec.Command("osascript", "-e", script)
 	default:
 		return fmt.Errorf("unsupported terminal: %s", terminal)
@@ -151,21 +169,16 @@ func launchTerminal(cfg *config.Config, terminal, binPath string, args []string,
 }
 
 func launchCustom(_ *config.Config, tmpl, binPath string, args []string, dir string) error {
-	fullCmd := binPath
+	fullCmd := shellQuote(binPath)
 	for _, a := range args {
-		fullCmd += " " + a
+		fullCmd += " " + shellQuote(a)
 	}
 
-	expanded := strings.ReplaceAll(tmpl, "{dir}", dir)
+	expanded := strings.ReplaceAll(tmpl, "{dir}", shellQuote(dir))
 	expanded = strings.ReplaceAll(expanded, "{cmd}", fullCmd)
-	expanded = strings.ReplaceAll(expanded, "{bin}", binPath)
+	expanded = strings.ReplaceAll(expanded, "{bin}", shellQuote(binPath))
 
-	parts := strings.Fields(expanded)
-	if len(parts) == 0 {
-		return fmt.Errorf("empty custom terminal command")
-	}
-
-	cmd := exec.Command(parts[0], parts[1:]...)
+	cmd := exec.Command("sh", "-c", expanded)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Start()
