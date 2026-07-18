@@ -53,6 +53,7 @@ That's it. VibeCockpit auto-detects which tools you have installed and shows all
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✅ | — | ✅ |
 | [Cursor Agent](https://www.cursor.com/) (CLI + IDE) | ✅ | ✅ | — |
 | [Antigravity](https://idx.google.com/) (Google) | ✅ | ✅ | — |
+| [Kimi Code](https://www.kimi.com/) | ✅ | ✅ | ✅ |
 | Custom agents (Hermes, etc.) | via SSH | — | ✅ |
 
 > **Zero config required.** If the tool's data directory exists (`~/.claude`, `~/.codex`, etc.), VibeCockpit finds it.
@@ -172,6 +173,7 @@ VibeCockpit reads session data directly from each tool's local storage. It **nev
 | Cursor Agent (CLI) | `~/.cursor/chats/<hash>/<uuid>/store.db` |
 | Cursor Agent (IDE) | `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | Antigravity | `~/.gemini/antigravity/brain/*/task.md.metadata.json` |
+| Kimi Code | `~/.kimi-code/session_index.jsonl` + `sessions/*/*/agents/main/wire.jsonl` |
 
 > Resuming a Claude Desktop session uses the `claude://resume?session=…` deep link, opening the conversation back in the Claude Desktop app. Sessions deduped across the standalone CLI and the desktop wrapper so each appears once.
 
@@ -196,6 +198,7 @@ VibeCockpit extracts token usage from your session files and estimates costs usi
 | Claude Code | Input, output, cache read/write per message | Exact |
 | OpenCode | Input, output, reasoning, cache per message | Exact |
 | Gemini CLI | Input, output, cached, thoughts per message | Exact |
+| Kimi Code | Input, output, cache read/write per turn | Exact |
 | Codex CLI | Total tokens per session | Estimated (70/30 split) |
 | Copilot CLI | No token data (flat subscription) | N/A |
 | Cursor Agent (CLI) | Estimated from message blob sizes | Estimated |
@@ -296,6 +299,7 @@ internal/
     copilot/          Copilot CLI (YAML + events)
     opencode/         OpenCode (SQLite)
     gemini/           Gemini CLI (JSON)
+    kimi/             Kimi Code (JSONL event log)
   search/             Fuzzy matching + filter parsing
   tui/                Terminal UI (bubbletea)
   web/                HTTP server, embeds Svelte build

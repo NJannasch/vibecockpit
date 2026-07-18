@@ -214,7 +214,9 @@
 
   // ─── Plan Recommendations ───
   // Subscription plans with estimated API-equivalent value (April 2026).
-  // Sources: openai.com, anthropic.com, gemini.google, github.com/features/copilot
+  // Sources: openai.com, anthropic.com, gemini.google, github.com/features/copilot, kimi.com
+  // Note: Kimi estValue mirrors Claude tiers (price points align; Moonshot
+  // publishes no official API-equivalents).
   const plans = {
     claude: [
       { name: "Pro", price: 20, estValue: 300, desc: "~45min Opus or ~5h Sonnet/day" },
@@ -239,6 +241,12 @@
       { name: "Pro", price: 20, estValue: 200, desc: "$20 credit pool, unlimited Auto" },
       { name: "Pro+", price: 60, estValue: 600, desc: "3x Pro credits" },
       { name: "Ultra", price: 200, estValue: 4000, desc: "20x Pro, priority features" },
+    ],
+    kimi: [
+      { name: "Moderato", price: 19, estValue: 300, desc: "Weekly refreshed quotas, multi-device" },
+      { name: "Allegretto", price: 39, estValue: 600, desc: "Ample weekly limits, higher concurrency" },
+      { name: "Allegro", price: 99, estValue: 1500, desc: "Expansive quota, intensive development" },
+      { name: "Vivace", price: 199, estValue: 6000, desc: "Highest weekly quotas" },
     ],
   };
 
@@ -807,6 +815,18 @@
               <tr><td>Pro</td><td>$20/mo</td><td>~$200</td></tr>
               <tr><td>Pro+</td><td>$60/mo</td><td>~$600</td></tr>
               <tr><td>Ultra</td><td>$200/mo</td><td>~$4,000</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pricing-group">
+          <h4>Moonshot (Kimi)</h4>
+          <table class="pricing-table">
+            <thead><tr><th>Plan</th><th>Price</th><th>~Value</th></tr></thead>
+            <tbody>
+              <tr><td>Moderato</td><td>$19/mo</td><td>~$300</td></tr>
+              <tr><td>Allegretto</td><td>$39/mo</td><td>~$600</td></tr>
+              <tr><td>Allegro</td><td>$99/mo</td><td>~$1,500</td></tr>
+              <tr><td>Vivace</td><td>$199/mo</td><td>~$6,000</td></tr>
             </tbody>
           </table>
         </div>
