@@ -75,6 +75,12 @@ var toolDefs = []toolDef{
 		InstallHint: "npm install -g agy",
 	},
 	{
+		ID: "kimi", Name: "Kimi Code", Binary: "kimi",
+		ConfigDir: ".kimi-code", DataDir: ".kimi-code/sessions",
+		VersionFlag: "--version",
+		InstallHint: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+	},
+	{
 		ID: "aider", Name: "Aider", Binary: "aider",
 		VersionFlag: "--version",
 		InstallHint: "pip install aider-chat",

@@ -64,6 +64,11 @@ var pricing = map[string]ModelPrice{
 	"composer-2-fast":       {Input: 2.0, Output: 10.0},
 	"composer-2":            {Input: 3.0, Output: 15.0},
 	"cursor-small":          {Input: 0.5, Output: 2.0},
+
+	// Moonshot AI (OpenRouter, Jul 2026; no separate cache-write price
+	// listed, so cache creation is charged at the plain input rate)
+	"k3":                    {Input: 3.0, Output: 15.0, CacheRead: 0.3, CacheWrite: 3.0},
+	"kimi-k3":               {Input: 3.0, Output: 15.0, CacheRead: 0.3, CacheWrite: 3.0},
 }
 
 // Subscription plans for reference
@@ -82,6 +87,10 @@ var Plans = []PlanInfo{
 	{Name: "Codex Pro", Provider: "OpenAI", Price: 200, Period: "month", Note: "Unlimited Codex CLI"},
 	{Name: "Copilot Individual", Provider: "GitHub", Price: 10, Period: "month", Note: "Flat rate"},
 	{Name: "Gemini Advanced", Provider: "Google", Price: 20, Period: "month", Note: "Includes CLI access"},
+	{Name: "Kimi Moderato", Provider: "Moonshot AI", Price: 19, Period: "month", Note: "Weekly refreshed quotas, multi-device"},
+	{Name: "Kimi Allegretto", Provider: "Moonshot AI", Price: 39, Period: "month", Note: "Ample weekly limits, higher concurrency"},
+	{Name: "Kimi Allegro", Provider: "Moonshot AI", Price: 99, Period: "month", Note: "Expansive quota for intensive development"},
+	{Name: "Kimi Vivace", Provider: "Moonshot AI", Price: 199, Period: "month", Note: "Highest weekly quotas"},
 }
 
 // GetPricingTable returns the full pricing data for display.

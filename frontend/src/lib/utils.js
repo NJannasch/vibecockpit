@@ -10,6 +10,7 @@ export const providerColors = {
   copilot: "#059669",
   cursor: "#f97316",
   antigravity: "#10b981",
+  kimi: "#6366f1",
 };
 
 /**
@@ -24,6 +25,7 @@ export const providerLabels = {
   gemini: "Gemini CLI",
   cursor: "Cursor Agent",
   antigravity: "Antigravity",
+  kimi: "Kimi Code",
 };
 
 /**
@@ -38,6 +40,7 @@ export const providerTypes = {
   gemini: "cli",
   cursor: "cli",
   antigravity: "cli",
+  kimi: "cli",
   hermes: "agent",
 };
 

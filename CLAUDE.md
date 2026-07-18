@@ -42,7 +42,7 @@ internal/
 ├── mcp/         # MCP server (14+ tools: sessions, boards, costs, inventory, search_memory)
 ├── memory/      # FTS5 cross-tool transcript index (search_memory + /api/memory/search)
 ├── web/         # HTTP server, REST API, scan cache, SPA handler
-├── provider/    # Session scanners (claude, claude-desktop, codex, copilot, gemini, opencode, cursor, antigravity)
+├── provider/    # Session scanners (claude, claude-desktop, codex, copilot, gemini, opencode, cursor, antigravity, kimi)
 ├── costs/       # Token pricing, cost estimation, aggregation
 ├── inventory/   # Tool/extension/MCP/config scanning
 ├── audit/       # MCP tool call audit log

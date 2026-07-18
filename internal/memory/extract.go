@@ -60,8 +60,9 @@ func ExtractMessages(dataPath string) ([]Message, error) {
 
 // extractJSONLMessages handles the Claude Code transcript format. Each
 // line is a JSON object with `type` and `message.content` (string or
-// content blocks). It also auto-detects the agy/Antigravity transcript
-// format (keyed on `"source"` + `"step_index"`) and delegates accordingly.
+// content blocks). It also auto-detects two other formats and delegates:
+//   - agy/Antigravity transcripts (keyed on `"source"` + `"step_index"`)
+//   - Kimi Code wire.jsonl logs (keyed on `"type":"metadata"` + `"protocol_version"`)
 func extractJSONLMessages(path string) ([]Message, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -79,6 +80,10 @@ func extractJSONLMessages(path string) ([]Message, error) {
 
 	if bytes.Contains(first, []byte(`"source"`)) && bytes.Contains(first, []byte(`"step_index"`)) {
 		return extractAgyMessages(first, scanner), nil
+	}
+
+	if bytes.Contains(first, []byte(`"type":"metadata"`)) && bytes.Contains(first, []byte(`"protocol_version"`)) {
+		return extractKimiMessages(first, scanner), nil
 	}
 
 	return extractClaudeMessages(first, scanner), nil
@@ -199,7 +204,92 @@ func extractAgyMessages(firstLine []byte, scanner *bufio.Scanner) []Message {
 	return msgs
 }
 
-// decodeContent handles both shapes Claude uses for message.content:
+// extractKimiMessages handles the Kimi Code wire.jsonl event log. User
+// text comes from context.append_message events; assistant replies from
+// context.append_loop_event content.part entries of type "text". Think
+// parts, tool calls/results, prompts (duplicated by append_message) and
+// config/usage records are skipped. Timestamps are epoch milliseconds.
+func extractKimiMessages(firstLine []byte, scanner *bufio.Scanner) []Message {
+	var msgs []Message
+	idx := 0
+
+	msgTag := []byte(`"type":"context.append_message"`)
+	partTag := []byte(`"content.part"`)
+
+	process := func(line []byte) {
+		if len(msgs) >= MaxMessagesPerSession {
+			return
+		}
+		var role, text string
+		var epochMs int64
+		switch {
+		case bytes.Contains(line, msgTag):
+			var e struct {
+				Message struct {
+					Role    string          `json:"role"`
+					Content json.RawMessage `json:"content"`
+				} `json:"message"`
+				Time int64 `json:"time"`
+			}
+			if err := json.Unmarshal(line, &e); err != nil {
+				return
+			}
+			if e.Message.Role != "user" && e.Message.Role != "assistant" {
+				return
+			}
+			role = e.Message.Role
+			text = decodeContent(e.Message.Content)
+			epochMs = e.Time
+		case bytes.Contains(line, partTag):
+			var e struct {
+				Event struct {
+					Type string `json:"type"`
+					Part struct {
+						Type string `json:"type"`
+						Text string `json:"text"`
+					} `json:"part"`
+				} `json:"event"`
+				Time int64 `json:"time"`
+			}
+			if err := json.Unmarshal(line, &e); err != nil {
+				return
+			}
+			if e.Event.Type != "content.part" || e.Event.Part.Type != "text" {
+				return
+			}
+			role = "assistant"
+			text = e.Event.Part.Text
+			epochMs = e.Time
+		default:
+			return
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return
+		}
+		if len(text) > MaxMessageBytes {
+			text = text[:MaxMessageBytes]
+		}
+		text = sanitize.Text(text)
+		var ts time.Time
+		if epochMs != 0 {
+			ts = time.UnixMilli(epochMs).UTC()
+		}
+		msgs = append(msgs, Message{
+			Idx:       idx,
+			Role:      role,
+			Timestamp: ts,
+			Content:   text,
+		})
+		idx++
+	}
+
+	process(firstLine)
+	for scanner.Scan() {
+		process(scanner.Bytes())
+	}
+	return msgs
+}
 //   - a bare string ("hello there")
 //   - an array of content blocks ([{type:"text", text:"..."}, ...])
 // Tool-use, image, and other non-text blocks are skipped.
