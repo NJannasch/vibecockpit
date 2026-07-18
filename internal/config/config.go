@@ -31,6 +31,38 @@ type Config struct {
 
 	GitHubSync []GitHubSyncConfig `yaml:"github_sync,omitempty"`
 	Harness    HarnessConfig      `yaml:"harness,omitempty"`
+	Roles      map[string]RolePreset `yaml:"roles,omitempty"`
+	MCPServers map[string]MCPServerDef `yaml:"mcp_servers,omitempty"`
+}
+
+// RolePreset is a named agent specialization (triage, implement, critic,
+// fixer, ...). A task's Role field references one of these by name;
+// explicit task fields always win over the preset.
+type RolePreset struct {
+	Tool          string   `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Model         string   `yaml:"model,omitempty" json:"model,omitempty"`
+	PromptFile    string   `yaml:"prompt_file,omitempty" json:"promptFile,omitempty"`
+	Prompt        string   `yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	MCP           []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
+	Readonly      bool     `yaml:"readonly,omitempty" json:"readonly,omitempty"`
+	MaxIterations int      `yaml:"max_iterations,omitempty" json:"maxIterations,omitempty"`
+}
+
+// MCPServerDef is a named MCP server that roles/tasks/jobs can inject
+// into the agent's tool config. Exactly one of Command or URL is set.
+type MCPServerDef struct {
+	Command string   `yaml:"command,omitempty" json:"command,omitempty"`
+	Args    []string `yaml:"args,omitempty" json:"args,omitempty"`
+	URL     string   `yaml:"url,omitempty" json:"url,omitempty"`
+}
+
+// DefaultRolePrompts are built-in prompts for the standard roles, used
+// when a role has neither prompt nor prompt_file configured.
+var DefaultRolePrompts = map[string]string{
+	"triage": `You are a triage agent. Analyze the task and improve its definition on the board via the vibecockpit MCP tools: clarify the description (problem, repro, scope) and add concrete acceptance criteria — use "run:" prefixed commands for automatable checks. Do NOT modify any code. Finish by moving the task back to the backlog column.`,
+	"implement": `You are an implementation agent. Complete the task described below end-to-end: explore the codebase, make the changes, and verify them against the acceptance criteria. Commit your work with a descriptive message when done.`,
+	"critic": `You are a code review agent. Review the changes on the current branch (git diff main...HEAD) against the task's acceptance criteria. Look for correctness issues, missing tests, and violations of project conventions. Do NOT modify code — report your verdict. End your response with exactly one line: VERDICT: PASS or VERDICT: FAIL followed by reasoning.`,
+	"fixer": `You are a fixer agent. A previous attempt or CI run failed. Read the task description and the failure context below, then make the minimal changes needed to make all acceptance criteria pass. Commit your fixes when done.`,
 }
 
 // GitHubSyncConfig describes one repo whose issues/PRs are mirrored onto

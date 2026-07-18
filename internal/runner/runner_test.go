@@ -1,12 +1,14 @@
 package runner
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"vibecockpit/internal/board"
+	"vibecockpit/internal/config"
 )
 
 func TestComposePrompt(t *testing.T) {
@@ -21,7 +23,7 @@ func TestComposePrompt(t *testing.T) {
 		Acceptance:  []string{"run: make test", "Login works"},
 	}
 
-	prompt := composePrompt(task, dir, "")
+	prompt := composePrompt(task, dir, "", "")
 
 	if !strings.Contains(prompt, "CLAUDE.md") {
 		t.Error("prompt should mention CLAUDE.md")
@@ -47,7 +49,7 @@ func TestComposePromptNoInstructionFiles(t *testing.T) {
 	dir := t.TempDir()
 	task := &board.Task{ID: "test", Title: "Do something"}
 
-	prompt := composePrompt(task, dir, "")
+	prompt := composePrompt(task, dir, "", "")
 
 	if strings.Contains(prompt, "Read ") && strings.Contains(prompt, " first") {
 		t.Error("prompt should not mention instruction files when none exist")
@@ -82,7 +84,7 @@ func TestToolConfigFor(t *testing.T) {
 
 func TestBuildArgs(t *testing.T) {
 	tc := toolConfigFor("claude")
-	args := buildArgs(tc, "sonnet-4.6", "fix the bug")
+	args := buildArgs(tc, "sonnet-4.6", "fix the bug", false)
 
 	found := false
 	for _, a := range args {
@@ -109,7 +111,7 @@ func TestEnsureMCPConfig(t *testing.T) {
 	dir := t.TempDir()
 	tc := toolConfigFor("claude")
 
-	if err := ensureMCPConfig(dir, tc, nil); err != nil {
+	if err := ensureMCPConfig(dir, tc, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,7 +134,7 @@ func TestEnsureMCPConfigPreservesExisting(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, ".mcp.json"), []byte(existing), 0644)
 
 	tc := toolConfigFor("claude")
-	if err := ensureMCPConfig(dir, tc, nil); err != nil {
+	if err := ensureMCPConfig(dir, tc, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -143,6 +145,117 @@ func TestEnsureMCPConfigPreservesExisting(t *testing.T) {
 	}
 	if !strings.Contains(content, "vibecockpit") {
 		t.Error("should add vibecockpit")
+	}
+}
+
+func TestEnsureMCPConfigInjectsRegistryServers(t *testing.T) {
+	dir := t.TempDir()
+	tc := toolConfigFor("claude")
+	registry := map[string]config.MCPServerDef{
+		"github":  {Command: "gh-mcp", Args: []string{"serve"}},
+		"linear":  {URL: "https://mcp.linear.app"},
+		"unknown": {Command: "unused"},
+	}
+
+	if err := ensureMCPConfig(dir, tc, []string{"github", "linear", "nonexistent"}, registry); err != nil {
+		t.Fatal(err)
+	}
+
+	data, _ := os.ReadFile(filepath.Join(dir, ".mcp.json"))
+	var cfg struct {
+		Servers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Servers["github"]["command"] != "gh-mcp" {
+		t.Errorf("github entry = %v", cfg.Servers["github"])
+	}
+	if cfg.Servers["linear"]["url"] != "https://mcp.linear.app" {
+		t.Errorf("linear entry = %v", cfg.Servers["linear"])
+	}
+	if _, ok := cfg.Servers["nonexistent"]; ok {
+		t.Error("unregistered server should be skipped")
+	}
+	if _, ok := cfg.Servers["unknown"]; ok {
+		t.Error("registry entry not requested should not be injected")
+	}
+}
+
+func TestBuildArgsReadonly(t *testing.T) {
+	claudeArgs := buildArgs(toolConfigFor("claude"), "", "review this", true)
+	joined := ""
+	for _, a := range claudeArgs {
+		joined += a + " "
+	}
+	if contains(claudeArgs, "Edit") || contains(claudeArgs, "Write") {
+		t.Error("readonly claude args should not contain Edit/Write")
+	}
+	if !contains(claudeArgs, "Read") || !contains(claudeArgs, "Bash(gh *)") {
+		t.Error("readonly claude args should contain Read and gh")
+	}
+
+	codexArgs := buildArgs(toolConfigFor("codex"), "", "review this", true)
+	if !contains(codexArgs, "read-only") {
+		t.Error("readonly codex args should contain read-only sandbox")
+	}
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func TestComposePromptWithRoleAndExternalURL(t *testing.T) {
+	dir := t.TempDir()
+	task := &board.Task{
+		ID:          "t1",
+		Title:       "Fix crash",
+		ExternalURL: "https://github.com/o/r/issues/42",
+	}
+
+	prompt := composePrompt(task, dir, "", "You are a critic. Review only.")
+
+	if !strings.HasPrefix(prompt, "You are a critic.") {
+		t.Error("role prompt should come first")
+	}
+	if !strings.Contains(prompt, "https://github.com/o/r/issues/42") {
+		t.Error("prompt should contain external URL")
+	}
+	if !strings.Contains(prompt, "gh") {
+		t.Error("prompt should hint at gh for the external reference")
+	}
+}
+
+func TestResolveRolePrompt(t *testing.T) {
+	// Inline prompt wins.
+	p := resolveRolePrompt("custom", config.RolePreset{Prompt: "inline"})
+	if p != "inline" {
+		t.Errorf("inline prompt: got %q", p)
+	}
+	// Prompt file beats defaults.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "role.md")
+	os.WriteFile(path, []byte("from file\n"), 0644)
+	p = resolveRolePrompt("triage", config.RolePreset{PromptFile: path})
+	if p != "from file" {
+		t.Errorf("file prompt: got %q", p)
+	}
+	// Built-in default as fallback.
+	p = resolveRolePrompt("critic", config.RolePreset{})
+	if !strings.Contains(p, "review agent") {
+		t.Errorf("default prompt: got %q", p)
+	}
+}
+
+func TestMergeMCPNames(t *testing.T) {
+	got := mergeMCPNames([]string{"a", "b"}, []string{"b", "c"})
+	if len(got) != 3 || got[0] != "a" || got[1] != "b" || got[2] != "c" {
+		t.Errorf("mergeMCPNames = %v", got)
 	}
 }
 

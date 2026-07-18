@@ -66,6 +66,31 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		model = b.Defaults.Model
 	}
 
+	// Role preset: fills in anything the task doesn't set explicitly and
+	// contributes the role prompt, extra MCP servers and readonly mode.
+	var rolePrompt string
+	var roleMCP []string
+	readonly := false
+	maxIter := task.MaxIterations
+	if task.Role != "" {
+		if preset, ok := cfg.Roles[task.Role]; ok {
+			if task.Tool == "" && preset.Tool != "" {
+				tool = preset.Tool
+			}
+			if task.Model == "" && preset.Model != "" {
+				model = preset.Model
+			}
+			if maxIter <= 0 && preset.MaxIterations > 0 {
+				maxIter = preset.MaxIterations
+			}
+			rolePrompt = resolveRolePrompt(task.Role, preset)
+			roleMCP = preset.MCP
+			readonly = preset.Readonly
+		} else {
+			fmt.Fprintf(os.Stderr, "Warning: unknown role %q, running without preset\n", task.Role)
+		}
+	}
+
 	projectDir := expandHome(b.Project)
 
 	workDir := projectDir
@@ -80,7 +105,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		defer cleanupWorktree(projectDir, worktreePath, task.ID)
 	}
 
-	prompt := composePrompt(task, workDir, cfg.AgentPrompt)
+	prompt := composePrompt(task, workDir, cfg.AgentPrompt, rolePrompt)
 	tc := toolConfigFor(tool)
 
 	binPath := resolveBin(cfg, tool, tc.bin)
@@ -93,11 +118,11 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		copyToolConfigs(projectDir, workDir, tool, cfg.ToolConfigFiles)
 	}
 
-	if err := ensureMCPConfig(workDir, tc, task.MCP); err != nil {
+	if err := ensureMCPConfig(workDir, tc, mergeMCPNames(task.MCP, roleMCP), cfg.MCPServers); err != nil {
 		return fmt.Errorf("write MCP config: %w", err)
 	}
 
-	args := buildArgs(tc, model, prompt)
+	args := buildArgs(tc, model, prompt, readonly)
 
 	fmt.Printf("Spawning %s on task %q\n", tool, task.ID)
 	fmt.Printf("  Project: %s\n", workDir)
@@ -116,7 +141,6 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		return err
 	}
 
-	maxIter := task.MaxIterations
 	if maxIter <= 0 {
 		maxIter = 1
 	}
@@ -128,7 +152,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		if iter > 1 {
 			fmt.Fprintf(os.Stderr, "\n=== Iteration %d/%d ===\n", iter, maxIter)
 			retryPrompt := prompt + "\n\nPrevious attempt failed acceptance checks:\n" + lastFailOutput + "\nFix the issues and retry."
-			args = buildArgs(tc, model, retryPrompt)
+			args = buildArgs(tc, model, retryPrompt, readonly)
 		}
 
 		task.Iterations = iter
@@ -206,6 +230,7 @@ type DirectTask struct {
 	Tool    string
 	Model   string
 	Project string
+	MCP     []string
 }
 
 // RunDirect runs an agent without a board task — used by the scheduler.
@@ -227,7 +252,7 @@ func RunDirect(cfg *config.Config, opts RunOpts, dt DirectTask) error {
 		prompt = cfg.AgentPrompt + "\n\n" + prompt
 	}
 
-	args := buildArgs(tc, model, prompt)
+	args := buildArgs(tc, model, prompt, false)
 	logPath := filepath.Join(os.TempDir(), fmt.Sprintf("vibecockpit-job-%s.log", opts.TaskID))
 
 	workDir := dt.Project
@@ -236,7 +261,7 @@ func RunDirect(cfg *config.Config, opts RunOpts, dt DirectTask) error {
 	}
 	workDir = expandHome(workDir)
 
-	if err := ensureMCPConfig(workDir, tc, nil); err != nil {
+	if err := ensureMCPConfig(workDir, tc, dt.MCP, cfg.MCPServers); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not write MCP config: %v\n", err)
 	}
 
@@ -292,8 +317,12 @@ const defaultAgentPrompt = `IMPORTANT instructions:
 4. Do NOT commit .mcp.json or other VibeCockpit config files.
 5. Update STATUS.md before exiting.`
 
-func composePrompt(t *board.Task, projectDir, customPrompt string) string {
+func composePrompt(t *board.Task, projectDir, customPrompt, rolePrompt string) string {
 	var parts []string
+
+	if rolePrompt != "" {
+		parts = append(parts, rolePrompt+"\n")
+	}
 
 	var found []string
 	for _, f := range instructionFiles {
@@ -315,6 +344,9 @@ func composePrompt(t *board.Task, projectDir, customPrompt string) string {
 	if t.Description != "" {
 		parts = append(parts, "\n"+t.Description)
 	}
+	if t.ExternalURL != "" {
+		parts = append(parts, "\nExternal reference: "+t.ExternalURL+" — use `gh` to view details and comments.")
+	}
 	if len(t.Acceptance) > 0 {
 		parts = append(parts, "\nAcceptance criteria:")
 		for _, a := range t.Acceptance {
@@ -322,6 +354,34 @@ func composePrompt(t *board.Task, projectDir, customPrompt string) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// resolveRolePrompt returns the prompt text for a role: inline prompt
+// first, then prompt_file, then the built-in default for known roles.
+func resolveRolePrompt(role string, preset config.RolePreset) string {
+	if preset.Prompt != "" {
+		return preset.Prompt
+	}
+	if preset.PromptFile != "" {
+		if data, err := os.ReadFile(expandHome(preset.PromptFile)); err == nil {
+			return strings.TrimSpace(string(data))
+		}
+	}
+	return config.DefaultRolePrompts[role]
+}
+
+// mergeMCPNames concatenates task- and role-level MCP server names,
+// deduplicated, order preserved.
+func mergeMCPNames(taskMCP, roleMCP []string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, n := range append(append([]string{}, taskMCP...), roleMCP...) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func toolConfigFor(tool string) toolConfig {
@@ -362,17 +422,24 @@ func toolConfigFor(tool string) toolConfig {
 	}
 }
 
-func buildArgs(tc toolConfig, model, prompt string) []string {
+func buildArgs(tc toolConfig, model, prompt string, readonly bool) []string {
 	switch tc.bin {
 	case "claude":
 		args := []string{"-p", prompt, "--permission-mode", "dontAsk", "--allowedTools"}
-		args = append(args, defaultAllowedTools()...)
+		if readonly {
+			args = append(args, readonlyAllowedTools()...)
+		} else {
+			args = append(args, defaultAllowedTools()...)
+		}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
 		return args
 	case "codex":
 		args := []string{"exec"}
+		if readonly {
+			args = append(args, "--sandbox", "read-only")
+		}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
@@ -398,7 +465,10 @@ func buildArgs(tc toolConfig, model, prompt string) []string {
 	}
 }
 
-func ensureMCPConfig(projectDir string, tc toolConfig, _ []string) error {
+// ensureMCPConfig writes the tool's MCP config file in projectDir. The
+// built-in vibecockpit server is always present; any additional named
+// servers are resolved against the user's mcp_servers registry.
+func ensureMCPConfig(projectDir string, tc toolConfig, names []string, registry map[string]config.MCPServerDef) error {
 	mcpPath := filepath.Join(projectDir, tc.mcpFile)
 
 	existing := make(map[string]any)
@@ -425,6 +495,21 @@ func ensureMCPConfig(projectDir string, tc toolConfig, _ []string) error {
 		}
 	}
 
+	for _, name := range names {
+		if name == "vibecockpit" {
+			continue
+		}
+		if _, exists := servers[name]; exists {
+			continue
+		}
+		def, ok := registry[name]
+		if !ok {
+			fmt.Fprintf(os.Stderr, "Warning: MCP server %q not in config mcp_servers, skipped\n", name)
+			continue
+		}
+		servers[name] = mcpServerEntry(tc.mcpKey, def)
+	}
+
 	existing[tc.mcpKey] = servers
 
 	data, err := json.MarshalIndent(existing, "", "  ")
@@ -436,6 +521,21 @@ func ensureMCPConfig(projectDir string, tc toolConfig, _ []string) error {
 		return err
 	}
 	return os.WriteFile(mcpPath, append(data, '\n'), 0644)
+}
+
+// mcpServerEntry renders one server definition in the shape the target
+// tool expects (opencode's "mcp" key differs from the common format).
+func mcpServerEntry(mcpKey string, def config.MCPServerDef) map[string]any {
+	if mcpKey == "mcp" {
+		if def.URL != "" {
+			return map[string]any{"type": "remote", "url": def.URL}
+		}
+		return map[string]any{"type": "local", "command": append([]string{def.Command}, def.Args...)}
+	}
+	if def.URL != "" {
+		return map[string]any{"url": def.URL}
+	}
+	return map[string]any{"command": def.Command, "args": def.Args}
 }
 
 func buildEnv(cfg *config.Config, binPath, taskID string) []string {
@@ -656,6 +756,17 @@ func defaultAllowedTools() []string {
 	}
 }
 
+// readonlyAllowedTools is the reduced set for readonly roles (triage,
+// critic): inspection plus gh for comments, no writes.
+func readonlyAllowedTools() []string {
+	return []string{
+		"Read", "Grep", "Glob", "WebFetch", "WebSearch",
+		"Bash(git status)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)",
+		"Bash(gh *)",
+		"mcp__vibecockpit",
+	}
+}
+
 // SupportedTools returns tool IDs that have explicit non-interactive support.
 func SupportedTools() []string {
 	return []string{"claude", "codex", "gemini", "agy", "opencode"}
@@ -682,7 +793,7 @@ func ResolveBin(cfg *config.Config, provName, bin string) string {
 
 // BuildArgs exposes buildArgs for use by the chat package.
 func BuildArgs(tc ToolConfig, model, prompt string) []string {
-	return buildArgs(toolConfig{bin: tc.Bin, mcpFile: tc.MCPFile, mcpKey: tc.MCPKey, permFile: tc.PermFile}, model, prompt)
+	return buildArgs(toolConfig{bin: tc.Bin, mcpFile: tc.MCPFile, mcpKey: tc.MCPKey, permFile: tc.PermFile}, model, prompt, false)
 }
 
 // BuildEnvForChat builds environment variables for chat agent processes.
@@ -692,7 +803,7 @@ func BuildEnvForChat(cfg *config.Config, binPath string) []string {
 
 // EnsureMCPConfigPublic exposes ensureMCPConfig for use by the chat package.
 func EnsureMCPConfigPublic(dir string, tc ToolConfig) error {
-	return ensureMCPConfig(dir, toolConfig{bin: tc.Bin, mcpFile: tc.MCPFile, mcpKey: tc.MCPKey, permFile: tc.PermFile}, nil)
+	return ensureMCPConfig(dir, toolConfig{bin: tc.Bin, mcpFile: tc.MCPFile, mcpKey: tc.MCPKey, permFile: tc.PermFile}, nil, nil)
 }
 
 func truncate(s string, max int) string {

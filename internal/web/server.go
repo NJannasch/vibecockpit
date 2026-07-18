@@ -58,6 +58,7 @@ type server struct {
 	scheduler      *scheduler.Scheduler
 	chatMgr        *chat.Manager
 	ghSync         *harness.GitHubSync
+	dispatcher     *harness.Dispatcher
 	lastSeenAgents map[string]string
 
 	memIndex   *memory.Index   // nil if init failed; search endpoints will return empty
@@ -151,6 +152,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 		scheduler:      sched,
 		chatMgr:        chat.NewManager(cfg),
 		ghSync:         harness.NewGitHubSync(cfg),
+		dispatcher:     harness.NewDispatcher(cfg),
 		lastSeenAgents: make(map[string]string),
 		secretScanner: func() *scanner.Scanner {
 			if cfg.EnableScanner {
@@ -285,6 +287,10 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 
 	sched.Start()
 	s.ghSync.Start()
+	s.dispatcher.Start()
+	if err := harness.EnsureRoleFiles(); err != nil {
+		fmt.Fprintf(os.Stderr, "harness: could not write role prompt files: %v\n", err)
+	}
 
 	fmt.Printf("VibeCockpit web UI: http://%s\n", addr)
 	if opts.Token != "" {

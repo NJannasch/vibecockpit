@@ -173,6 +173,7 @@ func (s *Scheduler) runJob(jobID string) {
 		Tool:    jobCopy.Tool,
 		Model:   jobCopy.Model,
 		Project: jobCopy.Project,
+		MCP:     jobCopy.MCPServers,
 	})
 
 	s.mu.Lock()
