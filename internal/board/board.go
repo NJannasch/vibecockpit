@@ -51,6 +51,12 @@ type Task struct {
 	MaxIterations int      `yaml:"max_iterations,omitempty" json:"maxIterations,omitempty"`
 	Iterations    int      `yaml:"iterations,omitempty" json:"iterations,omitempty"`
 
+	// External sync (e.g. GitHub issue/PR this task mirrors) and role
+	// preset used when dispatched by the harness.
+	ExternalRef string `yaml:"external_ref,omitempty" json:"externalRef,omitempty"`
+	ExternalURL string `yaml:"external_url,omitempty" json:"externalUrl,omitempty"`
+	Role        string `yaml:"role,omitempty" json:"role,omitempty"`
+
 	// Future fields — parsed but not acted on yet
 	MCP          []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 	Instructions []any    `yaml:"instructions,omitempty" json:"instructions,omitempty"`
@@ -151,6 +157,17 @@ func (b *Board) TasksByStatus() map[string][]Task {
 func (b *Board) FindTask(id string) (*Task, int) {
 	for i := range b.Tasks {
 		if b.Tasks[i].ID == id {
+			return &b.Tasks[i], i
+		}
+	}
+	return nil, -1
+}
+
+// FindTaskByExternalRef locates a task synced from an external source
+// (e.g. "github:owner/repo#42").
+func (b *Board) FindTaskByExternalRef(ref string) (*Task, int) {
+	for i := range b.Tasks {
+		if b.Tasks[i].ExternalRef == ref {
 			return &b.Tasks[i], i
 		}
 	}

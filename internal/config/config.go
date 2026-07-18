@@ -28,6 +28,25 @@ type Config struct {
 	EnableScanner   bool                      `yaml:"enable_scanner,omitempty"`
 	ScanSkipRules   []string                  `yaml:"scan_skip_rules,omitempty"`
 	ScanExtraHints  []string                  `yaml:"scan_extra_hints,omitempty"`
+
+	GitHubSync []GitHubSyncConfig `yaml:"github_sync,omitempty"`
+	Harness    HarnessConfig      `yaml:"harness,omitempty"`
+}
+
+// GitHubSyncConfig describes one repo whose issues/PRs are mirrored onto
+// a board by the harness poller.
+type GitHubSyncConfig struct {
+	Repo            string `yaml:"repo" json:"repo"`                             // owner/name
+	Board           string `yaml:"board" json:"board"`                           // target board name
+	Label           string `yaml:"label,omitempty" json:"label,omitempty"`       // only sync issues with this label
+	IntervalMinutes int    `yaml:"interval_minutes,omitempty" json:"intervalMinutes,omitempty"`
+	AutoDispatch    bool   `yaml:"auto_dispatch,omitempty" json:"autoDispatch,omitempty"`
+}
+
+// HarnessConfig holds limits for the auto-dispatch loop.
+type HarnessConfig struct {
+	MaxConcurrent int     `yaml:"max_concurrent,omitempty" json:"maxConcurrent,omitempty"`
+	CostCap       float64 `yaml:"cost_cap,omitempty" json:"costCap,omitempty"`
 }
 
 var Models = []string{
