@@ -59,6 +59,7 @@ type server struct {
 	chatMgr        *chat.Manager
 	ghSync         *harness.GitHubSync
 	dispatcher     *harness.Dispatcher
+	webhooks       *harness.WebhookReceiver
 	lastSeenAgents map[string]string
 
 	memIndex   *memory.Index   // nil if init failed; search endpoints will return empty
@@ -153,6 +154,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 		chatMgr:        chat.NewManager(cfg),
 		ghSync:         harness.NewGitHubSync(cfg),
 		dispatcher:     harness.NewDispatcher(cfg),
+		webhooks:       harness.NewWebhookReceiver(cfg),
 		lastSeenAgents: make(map[string]string),
 		secretScanner: func() *scanner.Scanner {
 			if cfg.EnableScanner {
@@ -239,6 +241,8 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("GET /api/agents/{taskId}/diff", s.handleAgentDiff)
 	mux.HandleFunc("POST /api/agents/{taskId}/merge", s.handleAgentMerge)
 	mux.HandleFunc("POST /api/agents/run", s.handleQuickRun)
+	mux.HandleFunc("POST /api/webhooks/{name}", s.handleWebhook)
+	mux.HandleFunc("GET /api/webhooks", s.handleWebhookDeliveries)
 	mux.HandleFunc("GET /api/notifications", s.handleNotifications)
 	mux.HandleFunc("GET /api/chats", s.handleListChats)
 	mux.HandleFunc("POST /api/chats", s.handleCreateChat)
@@ -1865,6 +1869,25 @@ func (s *server) handleQuickRun(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "spawned", "taskId": taskID})
+}
+
+// -- Webhook handlers --
+
+// handleWebhook receives inbound webhooks (POST /api/webhooks/{name})
+// declared in config. This path is exempt from bearer auth — senders
+// authenticate via the per-endpoint HMAC signature instead.
+func (s *server) handleWebhook(w http.ResponseWriter, r *http.Request) {
+	status, detail := s.webhooks.Handle(r.PathValue("name"), r)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"detail": detail})
+}
+
+// handleWebhookDeliveries lists recent webhook deliveries (newest first)
+// so users can debug their GitHub webhook configuration.
+func (s *server) handleWebhookDeliveries(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s.webhooks.Deliveries())
 }
 
 // -- Scheduled Jobs handlers --

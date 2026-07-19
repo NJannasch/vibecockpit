@@ -33,8 +33,16 @@ func isLoopbackBind(addr string) bool {
 // If token is empty AND the request isn't loopback we 401 — the
 // startup check in Start() refuses to bind to a non-loopback address
 // without a token, so this is defensive.
+//
+// Exception: POST /api/webhooks/* is exempt. External senders (GitHub)
+// cannot know our bearer token; those endpoints authenticate via their
+// own per-endpoint HMAC signature instead (webhooks: in config).
 func bearerAuthMiddleware(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/webhooks/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if isLoopbackRequest(r) {
 			next.ServeHTTP(w, r)
 			return

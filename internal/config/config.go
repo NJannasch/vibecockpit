@@ -30,6 +30,7 @@ type Config struct {
 	ScanExtraHints  []string                  `yaml:"scan_extra_hints,omitempty"`
 
 	GitHubSync []GitHubSyncConfig `yaml:"github_sync,omitempty"`
+	Webhooks   []WebhookConfig    `yaml:"webhooks,omitempty"`
 	Harness    HarnessConfig      `yaml:"harness,omitempty"`
 	Roles      map[string]RolePreset `yaml:"roles,omitempty"`
 	MCPServers map[string]MCPServerDef `yaml:"mcp_servers,omitempty"`
@@ -79,6 +80,16 @@ type GitHubSyncConfig struct {
 type HarnessConfig struct {
 	MaxConcurrent int     `yaml:"max_concurrent,omitempty" json:"maxConcurrent,omitempty"`
 	CostCap       float64 `yaml:"cost_cap,omitempty" json:"costCap,omitempty"`
+}
+
+// WebhookConfig declares one inbound webhook endpoint, reachable at
+// POST /api/webhooks/{name}. The HMAC secret is read from the
+// environment variable named by SecretEnv (never stored in config).
+type WebhookConfig struct {
+	Name      string `yaml:"name" json:"name"`                             // endpoint slug, e.g. "github"
+	Source    string `yaml:"source" json:"source"`                         // "github" (more sources later)
+	SecretEnv string `yaml:"secret_env,omitempty" json:"secretEnv,omitempty"` // env var holding the HMAC secret
+	Board     string `yaml:"board" json:"board"`                           // target board for created tasks
 }
 
 var Models = []string{
