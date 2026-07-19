@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -230,6 +232,15 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		lastFailOutput = output
 		if iter == maxIter {
 			fmt.Fprintf(os.Stderr, "Max iterations (%d) reached. Moving to review.\n", maxIter)
+		}
+	}
+
+	// Give the board a glancable one-line status: the last meaningful
+	// thing the agent said. Headless runs log to file; interactive runs
+	// have no agent output on disk, so there's nothing to extract.
+	if opts.Headless {
+		if line := lastLogLine(logPath); line != "" {
+			task.Summary = line
 		}
 	}
 
@@ -650,6 +661,42 @@ func appendRunLog(logPath, text string) {
 	}
 	defer func() { _ = f.Close() }()
 	fmt.Fprintln(f, text)
+}
+
+// ansiRe matches terminal escape sequences so status lines extracted
+// from agent output stay readable on the board.
+var ansiRe = regexp.MustCompile("\x1b\\[[0-9;?]*[a-zA-Z]")
+
+// lastLogLine returns the last meaningful line of a run log: ANSI
+// codes stripped, spinner/progress noise (no letters or digits)
+// skipped. Reads at most the trailing 64 KiB. Empty when nothing
+// usable is found.
+func lastLogLine(logPath string) string {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+
+	const tail = 64 << 10
+	var data []byte
+	if st, err := f.Stat(); err == nil && st.Size() > tail {
+		if _, err := f.Seek(-tail, io.SeekEnd); err == nil {
+			data, _ = io.ReadAll(f)
+		}
+	} else {
+		data, _ = io.ReadAll(f)
+	}
+
+	lines := strings.Split(string(data), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(ansiRe.ReplaceAllString(lines[i], ""))
+		if line == "" || !strings.ContainsAny(line, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+			continue
+		}
+		return truncate(line, 200)
+	}
+	return ""
 }
 
 func createWorktree(projectDir, taskID string) (string, error) {
