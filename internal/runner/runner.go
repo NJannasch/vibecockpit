@@ -72,6 +72,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	// contributes the role prompt, extra MCP servers and readonly mode.
 	var rolePrompt string
 	var roleMCP []string
+	var roleEnv []string
 	readonly := false
 	maxIter := task.MaxIterations
 	if task.Role != "" {
@@ -87,6 +88,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 			}
 			rolePrompt = resolveRolePrompt(task.Role, preset)
 			roleMCP = preset.MCP
+			roleEnv = preset.Env
 			readonly = preset.Readonly
 		} else {
 			fmt.Fprintf(os.Stderr, "Warning: unknown role %q, running without preset\n", task.Role)
@@ -115,7 +117,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	// codegen, warm caches. Output goes to the run log; a failure is
 	// handed to the agent as context and seeds the ralph loop's retry.
 	setupPrompt := ""
-	if setupOutput, err := runSetupScript(b, projectDir, workDir, logPath); err != nil {
+	if setupOutput, err := runSetupScript(b, roleEnv, projectDir, workDir, logPath); err != nil {
 		fmt.Fprintf(os.Stderr, "Setup script failed: %v (output in run log)\n", err)
 		lastFailOutput = setupOutput
 		setupPrompt = "\n\nEnvironment setup failed with the following output:\n" + setupOutput +
@@ -174,7 +176,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 
 		cmd := exec.Command(binPath, args...)
 		cmd.Dir = workDir
-		cmd.Env = buildEnv(cfg, binPath, task.ID)
+		cmd.Env = mergeRunEnv(buildEnv(cfg, binPath, task.ID), b, roleEnv, projectDir)
 		var waitErr error
 
 		if opts.Headless {
@@ -608,7 +610,7 @@ var setupTimeout = 10 * time.Minute
 // freshly created worktree doesn't have it committed. Output is
 // appended to the run log; on failure the (truncated) output is
 // returned for prompt context. A missing script is not an error.
-func runSetupScript(b *board.Board, projectDir, workDir, logPath string) (string, error) {
+func runSetupScript(b *board.Board, roleEnv []string, projectDir, workDir, logPath string) (string, error) {
 	script := b.Setup
 	if script == "" {
 		script = ".vibecockpit/setup.sh"
@@ -623,7 +625,8 @@ func runSetupScript(b *board.Board, projectDir, workDir, logPath string) (string
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", path)
 	cmd.Dir = workDir
-	cmd.Env = append(os.Environ(), "VIBECOCKPIT_TASK_DIR="+workDir)
+	env := append(os.Environ(), "VIBECOCKPIT_TASK_DIR="+workDir)
+	cmd.Env = mergeRunEnv(env, b, roleEnv, projectDir)
 	// Killing bash orphans its children, which keep the output pipes
 	// open — WaitDelay bounds how long we block on them.
 	cmd.WaitDelay = 2 * time.Second

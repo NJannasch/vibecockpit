@@ -12,7 +12,7 @@ import (
 
 func TestRunSetupScriptMissing(t *testing.T) {
 	b := &board.Board{}
-	out, err := runSetupScript(b, t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "run.log"))
+	out, err := runSetupScript(b, nil, t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "run.log"))
 	if err != nil || out != "" {
 		t.Errorf("missing script should be a no-op, got out=%q err=%v", out, err)
 	}
@@ -31,7 +31,7 @@ func TestRunSetupScriptSuccess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := runSetupScript(&board.Board{}, project, work, logPath)
+	out, err := runSetupScript(&board.Board{}, nil, project, work, logPath)
 	if err != nil || out != "" {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
@@ -55,7 +55,7 @@ func TestRunSetupScriptBoardOverride(t *testing.T) {
 	}
 	b := &board.Board{Setup: "bootstrap.sh"}
 
-	if _, err := runSetupScript(b, project, work, logPath); err != nil {
+	if _, err := runSetupScript(b, nil, project, work, logPath); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(work, "custom-marker")); err != nil {
@@ -75,7 +75,7 @@ func TestRunSetupScriptFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := runSetupScript(&board.Board{}, project, t.TempDir(), logPath)
+	out, err := runSetupScript(&board.Board{}, nil, project, t.TempDir(), logPath)
 	if err == nil {
 		t.Fatal("expected error for failing script")
 	}
@@ -104,7 +104,7 @@ func TestRunSetupScriptTimeout(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, err := runSetupScript(&board.Board{}, project, t.TempDir(), logPath)
+	_, err := runSetupScript(&board.Board{}, nil, project, t.TempDir(), logPath)
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("err = %v, want timeout", err)
 	}

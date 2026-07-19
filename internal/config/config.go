@@ -45,6 +45,7 @@ type RolePreset struct {
 	PromptFile    string   `yaml:"prompt_file,omitempty" json:"promptFile,omitempty"`
 	Prompt        string   `yaml:"prompt,omitempty" json:"prompt,omitempty"`
 	MCP           []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
+	Env           []string `yaml:"env,omitempty" json:"env,omitempty"` // variable names to pass through
 	Readonly      bool     `yaml:"readonly,omitempty" json:"readonly,omitempty"`
 	MaxIterations int      `yaml:"max_iterations,omitempty" json:"maxIterations,omitempty"`
 }

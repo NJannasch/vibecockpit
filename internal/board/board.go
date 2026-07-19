@@ -27,6 +27,11 @@ type Board struct {
 	// Defaults to .vibecockpit/setup.sh when empty.
 	Setup string `yaml:"setup,omitempty" json:"setup,omitempty"`
 
+	// Env lists variable names passed through from the vibecockpit
+	// process environment into every run on this board. Values come
+	// from the process env or .vibecockpit/env — never from the YAML.
+	Env []string `yaml:"env,omitempty" json:"env,omitempty"`
+
 	// Set by discovery, not stored in YAML
 	FilePath string `yaml:"-" json:"filePath"`
 }
