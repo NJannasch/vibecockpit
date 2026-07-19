@@ -245,6 +245,43 @@ export async function bulkAddTasks(boardName, payload) {
   return res.json();
 }
 
+export async function fetchHarnessStatus() {
+  const res = await fetch("/api/harness/status");
+  if (!res.ok) throw new Error(`Failed to fetch harness status: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchGitHubSync() {
+  const res = await fetch("/api/github-sync");
+  if (!res.ok) throw new Error(`Failed to fetch sync status: ${res.statusText}`);
+  return res.json();
+}
+
+export async function syncGitHubNow() {
+  const res = await fetch("/api/github-sync", { method: "POST" });
+  if (!res.ok) throw new Error(`Failed to trigger sync: ${res.statusText}`);
+  return res.json();
+}
+
+export async function addGitHubRepo(payload) {
+  const res = await fetch("/api/github-sync/repos", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Failed to add repo: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function removeGitHubRepo(repo) {
+  const res = await fetch(`/api/github-sync/repos/${repo}`, { method: "DELETE" });
+  if (!res.ok) throw new Error(`Failed to remove repo: ${res.statusText}`);
+  return res.json();
+}
+
 export async function createJob(job) {
   const res = await fetch("/api/jobs", {
     method: "POST",

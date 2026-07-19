@@ -22,13 +22,14 @@
   import CostsDashboard from "./components/CostsDashboard.svelte";
   import ToolInventory from "./components/ToolInventory.svelte";
   import BoardView from "./components/BoardView.svelte";
+  import HarnessView from "./components/HarnessView.svelte";
   import AgentMonitor from "./components/AgentMonitor.svelte";
   import Scheduler from "./components/Scheduler.svelte";
   import ChatView from "./components/ChatView.svelte";
 
   // ─── Reactive State (Svelte 5 runes) ───
 
-  const validPages = ["dashboard", "planner", "agents", "scheduler", "chat", "sessions", "costs", "inventory", "settings"];
+  const validPages = ["dashboard", "planner", "agents", "harness", "scheduler", "chat", "sessions", "costs", "inventory", "settings"];
   const redirects = { stats: "dashboard", security: "inventory", mcp: "settings", boards: "planner" };
   function pageFromPath() {
     const p = window.location.pathname.replace(/^\/+/, "").split("/")[0];
@@ -750,6 +751,10 @@
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
       <span class="sidebar-label">Agents</span>
     </button>
+    <button class="sidebar-btn" class:active={page === "harness"} onclick={() => navigateTo("harness")} title="Automation: repos, dispatcher, roles, webhooks">
+      <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      <span class="sidebar-label">Harness</span>
+    </button>
     <button class="sidebar-btn" class:active={page === "scheduler"} onclick={() => navigateTo("scheduler")} title="Scheduled agent jobs">
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       <span class="sidebar-label">Scheduler</span>
@@ -1139,6 +1144,14 @@
   </div>
   <main>
     <AgentMonitor onnavigate={navigateTo} />
+  </main>
+{:else if page === "harness"}
+  <div class="page-bar">
+    <h1 class="page-bar-title">Harness</h1>
+    <span class="page-bar-subtitle">Repos, dispatcher, roles & webhooks</span>
+  </div>
+  <main>
+    <HarnessView />
   </main>
 {:else if page === "scheduler"}
   <div class="page-bar">

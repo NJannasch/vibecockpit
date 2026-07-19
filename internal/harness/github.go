@@ -55,14 +55,56 @@ type GitHubSync struct {
 	wg      sync.WaitGroup
 	mu      sync.Mutex // serializes SyncAll passes
 	lastRun map[string]time.Time
+
+	statusMu     sync.Mutex
+	lastErr      map[string]string
+	lastCreated  map[string]int
 }
 
 func NewGitHubSync(cfg *config.Config) *GitHubSync {
 	return &GitHubSync{
-		cfg:     cfg,
-		stopCh:  make(chan struct{}),
-		lastRun: make(map[string]time.Time),
+		cfg:         cfg,
+		stopCh:      make(chan struct{}),
+		lastRun:     make(map[string]time.Time),
+		lastErr:     make(map[string]string),
+		lastCreated: make(map[string]int),
 	}
+}
+
+// RepoStatus is the runtime view of one monitored repo.
+type RepoStatus struct {
+	Repo         string `json:"repo"`
+	Board        string `json:"board"`
+	Label        string `json:"label,omitempty"`
+	IntervalMin  int    `json:"intervalMinutes"`
+	AutoDispatch bool   `json:"autoDispatch"`
+	LastRun      string `json:"lastRun,omitempty"`
+	LastError    string `json:"lastError,omitempty"`
+	LastCreated  int    `json:"lastCreated"`
+}
+
+// Status reports every configured repo with its last sync outcome,
+// so the UI can show what is being monitored and whether it works.
+func (g *GitHubSync) Status() []RepoStatus {
+	out := make([]RepoStatus, 0, len(g.cfg.GitHubSync))
+	g.statusMu.Lock()
+	defer g.statusMu.Unlock()
+	for _, rc := range g.cfg.GitHubSync {
+		st := RepoStatus{
+			Repo:         rc.Repo,
+			Board:        rc.Board,
+			Label:        rc.Label,
+			IntervalMin:  rc.IntervalMinutes,
+			AutoDispatch: rc.AutoDispatch,
+			LastCreated:  g.lastCreated[rc.Repo],
+			LastError:    g.lastErr[rc.Repo],
+		}
+		if t, ok := g.lastRun[rc.Repo]; ok {
+			st.LastRun = t.UTC().Format(time.RFC3339)
+		}
+		out = append(out, st)
+	}
+	return out
 }
 
 // Start launches the polling loop. It is a no-op when no repos are
@@ -126,6 +168,14 @@ func (g *GitHubSync) SyncAll() {
 func (g *GitHubSync) syncRepoLogged(rc config.GitHubSyncConfig) {
 	g.lastRun[rc.Repo] = time.Now()
 	created, err := g.syncRepo(rc)
+	g.statusMu.Lock()
+	if err != nil {
+		g.lastErr[rc.Repo] = err.Error()
+	} else {
+		delete(g.lastErr, rc.Repo)
+		g.lastCreated[rc.Repo] = created
+	}
+	g.statusMu.Unlock()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "harness: sync %s: %v\n", rc.Repo, err)
 		return

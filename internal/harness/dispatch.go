@@ -167,6 +167,30 @@ func (d *Dispatcher) DispatchOnce() {
 }
 
 // monthlySpend sums recorded task costs for the current calendar month.
+// DispatchStatus is the runtime view of the dispatch loop for the UI.
+type DispatchStatus struct {
+	Enabled       bool    `json:"enabled"`
+	MaxConcurrent int     `json:"maxConcurrent"`
+	CostCap       float64 `json:"costCap"`
+	MonthlySpend  float64 `json:"monthlySpend"`
+	ActiveRuns    int     `json:"activeRuns"`
+}
+
+// Status reports the dispatcher configuration and live spend, so the
+// UI can show why tasks are (or aren't) being picked up.
+func (d *Dispatcher) Status() DispatchStatus {
+	st := DispatchStatus{
+		Enabled:       d.cfg.Harness.MaxConcurrent > 0,
+		MaxConcurrent: d.cfg.Harness.MaxConcurrent,
+		CostCap:       d.cfg.Harness.CostCap,
+		ActiveRuns:    len(d.activeFn()),
+	}
+	if boards, err := board.Discover(d.cfg.NewProjectDir); err == nil {
+		st.MonthlySpend = monthlySpend(boards)
+	}
+	return st
+}
+
 func monthlySpend(boards []*board.Board) float64 {
 	now := time.Now()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
