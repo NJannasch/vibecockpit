@@ -22,6 +22,11 @@ type Board struct {
 	Rules      []Rule `yaml:"rules,omitempty" json:"rules,omitempty"`
 	AutoReview bool   `yaml:"auto_review,omitempty" json:"autoReview,omitempty"`
 
+	// Setup is a shell script (path relative to the project root) that
+	// prepares each run's worktree — install deps, codegen, warm caches.
+	// Defaults to .vibecockpit/setup.sh when empty.
+	Setup string `yaml:"setup,omitempty" json:"setup,omitempty"`
+
 	// Set by discovery, not stored in YAML
 	FilePath string `yaml:"-" json:"filePath"`
 }
@@ -85,9 +90,12 @@ type Task struct {
 	Role        string `yaml:"role,omitempty" json:"role,omitempty"`
 
 	// Future fields — parsed but not acted on yet
-	MCP          []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 	Instructions []any    `yaml:"instructions,omitempty" json:"instructions,omitempty"`
 	Skills       []string `yaml:"skills,omitempty" json:"skills,omitempty"`
+
+	// MCP names servers from config mcp_servers: to inject into the
+	// agent's tool config for this run.
+	MCP []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 }
 
 type HistoryEntry struct {

@@ -1,12 +1,14 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"vibecockpit/internal/board"
 	"vibecockpit/internal/config"
@@ -105,7 +107,22 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		defer cleanupWorktree(projectDir, worktreePath, task.ID)
 	}
 
-	prompt := composePrompt(task, workDir, cfg.AgentPrompt, rolePrompt)
+	logPath := filepath.Join(os.TempDir(), fmt.Sprintf("vibecockpit-agent-%s.log", task.ID))
+	var lastFailOutput string
+
+	// Environment setup: the board's setup script (or the conventional
+	// .vibecockpit/setup.sh) prepares the worktree — install deps,
+	// codegen, warm caches. Output goes to the run log; a failure is
+	// handed to the agent as context and seeds the ralph loop's retry.
+	setupPrompt := ""
+	if setupOutput, err := runSetupScript(b, projectDir, workDir, logPath); err != nil {
+		fmt.Fprintf(os.Stderr, "Setup script failed: %v (output in run log)\n", err)
+		lastFailOutput = setupOutput
+		setupPrompt = "\n\nEnvironment setup failed with the following output:\n" + setupOutput +
+			"\nFix the environment first, then complete the task."
+	}
+
+	prompt := composePrompt(task, workDir, cfg.AgentPrompt, rolePrompt) + setupPrompt
 	tc := toolConfigFor(tool)
 
 	binPath := resolveBin(cfg, tool, tc.bin)
@@ -144,9 +161,6 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	if maxIter <= 0 {
 		maxIter = 1
 	}
-
-	logPath := filepath.Join(os.TempDir(), fmt.Sprintf("vibecockpit-agent-%s.log", task.ID))
-	var lastFailOutput string
 
 	for iter := 1; iter <= maxIter; iter++ {
 		if iter > 1 {
@@ -584,6 +598,55 @@ func expandHome(path string) string {
 		return home + path[1:]
 	}
 	return path
+}
+
+// setupTimeout bounds one environment-setup run.
+var setupTimeout = 10 * time.Minute
+
+// runSetupScript executes the board's setup script inside workDir. The
+// script is read from the main project dir, so it works even when the
+// freshly created worktree doesn't have it committed. Output is
+// appended to the run log; on failure the (truncated) output is
+// returned for prompt context. A missing script is not an error.
+func runSetupScript(b *board.Board, projectDir, workDir, logPath string) (string, error) {
+	script := b.Setup
+	if script == "" {
+		script = ".vibecockpit/setup.sh"
+	}
+	path := filepath.Join(projectDir, script)
+	if _, err := os.Stat(path); err != nil {
+		return "", nil
+	}
+
+	appendRunLog(logPath, "=== setup ("+script+") ===")
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", path)
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "VIBECOCKPIT_TASK_DIR="+workDir)
+	// Killing bash orphans its children, which keep the output pipes
+	// open — WaitDelay bounds how long we block on them.
+	cmd.WaitDelay = 2 * time.Second
+	out, runErr := cmd.CombinedOutput()
+	appendRunLog(logPath, string(out))
+
+	truncated := truncate(string(out), 4000)
+	if ctx.Err() == context.DeadlineExceeded {
+		return truncated, fmt.Errorf("setup script %s timed out after %s", script, setupTimeout)
+	}
+	if runErr != nil {
+		return truncated, fmt.Errorf("setup script %s: %w", script, runErr)
+	}
+	return "", nil
+}
+
+func appendRunLog(logPath, text string) {
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	fmt.Fprintln(f, text)
 }
 
 func createWorktree(projectDir, taskID string) (string, error) {
