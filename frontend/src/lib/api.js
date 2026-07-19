@@ -282,6 +282,39 @@ export async function removeGitHubRepo(repo) {
   return res.json();
 }
 
+async function mutateJSON(url, method, payload, failMsg) {
+  const res = await fetch(url, {
+    method,
+    headers: JSON_HEADERS,
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `${failMsg}: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export function updateDispatcher(payload) {
+  return mutateJSON("/api/harness/dispatcher", "PUT", payload, "Failed to update dispatcher");
+}
+
+export function addWebhookConfig(payload) {
+  return mutateJSON("/api/webhooks/configs", "POST", payload, "Failed to add webhook");
+}
+
+export function removeWebhookConfig(name) {
+  return mutateJSON(`/api/webhooks/configs/${encodeURIComponent(name)}`, "DELETE", undefined, "Failed to remove webhook");
+}
+
+export function saveTemplate(name, payload) {
+  return mutateJSON(`/api/templates/${encodeURIComponent(name)}`, "PUT", payload, "Failed to save playbook");
+}
+
+export function deleteTemplate(name) {
+  return mutateJSON(`/api/templates/${encodeURIComponent(name)}`, "DELETE", undefined, "Failed to delete playbook");
+}
+
 export async function createJob(job) {
   const res = await fetch("/api/jobs", {
     method: "POST",

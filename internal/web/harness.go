@@ -4,11 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"sort"
 	"strings"
 
 	"vibecockpit/internal/board"
 	"vibecockpit/internal/config"
 )
+
+// slugRe constrains names that end up as config keys or URL path
+// segments (webhooks, playbooks).
+var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // Harness UI endpoints: make the whole automation layer visible and
 // controllable from the browser — monitored repos, dispatcher state,
@@ -24,13 +30,157 @@ func (s *server) handleHarnessStatus(w http.ResponseWriter, _ *http.Request) {
 	for name, preset := range s.cfg.Roles {
 		roles[name] = preset // configured presets override built-ins
 	}
+	mcpNames := make([]string, 0, len(s.cfg.MCPServers))
+	for name := range s.cfg.MCPServers {
+		mcpNames = append(mcpNames, name)
+	}
+	sort.Strings(mcpNames)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"dispatcher": s.dispatcher.Status(),
 		"roles":      roles,
 		"templates":  s.cfg.Templates,
 		"webhooks":   len(s.cfg.Webhooks),
+		"mcpServers": mcpNames,
 	})
+}
+
+// handleUpdateDispatcher changes the dispatch limits (max_concurrent,
+// cost_cap) from the UI and persists them to config.yaml. The dispatch
+// loop reads them live, so changes take effect on the next tick.
+func (s *server) handleUpdateDispatcher(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		MaxConcurrent int     `json:"maxConcurrent"`
+		CostCap       float64 `json:"costCap"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request", 400)
+		return
+	}
+	if req.MaxConcurrent < 0 || req.MaxConcurrent > 16 {
+		jsonError(w, "maxConcurrent must be between 0 and 16", 400)
+		return
+	}
+	if req.CostCap < 0 {
+		jsonError(w, "costCap must be ≥ 0", 400)
+		return
+	}
+	s.cfg.Harness.MaxConcurrent = req.MaxConcurrent
+	s.cfg.Harness.CostCap = req.CostCap
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(s.dispatcher.Status())
+}
+
+// handleAddWebhook declares a new inbound webhook endpoint from the UI
+// and persists it to config.yaml.
+func (s *server) handleAddWebhook(w http.ResponseWriter, r *http.Request) {
+	var req config.WebhookConfig
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request", 400)
+		return
+	}
+	if !slugRe.MatchString(req.Name) {
+		jsonError(w, "name must be lowercase letters, digits and dashes", 400)
+		return
+	}
+	if req.Source == "" {
+		req.Source = "github"
+	}
+	if req.Source != "github" {
+		jsonError(w, "only source=github is supported right now", 400)
+		return
+	}
+	if req.Board == "" {
+		jsonError(w, "board required", 400)
+		return
+	}
+	boards, _ := s.discoverBoards()
+	if b := board.FindBoard(boards, req.Board); b == nil {
+		jsonError(w, fmt.Sprintf("board %q not found — create it first", req.Board), 400)
+		return
+	}
+	for _, wc := range s.cfg.Webhooks {
+		if wc.Name == req.Name {
+			jsonError(w, "webhook name already in use", 409)
+			return
+		}
+	}
+	s.cfg.Webhooks = append(s.cfg.Webhooks, req)
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(req)
+}
+
+// handleDeleteWebhook removes an inbound webhook endpoint.
+func (s *server) handleDeleteWebhook(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	found := false
+	kept := s.cfg.Webhooks[:0]
+	for _, wc := range s.cfg.Webhooks {
+		if wc.Name == name {
+			found = true
+			continue
+		}
+		kept = append(kept, wc)
+	}
+	if !found {
+		jsonError(w, "webhook not found", 404)
+		return
+	}
+	s.cfg.Webhooks = kept
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "removed", "name": name})
+}
+
+// handleSaveTemplate creates or updates a playbook from the UI.
+func (s *server) handleSaveTemplate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !slugRe.MatchString(name) {
+		jsonError(w, "name must be lowercase letters, digits and dashes", 400)
+		return
+	}
+	var req config.TaskTemplate
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request", 400)
+		return
+	}
+	if s.cfg.Templates == nil {
+		s.cfg.Templates = map[string]config.TaskTemplate{}
+	}
+	s.cfg.Templates[name] = req
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{name: req})
+}
+
+// handleDeleteTemplate removes a playbook.
+func (s *server) handleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if _, ok := s.cfg.Templates[name]; !ok {
+		jsonError(w, "template not found", 404)
+		return
+	}
+	delete(s.cfg.Templates, name)
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "removed", "name": name})
 }
 
 // handleGitHubSyncStatus lists every monitored repo with its last sync
