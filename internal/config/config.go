@@ -33,6 +33,7 @@ type Config struct {
 	Webhooks   []WebhookConfig    `yaml:"webhooks,omitempty"`
 	Harness    HarnessConfig      `yaml:"harness,omitempty"`
 	Roles      map[string]RolePreset `yaml:"roles,omitempty"`
+	Templates  map[string]TaskTemplate `yaml:"templates,omitempty"`
 	MCPServers map[string]MCPServerDef `yaml:"mcp_servers,omitempty"`
 }
 
@@ -48,6 +49,19 @@ type RolePreset struct {
 	Env           []string `yaml:"env,omitempty" json:"env,omitempty"` // variable names to pass through
 	Readonly      bool     `yaml:"readonly,omitempty" json:"readonly,omitempty"`
 	MaxIterations int      `yaml:"max_iterations,omitempty" json:"maxIterations,omitempty"`
+}
+
+// TaskTemplate is a named playbook: pre-fills a new task's role, tool,
+// model, priority, description prompt and acceptance criteria. Applied
+// at creation time; explicit values always win over the template.
+type TaskTemplate struct {
+	Role        string   `yaml:"role,omitempty" json:"role,omitempty"`
+	Tool        string   `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Model       string   `yaml:"model,omitempty" json:"model,omitempty"`
+	Priority    string   `yaml:"priority,omitempty" json:"priority,omitempty"`
+	Description string   `yaml:"description,omitempty" json:"description,omitempty"` // prompt prefix
+	Acceptance  []string `yaml:"acceptance,omitempty" json:"acceptance,omitempty"`
+	MCP         []string `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 }
 
 // MCPServerDef is a named MCP server that roles/tasks/jobs can inject

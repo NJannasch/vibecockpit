@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -229,6 +230,8 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("GET /api/boards/{name}", s.handleGetBoard)
 	mux.HandleFunc("POST /api/boards", s.handleCreateBoard)
 	mux.HandleFunc("POST /api/boards/{name}/tasks", s.handleAddTask)
+	mux.HandleFunc("POST /api/boards/{name}/tasks/bulk", s.handleBulkAddTasks)
+	mux.HandleFunc("GET /api/templates", s.handleTemplates)
 	mux.HandleFunc("PUT /api/boards/{name}/tasks/{id}", s.handleUpdateTask)
 	mux.HandleFunc("POST /api/boards/{name}/tasks/{id}/move", s.handleMoveTaskToBoard)
 	mux.HandleFunc("DELETE /api/boards/{name}", s.handleDeleteBoard)
@@ -1408,11 +1411,14 @@ func (s *server) handleCreateBoard(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
-		Title       string `json:"title"`
-		Priority    string `json:"priority"`
-		Description string `json:"description"`
-		Tool        string `json:"tool"`
-		Model       string `json:"model"`
+		Title       string   `json:"title"`
+		Priority    string   `json:"priority"`
+		Description string   `json:"description"`
+		Tool        string   `json:"tool"`
+		Model       string   `json:"model"`
+		Role        string   `json:"role"`
+		Template    string   `json:"template"`
+		Acceptance  []string `json:"acceptance"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Title == "" {
 		jsonError(w, "title required", 400)
@@ -1424,10 +1430,20 @@ func (s *server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "board not found", 404)
 		return
 	}
+	tmpl, err := s.templateByName(req.Template)
+	if err != nil {
+		jsonError(w, err.Error(), 400)
+		return
+	}
 	b.AddTask(req.Title, req.Priority, req.Description)
 	task := &b.Tasks[len(b.Tasks)-1]
 	task.Tool = req.Tool
 	task.Model = req.Model
+	task.Role = req.Role
+	task.Acceptance = req.Acceptance
+	if tmpl != nil {
+		harness.ApplyTemplate(task, *tmpl)
+	}
 	task.CreatedBy = "human"
 	if err := b.Save(); err != nil {
 		jsonError(w, err.Error(), 500)
@@ -1435,6 +1451,107 @@ func (s *server) handleAddTask(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(task)
+}
+
+// templateByName resolves a playbook name from config. An empty name is
+// valid (no template); an unknown one is a client error.
+func (s *server) templateByName(name string) (*config.TaskTemplate, error) {
+	if name == "" {
+		return nil, nil
+	}
+	tmpl, ok := s.cfg.Templates[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown template %q", name)
+	}
+	return &tmpl, nil
+}
+
+// handleBulkAddTasks creates many tasks at once — e.g. one per module
+// for an overnight test-coverage run. All tasks share the request's
+// role/tool/model/priority/template and are optionally claimed right
+// away so the dispatcher picks them up.
+func (s *server) handleBulkAddTasks(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req struct {
+		Titles   []string `json:"titles"`
+		Template string   `json:"template"`
+		Role     string   `json:"role"`
+		Tool     string   `json:"tool"`
+		Model    string   `json:"model"`
+		Priority string   `json:"priority"`
+		Claim    bool     `json:"claim"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Titles) == 0 {
+		jsonError(w, "titles required", 400)
+		return
+	}
+	if len(req.Titles) > 100 {
+		jsonError(w, "too many titles (max 100)", 400)
+		return
+	}
+	boards, _ := s.discoverBoards()
+	b := board.FindBoard(boards, name)
+	if b == nil {
+		jsonError(w, "board not found", 404)
+		return
+	}
+	tmpl, err := s.templateByName(req.Template)
+	if err != nil {
+		jsonError(w, err.Error(), 400)
+		return
+	}
+
+	created := make([]*board.Task, 0, len(req.Titles))
+	for _, title := range req.Titles {
+		title = strings.TrimSpace(title)
+		if title == "" {
+			continue
+		}
+		b.AddTask(title, req.Priority, "")
+		task := &b.Tasks[len(b.Tasks)-1]
+		task.Tool = req.Tool
+		task.Model = req.Model
+		task.Role = req.Role
+		if tmpl != nil {
+			harness.ApplyTemplate(task, *tmpl)
+		}
+		task.CreatedBy = "human"
+		if req.Claim {
+			_ = b.MoveTaskBy(task.ID, "claimed", "human")
+		}
+		created = append(created, task)
+	}
+	if err := b.Save(); err != nil {
+		jsonError(w, err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(created)
+}
+
+// handleTemplates exposes the configured playbooks and role names so
+// the UI can offer them when creating tasks.
+func (s *server) handleTemplates(w http.ResponseWriter, _ *http.Request) {
+	roles := make([]string, 0, len(s.cfg.Roles)+4)
+	seen := map[string]bool{}
+	for name := range s.cfg.Roles {
+		seen[name] = true
+		roles = append(roles, name)
+	}
+	for _, name := range []string{"triage", "implement", "critic", "fixer"} {
+		if !seen[name] {
+			roles = append(roles, name)
+		}
+	}
+	sort.Strings(roles)
+	if s.cfg.Templates == nil {
+		s.cfg.Templates = map[string]config.TaskTemplate{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{
+		"templates": s.cfg.Templates,
+		"roles":     roles,
+	})
 }
 
 func (s *server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {

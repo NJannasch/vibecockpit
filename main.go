@@ -388,7 +388,7 @@ func runBoard(cfg *config.Config, args []string) {
 
 	case "add":
 		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: vibecockpit board add <board-name> --title \"...\" [--priority high] [--description \"...\"]")
+			fmt.Fprintln(os.Stderr, "Usage: vibecockpit board add <board-name> --title \"...\" [--priority high] [--description \"...\"] [--template name]")
 			os.Exit(1)
 		}
 		boards, _ := board.Discover(cfg.NewProjectDir)
@@ -397,7 +397,7 @@ func runBoard(cfg *config.Config, args []string) {
 			fmt.Fprintf(os.Stderr, "Board %q not found\n", args[1])
 			os.Exit(1)
 		}
-		var title, priority, description string
+		var title, priority, description, template string
 		for i := 2; i < len(args)-1; i++ {
 			switch args[i] {
 			case "--title":
@@ -406,6 +406,8 @@ func runBoard(cfg *config.Config, args []string) {
 				priority = args[i+1]
 			case "--description":
 				description = args[i+1]
+			case "--template":
+				template = args[i+1]
 			}
 		}
 		if title == "" {
@@ -413,6 +415,15 @@ func runBoard(cfg *config.Config, args []string) {
 			os.Exit(1)
 		}
 		task := b.AddTask(title, priority, description)
+		if template != "" {
+			tmpl, ok := cfg.Templates[template]
+			if !ok {
+				fmt.Fprintf(os.Stderr, "Error: unknown template %q\n", template)
+				os.Exit(1)
+			}
+			got, _ := b.FindTask(task.ID)
+			harness.ApplyTemplate(got, tmpl)
+		}
 		if err := b.Save(); err != nil {
 			fmt.Fprintf(os.Stderr, "Error saving: %v\n", err)
 			os.Exit(1)
