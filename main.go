@@ -15,6 +15,7 @@ import (
 	"vibecockpit/internal/runner"
 	"vibecockpit/internal/costs"
 	"vibecockpit/internal/demo"
+	"vibecockpit/internal/harness"
 	"vibecockpit/internal/install"
 	"vibecockpit/internal/launcher"
 	mcpserver "vibecockpit/internal/mcp"
@@ -462,6 +463,7 @@ func runTask(cfg *config.Config, args []string) {
 			opts.Isolation = args[i+1]
 		}
 	}
+	harness.RegisterHooks(cfg)
 	if err := runner.Run(cfg, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)

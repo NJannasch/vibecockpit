@@ -17,9 +17,36 @@ type Board struct {
 	Columns  []string     `yaml:"columns,omitempty" json:"columns"`
 	Tasks    []Task       `yaml:"tasks,omitempty" json:"tasks"`
 
+	// Automation: transition rules evaluated by the harness, and flags
+	// the rule conditions can reference.
+	Rules      []Rule `yaml:"rules,omitempty" json:"rules,omitempty"`
+	AutoReview bool   `yaml:"auto_review,omitempty" json:"autoReview,omitempty"`
+
 	// Set by discovery, not stored in YAML
 	FilePath string `yaml:"-" json:"filePath"`
 }
+
+// Rule is one board-level transition rule: when event `On` fires and
+// condition `If` holds, apply action `Then`.
+type Rule struct {
+	On   string     `yaml:"on" json:"on"`
+	If   string     `yaml:"if,omitempty" json:"if,omitempty"`
+	Then RuleAction `yaml:"then" json:"then"`
+}
+
+// RuleAction describes what a fired rule does. Fields are independent
+// and applied in order: set_role, comment, create_task, move, webhook_out.
+type RuleAction struct {
+	Move       string `yaml:"move,omitempty" json:"move,omitempty"`
+	SetRole    string `yaml:"set_role,omitempty" json:"setRole,omitempty"`
+	Comment    string `yaml:"comment,omitempty" json:"comment,omitempty"`
+	CreateTask string `yaml:"create_task,omitempty" json:"createTask,omitempty"`
+	WebhookOut string `yaml:"webhook_out,omitempty" json:"webhookOut,omitempty"`
+}
+
+// OnMove is called after every task status change (before Save). The
+// harness registers its rule engine here; nil means no automation.
+var OnMove func(b *Board, t *Task, from, to string)
 
 type TaskDefaults struct {
 	Tool  string `yaml:"tool,omitempty" json:"tool,omitempty"`
@@ -266,6 +293,9 @@ func (b *Board) MoveTaskBy(taskID, newStatus, by string) error {
 		t.Started = time.Now().UTC().Format(time.RFC3339)
 	}
 	t.RecordHistory("status", by, oldStatus+" → "+newStatus)
+	if OnMove != nil {
+		OnMove(b, t, oldStatus, newStatus)
+	}
 	return nil
 }
 

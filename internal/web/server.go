@@ -288,6 +288,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	sched.Start()
 	s.ghSync.Start()
 	s.dispatcher.Start()
+	harness.RegisterHooks(s.cfg)
 	if err := harness.EnsureRoleFiles(); err != nil {
 		fmt.Fprintf(os.Stderr, "harness: could not write role prompt files: %v\n", err)
 	}
