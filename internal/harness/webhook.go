@@ -190,6 +190,19 @@ type ghIssueCommentEvent struct {
 	Repo ghEventRepo `json:"repository"`
 }
 
+// ghPRReviewCommentEvent covers pull_request_review_comment: the PR
+// arrives in the same shape issues do, so both route through one
+// mention handler.
+type ghPRReviewCommentEvent struct {
+	Action string       `json:"action"`
+	PR     ghEventIssue `json:"pull_request"`
+	Comment struct {
+		Body string `json:"body"`
+		URL  string `json:"html_url"`
+	} `json:"comment"`
+	Repo ghEventRepo `json:"repository"`
+}
+
 func (w *WebhookReceiver) board(name string) (*board.Board, error) {
 	boards, err := board.Discover(w.cfg.NewProjectDir)
 	if err != nil {
@@ -236,7 +249,16 @@ func (w *WebhookReceiver) handleGitHub(wc *config.WebhookConfig, event string, b
 		if ev.Action != "created" || !strings.Contains(ev.Comment.Body, "@vibecockpit") {
 			return http.StatusOK, "ignored (no mention)"
 		}
-		return w.handleMention(wc.Board, &ev)
+		return w.handleMention(wc.Board, ev.Repo.FullName, ev.Issue, ev.Comment.Body, ev.Comment.URL)
+	case "pull_request_review_comment":
+		var ev ghPRReviewCommentEvent
+		if err := json.Unmarshal(body, &ev); err != nil {
+			return http.StatusBadRequest, "invalid pull_request_review_comment payload"
+		}
+		if ev.Action != "created" || !strings.Contains(ev.Comment.Body, "@vibecockpit") {
+			return http.StatusOK, "ignored (no mention)"
+		}
+		return w.handleMention(wc.Board, ev.Repo.FullName, ev.PR, ev.Comment.Body, ev.Comment.URL)
 	case "ping":
 		return http.StatusOK, "pong"
 	default:
@@ -303,28 +325,30 @@ func (w *WebhookReceiver) createFixerTask(boardName string, ev *ghCheckSuiteEven
 	return http.StatusOK, "created fixer task " + t.ID
 }
 
-// handleMention reacts to "@vibecockpit" in an issue comment: existing
-// tasks get a note, unknown issues get a new task from the comment.
-func (w *WebhookReceiver) handleMention(boardName string, ev *ghIssueCommentEvent) (int, string) {
+// handleMention reacts to "@vibecockpit" in an issue or PR comment:
+// existing tasks get a note (done tasks are reclaimed), unknown items
+// get a new task built from the comment.
+func (w *WebhookReceiver) handleMention(boardName, repo string, item ghEventIssue,
+	commentBody, commentURL string) (int, string) {
 	b, err := w.board(boardName)
 	if err != nil {
 		return http.StatusInternalServerError, err.Error()
 	}
-	ref := ExternalRef(ev.Repo.FullName, ev.Issue.Number)
+	ref := ExternalRef(repo, item.Number)
 	if t, _ := b.FindTaskByExternalRef(ref); t != nil {
-		t.RecordHistory("mention", "webhook", ev.Comment.URL)
+		t.RecordHistory("mention", "webhook", commentURL)
 		if t.Status == "done" {
 			_ = b.MoveTaskBy(t.ID, "claimed", "webhook")
 		}
 	} else {
-		desc := ev.Comment.Body
+		desc := commentBody
 		if len(desc) > maxExternalBody {
 			desc = desc[:maxExternalBody]
 		}
-		task := b.AddTask(ev.Issue.Title, "", desc)
+		task := b.AddTask(item.Title, "", desc)
 		t, _ := b.FindTask(task.ID)
 		t.ExternalRef = ref
-		t.ExternalURL = ev.Issue.URL
+		t.ExternalURL = item.URL
 		t.RecordHistory("created", "webhook", "@vibecockpit mention")
 		_ = b.MoveTaskBy(t.ID, "claimed", "webhook")
 	}

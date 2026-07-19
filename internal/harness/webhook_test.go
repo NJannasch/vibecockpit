@@ -216,6 +216,34 @@ func TestWebhookIssueCommentMention(t *testing.T) {
 	}
 }
 
+func TestWebhookPRReviewCommentMention(t *testing.T) {
+	w, b := setupWebhook(t, "")
+	payload := `{
+	  "action": "created",
+	  "pull_request": {"number": 7, "title": "Add feature X", "html_url": "https://github.com/o/r/pull/7"},
+	  "comment": {"body": "@vibecockpit address this review", "html_url": "https://github.com/o/r/pull/7#discussion_r1"},
+	  "repository": {"full_name": "o/r"}
+	}`
+	status, detail := postEvent(t, w, "gh", "pull_request_review_comment", "", payload)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s)", status, detail)
+	}
+	task, _ := reloadBoard(t, b).FindTaskByExternalRef("github:o/r#7")
+	if task == nil {
+		t.Fatal("PR review mention did not create task")
+	}
+	if task.Status != "claimed" || task.Title != "Add feature X" {
+		t.Errorf("task = %+v", task)
+	}
+
+	// review comment without mention → ignored
+	plain := strings.Replace(payload, "@vibecockpit address this review", "lgtm", 1)
+	status, detail = postEvent(t, w, "gh", "pull_request_review_comment", "", plain)
+	if status != http.StatusOK || !strings.Contains(detail, "ignored") {
+		t.Errorf("plain review comment: %d (%s)", status, detail)
+	}
+}
+
 func TestWebhookMentionReclaimsDoneTask(t *testing.T) {
 	w, b := setupWebhook(t, "")
 	task := b.AddTask("existing", "medium", "")
