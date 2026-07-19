@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions } from "../lib/api.js";
+  import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries } from "../lib/api.js";
   import { relativeTime, providerColors } from "../lib/utils.js";
 
   let { sessions = [] } = $props();
@@ -36,6 +36,35 @@
   let showArchived = $state(false);
   let filterPriority = $state("");
   let searchQuery = $state("");
+
+  let showWebhooks = $state(false);
+  let webhookConfigs = $state([]);
+  let webhookDeliveries = $state([]);
+  let demoSeeding = $state(false);
+  let demoError = $state("");
+
+  async function doSeedDemo() {
+    demoSeeding = true;
+    demoError = "";
+    try {
+      await seedDemoBoard();
+      await load();
+      await selectBoard("demo");
+    } catch (e) {
+      demoError = e.message || "Could not seed demo board (exists already?)";
+    } finally {
+      demoSeeding = false;
+    }
+  }
+
+  async function loadWebhooks() {
+    try {
+      [webhookConfigs, webhookDeliveries] = await Promise.all([
+        fetchWebhookConfigs(),
+        fetchWebhookDeliveries(),
+      ]);
+    } catch { webhookConfigs = []; webhookDeliveries = []; }
+  }
 
   const defaultColumns = ["backlog", "claimed", "in-progress", "review", "done"];
 
@@ -310,19 +339,44 @@
   {/if}
   {#if !loading && boards.length === 0}
     <div class="board-empty">
-      <p style="font-size:1.1rem;font-weight:600;margin-bottom:.5rem">No boards yet</p>
-      <p style="font-size:.85rem;color:var(--text-secondary);margin-bottom:1rem">
-        Create a kanban board to track agentic tasks. Boards are stored as YAML files — human-readable and git-trackable.
+      <p style="font-size:1.1rem;font-weight:600;margin-bottom:.5rem">Welcome to your board</p>
+      <p style="font-size:.85rem;color:var(--text-secondary);margin-bottom:1.2rem">
+        Boards track agentic work as kanban tasks — stored as plain YAML files, human-readable and git-trackable.
+        Three steps to your first agent run:
       </p>
-      <button class="btn btn-primary" onclick={() => { showCreateBoard = true; }}>Create your first board</button>
-      <p style="font-size:.78rem;color:var(--text-muted);margin-top:.8rem">
-        Or via CLI: <code>vibecockpit board create my-project --project ~/Projects/my-project</code>
-      </p>
-      <div class="board-info-tip">
-        <strong>MCP-powered</strong> — AI agents can create tasks, claim work, and report progress via MCP.
-        Sessions are auto-linked to tasks, so you see cost per feature.
-        <br/>Add this to your project's <code>.mcp.json</code>:
-        <pre class="mcp-inline-snippet">{`{"mcpServers":{"vibecockpit":{"command":"vibecockpit","args":["--mcp"]}}}`}</pre>
+      <div class="onboard-steps">
+        <div class="onboard-step">
+          <span class="onboard-num">1</span>
+          <div>
+            <strong>Create a board</strong>
+            <p>Point it at a project directory. Tasks on the board can be picked up by AI agents.</p>
+            <button class="btn btn-primary btn-sm" onclick={() => { showCreateBoard = true; }}>Create your first board</button>
+          </div>
+        </div>
+        <div class="onboard-step">
+          <span class="onboard-num">2</span>
+          <div>
+            <strong>Feed it work</strong>
+            <p>Add tasks manually, or mirror GitHub issues automatically via <code>github_sync:</code> in your config — or mention <code>@vibecockpit</code> in any issue comment once webhooks are set up.</p>
+          </div>
+        </div>
+        <div class="onboard-step">
+          <span class="onboard-num">3</span>
+          <div>
+            <strong>Let agents work</strong>
+            <p>Claim a task (or let the dispatcher do it) — an agent runs it in an isolated worktree and reports back for review. Agents can also drive the board themselves via MCP:</p>
+            <pre class="mcp-inline-snippet">{`{"mcpServers":{"vibecockpit":{"command":"vibecockpit","args":["--mcp"]}}}`}</pre>
+          </div>
+        </div>
+      </div>
+      <div class="onboard-demo">
+        <p style="font-size:.85rem;color:var(--text-secondary)">Just looking around?</p>
+        <button class="btn btn-sm" onclick={doSeedDemo} disabled={demoSeeding}>
+          {demoSeeding ? "Seeding…" : "Load a demo board"}
+        </button>
+        {#if demoError}
+          <p style="font-size:.78rem;color:var(--danger);margin-top:.4rem">{demoError}</p>
+        {/if}
       </div>
     </div>
   {:else}
@@ -331,7 +385,10 @@
       <aside class="board-sidebar">
         <div class="board-sidebar-header">
           <span class="board-sidebar-title">Boards</span>
-          <button class="btn btn-sm" onclick={() => { showCreateBoard = true; }}>+</button>
+          <span>
+            <button class="btn btn-sm" title="Automation & webhooks" onclick={() => { showWebhooks = true; loadWebhooks(); }}>&#9889;</button>
+            <button class="btn btn-sm" onclick={() => { showCreateBoard = true; }}>+</button>
+          </span>
         </div>
         {#each boards as b (b.name)}
           {@const isActive = activeBoard?.name === b.name}
@@ -641,6 +698,70 @@
 </div>
 {/if}
 
+<!-- Webhooks & Automation Modal -->
+{#if showWebhooks}
+<div class="board-overlay" onclick={() => { showWebhooks = false; }} role="dialog" aria-modal="true" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') { showWebhooks = false; } }}>
+  <div class="board-modal" onclick={(e) => e.stopPropagation()} role="presentation">
+    <h3>&#9889; Automation & Webhooks</h3>
+
+    {#if webhookConfigs.length === 0}
+      <p style="font-size:.85rem;color:var(--text-secondary)">
+        No webhooks configured yet. Add one to your <code>config.yaml</code> to let GitHub push work onto a board
+        (new issues, failing CI, <code>@vibecockpit</code> mentions):
+      </p>
+      <pre class="mcp-inline-snippet">{`webhooks:
+  - name: github
+    source: github
+    secret_env: VIBECOCKPIT_WEBHOOK_SECRET
+    board: my-board`}</pre>
+    {:else}
+      <div class="field">
+        <label>Configured endpoints</label>
+        {#each webhookConfigs as wc (wc.name)}
+          <div class="webhook-row">
+            <div>
+              <strong>{wc.name}</strong> <span class="webhook-src">({wc.source})</span> → board <code>{wc.board}</code>
+              <div class="webhook-path"><code>{location.origin}{wc.path}</code></div>
+            </div>
+            <span class="webhook-secret" class:webhook-secret-ok={wc.secretSet}>
+              {wc.secretEnv ? (wc.secretSet ? "secret set" : "secret env " + wc.secretEnv + " missing") : "no secret"}
+            </span>
+          </div>
+        {/each}
+        <div class="field-hint" style="margin-top:.4rem">
+          In your GitHub repo → Settings → Webhooks: payload URL above, content type <code>application/json</code>,
+          secret from <code>{webhookConfigs[0].secretEnv || "your secret env var"}</code>,
+          events: issues, issue comments, pull requests, review comments, check suites.
+        </div>
+      </div>
+    {/if}
+
+    <div class="field">
+      <label>Recent deliveries</label>
+      {#if webhookDeliveries.length === 0}
+        <p style="font-size:.8rem;color:var(--text-muted)">None yet — send a test ping from GitHub to verify.</p>
+      {:else}
+        <div class="webhook-deliveries">
+          {#each webhookDeliveries.slice(0, 10) as d (d.at + d.event)}
+            <div class="webhook-delivery">
+              <span class="webhook-delivery-status" class:webhook-delivery-ok={d.status === 200}>{d.status}</span>
+              <span class="webhook-delivery-event">{d.event}</span>
+              <span class="webhook-delivery-detail" title={d.detail}>{d.detail}</span>
+              <span class="webhook-delivery-at">{relativeTime(d.at)}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <div class="board-modal-actions">
+      <button class="btn" onclick={loadWebhooks}>Refresh</button>
+      <button class="btn btn-primary" onclick={() => { showWebhooks = false; }}>Close</button>
+    </div>
+  </div>
+</div>
+{/if}
+
 <!-- Create Board Modal -->
 {#if showCreateBoard}
 <div class="board-overlay" onclick={() => { showCreateBoard = false; }} role="dialog" aria-modal="true" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') { showCreateBoard = false; } }}>
@@ -748,6 +869,30 @@
   .board-info-tip code { font-size: .72rem; background: var(--bg); padding: .1rem .3rem; border-radius: 3px; }
   .mcp-inline-snippet { font-size: .7rem; background: var(--bg); border: 1px solid var(--border);
     border-radius: 3px; padding: .3rem .5rem; margin: .3rem 0 0; overflow-x: auto; white-space: pre; }
+
+  /* First-run onboarding */
+  .onboard-steps { display: flex; flex-direction: column; gap: .8rem; text-align: left; max-width: 34rem; margin: 0 auto 1.2rem; }
+  .onboard-step { display: flex; gap: .7rem; align-items: flex-start; }
+  .onboard-step p { font-size: .8rem; color: var(--text-secondary); margin: .2rem 0 .5rem; line-height: 1.45; }
+  .onboard-step code { font-size: .72rem; background: var(--bg); padding: .1rem .3rem; border-radius: 3px; }
+  .onboard-num { display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem;
+    border-radius: 50%; background: var(--primary); color: #fff; font-size: .75rem; font-weight: 700; flex-shrink: 0; margin-top: .1rem; }
+  .onboard-demo { border-top: 1px solid var(--border); padding-top: 1rem; }
+
+  /* Webhooks modal */
+  .webhook-row { display: flex; justify-content: space-between; align-items: flex-start; gap: .6rem;
+    padding: .5rem .6rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: .4rem; font-size: .82rem; }
+  .webhook-src { color: var(--text-muted); font-size: .75rem; }
+  .webhook-path { font-size: .72rem; color: var(--text-secondary); margin-top: .15rem; }
+  .webhook-secret { font-size: .72rem; color: var(--warning, #f59e0b); white-space: nowrap; }
+  .webhook-secret-ok { color: var(--success, #22c55e); }
+  .webhook-deliveries { max-height: 12rem; overflow-y: auto; }
+  .webhook-delivery { display: flex; gap: .5rem; align-items: baseline; font-size: .75rem; padding: .25rem 0; border-bottom: 1px solid var(--border); }
+  .webhook-delivery-status { font-weight: 700; color: var(--danger); }
+  .webhook-delivery-ok { color: var(--success, #22c55e); }
+  .webhook-delivery-event { font-weight: 600; white-space: nowrap; }
+  .webhook-delivery-detail { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .webhook-delivery-at { color: var(--text-muted); white-space: nowrap; }
 
   /* Layout: sidebar + main */
   .board-layout { display: flex; gap: 1rem; min-height: 500px; }

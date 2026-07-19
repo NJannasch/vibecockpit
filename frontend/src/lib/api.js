@@ -209,6 +209,24 @@ export async function fetchJobs() {
   return res.json();
 }
 
+export async function seedDemoBoard() {
+  const res = await fetch("/api/demo/board", { method: "POST" });
+  if (!res.ok) throw new Error(`Failed to seed demo board: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchWebhookConfigs() {
+  const res = await fetch("/api/webhooks/config");
+  if (!res.ok) throw new Error(`Failed to fetch webhook configs: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchWebhookDeliveries() {
+  const res = await fetch("/api/webhooks");
+  if (!res.ok) throw new Error(`Failed to fetch webhook deliveries: ${res.statusText}`);
+  return res.json();
+}
+
 export async function createJob(job) {
   const res = await fetch("/api/jobs", {
     method: "POST",

@@ -243,6 +243,8 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("POST /api/agents/run", s.handleQuickRun)
 	mux.HandleFunc("POST /api/webhooks/{name}", s.handleWebhook)
 	mux.HandleFunc("GET /api/webhooks", s.handleWebhookDeliveries)
+	mux.HandleFunc("GET /api/webhooks/config", s.handleWebhookConfigs)
+	mux.HandleFunc("POST /api/demo/board", s.handleDemoBoard)
 	mux.HandleFunc("GET /api/notifications", s.handleNotifications)
 	mux.HandleFunc("GET /api/chats", s.handleListChats)
 	mux.HandleFunc("POST /api/chats", s.handleCreateChat)
@@ -1888,6 +1890,80 @@ func (s *server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleWebhookDeliveries(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(s.webhooks.Deliveries())
+}
+
+// handleWebhookConfigs describes the configured webhook endpoints so the
+// UI can render setup instructions. Secrets are never exposed — only
+// which env var should hold them and whether it is currently set.
+func (s *server) handleWebhookConfigs(w http.ResponseWriter, _ *http.Request) {
+	type webhookInfo struct {
+		Name      string `json:"name"`
+		Source    string `json:"source"`
+		Board     string `json:"board"`
+		Path      string `json:"path"` // URL path to register at the source
+		SecretEnv string `json:"secretEnv,omitempty"`
+		SecretSet bool   `json:"secretSet"`
+	}
+	infos := make([]webhookInfo, 0, len(s.cfg.Webhooks))
+	for _, wc := range s.cfg.Webhooks {
+		infos = append(infos, webhookInfo{
+			Name:      wc.Name,
+			Source:    wc.Source,
+			Board:     wc.Board,
+			Path:      "/api/webhooks/" + wc.Name,
+			SecretEnv: wc.SecretEnv,
+			SecretSet: wc.SecretEnv != "" && os.Getenv(wc.SecretEnv) != "",
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(infos)
+}
+
+// handleDemoBoard seeds a "demo" board that showcases the harness:
+// roles, rules, external refs and summaries pre-filled. Refuses to
+// overwrite an existing demo board.
+func (s *server) handleDemoBoard(w http.ResponseWriter, _ *http.Request) {
+	b, err := board.CreateBoard("demo", ".")
+	if err != nil {
+		jsonError(w, err.Error(), 409)
+		return
+	}
+
+	seed := []struct {
+		title, status, role, summary string
+	}{
+		{"Triage: login page crash reports", "backlog", "triage", ""},
+		{"Implement rate limiting on /api/login", "claimed", "implement", ""},
+		{"Fix flaky checkout test", "in-progress", "fixer", ""},
+		{"Review: refactor session store", "review", "critic", "VERDICT: PASS — 2 minor nits"},
+		{"Update all dependencies", "done", "", "✔ All 42 tests passed"},
+	}
+	for _, st := range seed {
+		t := b.AddTask(st.title, "medium", "Demo task — safe to delete.")
+		got, _ := b.FindTask(t.ID)
+		got.Role = st.role
+		got.Summary = st.summary
+		_ = b.MoveTaskBy(t.ID, st.status, "demo-seed")
+	}
+	// Mirror one task to a fake GitHub issue so external sync is visible.
+	ext, _ := b.FindTask(b.Tasks[0].ID)
+	ext.ExternalRef = "github:demo/shop#12"
+	ext.ExternalURL = "https://github.com/demo/shop/issues/12"
+
+	// A working rule example: implementation work that lands in review
+	// is handed to the critic role automatically.
+	b.Rules = []board.Rule{{
+		On:   "task.review",
+		If:   `task.role == "implement"`,
+		Then: board.RuleAction{SetRole: "critic", Move: "claimed"},
+	}}
+
+	if err := b.Save(); err != nil {
+		jsonError(w, "save demo board: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(b)
 }
 
 // -- Scheduled Jobs handlers --
