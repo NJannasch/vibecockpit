@@ -73,6 +73,60 @@ That's it. VibeCockpit auto-detects which tools you have installed and shows all
 - **Plugin architecture** — extensible for custom tools and agents
 - **Terminal TUI** — keyboard-driven alternative with the same search and filtering
 
+## Harness — your local Devin
+
+VibeCockpit can run a fully local development harness: GitHub issues land on a kanban board, agents pick them up in isolated git worktrees, rules move them through review, and webhooks keep everything in sync. No new dependencies — GitHub access goes through the `gh` CLI, everything else is stdlib.
+
+The loop: **sync → claim → dispatch → run → review → done**.
+
+```yaml
+# ~/.config/vibecockpit/config.yaml
+github_sync:                    # poll issues/PRs onto a board
+  - repo: owner/repo
+    board: my-project
+    label: agent-ready          # optional filter
+    auto_dispatch: true         # new issues land in "claimed"
+
+webhooks:                       # or push instead of poll (instant)
+  - name: github
+    source: github
+    secret_env: VIBECOCKPIT_WEBHOOK_SECRET   # HMAC secret lives in this env var
+    board: my-project
+
+harness:
+  max_concurrent: 2             # agents running at once (0 = dispatcher off)
+  cost_cap: 25.0                # monthly USD cap across dispatched runs
+
+roles:                          # agent specializations
+  implement:
+    tool: claude
+    model: claude-sonnet-4-6
+    max_iterations: 3           # ralph loop: retry until acceptance passes
+  critic:
+    readonly: true
+
+mcp_servers:                    # named MCP servers roles/tasks can inject
+  github:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-github"]
+```
+
+Boards drive behavior too:
+
+```yaml
+# board YAML (~/.config/vibecockpit/boards/my-project.yaml)
+setup: .vibecockpit/setup.sh    # default; runs in each fresh worktree (10 min cap)
+env: [GH_TOKEN, NPM_TOKEN]      # pass-through env var names for runs
+rules:                          # transition automation
+  - on: task.review
+    if: task.role == "implement"
+    then: { set_role: critic, move: claimed }
+  - on: task.done
+    then: { webhook_out: "https://ntfy.sh/my-topic" }
+```
+
+Secrets stay out of config: `.vibecockpit/env` (chmod 600) holds `KEY=VALUE` pairs injected into every run. Webhook events handled: issues/PRs (mirrored), `check_suite` failures (→ claimed fixer task, deduped per commit), `@vibecockpit` mentions in issue/PR comments and review comments (→ task from comment, done tasks get reclaimed). See `examples/vibecockpit-setup.sh` for a worktree bootstrap recipe.
+
 ## Install
 
 ### One-line install (Linux / macOS)
