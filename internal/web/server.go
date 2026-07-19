@@ -1624,6 +1624,10 @@ func (s *server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 		t.RecordHistory("model", by, t.Model+" → "+v)
 		t.Model = v
 	}
+	if v, ok := req["role"].(string); ok && v != t.Role {
+		t.RecordHistory("role", by, t.Role+" → "+v)
+		t.Role = v
+	}
 	if v, ok := req["summary"].(string); ok {
 		t.Summary = v
 		t.UpdatedAt = time.Now().UTC().Format(time.RFC3339)

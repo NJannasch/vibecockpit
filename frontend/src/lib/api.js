@@ -146,10 +146,12 @@ export async function createBoard(name, project) {
   return res.json();
 }
 
-export async function addBoardTask(boardName, title, priority, description, tool, model) {
+export async function addBoardTask(boardName, title, priority, description, tool, model, role, template) {
   const body = { title, priority, description };
   if (tool) body.tool = tool;
   if (model) body.model = model;
+  if (role) body.role = role;
+  if (template) body.template = template;
   const res = await fetch(`/api/boards/${encodeURIComponent(boardName)}/tasks`, {
     method: "POST",
     headers: JSON_HEADERS,
@@ -224,6 +226,22 @@ export async function fetchWebhookConfigs() {
 export async function fetchWebhookDeliveries() {
   const res = await fetch("/api/webhooks");
   if (!res.ok) throw new Error(`Failed to fetch webhook deliveries: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchTemplates() {
+  const res = await fetch("/api/templates");
+  if (!res.ok) throw new Error(`Failed to fetch templates: ${res.statusText}`);
+  return res.json();
+}
+
+export async function bulkAddTasks(boardName, payload) {
+  const res = await fetch(`/api/boards/${encodeURIComponent(boardName)}/tasks/bulk`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Failed to bulk-add tasks: ${res.statusText}`);
   return res.json();
 }
 

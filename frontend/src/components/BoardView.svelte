@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries } from "../lib/api.js";
+  import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries, fetchTemplates, bulkAddTasks } from "../lib/api.js";
   import { relativeTime, providerColors } from "../lib/utils.js";
 
   let { sessions = [] } = $props();
@@ -29,6 +29,54 @@
   let newTaskDescription = $state("");
   let newTaskTool = $state("");
   let newTaskModel = $state("");
+  let newTaskRole = $state("");
+  let newTaskTemplate = $state("");
+
+  let templates = $state({});
+  let roleNames = $state([]);
+
+  let showBulkAdd = $state(false);
+  let bulkTitles = $state("");
+  let bulkTemplate = $state("");
+  let bulkRole = $state("");
+  let bulkPriority = $state("medium");
+  let bulkClaim = $state(true);
+  let bulkBusy = $state(false);
+
+  // Playbook selection pre-fills the add-task form; the user can still
+  // edit everything before creating. Explicit form values win.
+  function applyTemplateToForm() {
+    const t = templates[newTaskTemplate];
+    if (!t) return;
+    if (t.role) newTaskRole = t.role;
+    if (t.tool) newTaskTool = t.tool;
+    if (t.model) newTaskModel = t.model;
+    if (t.priority) newTaskPriority = t.priority;
+    if (t.description && !newTaskDescription.trim()) newTaskDescription = t.description;
+  }
+
+  async function doBulkAdd() {
+    const titles = bulkTitles.split("\n").map(l => l.trim()).filter(Boolean);
+    if (titles.length === 0) return;
+    bulkBusy = true;
+    try {
+      await bulkAddTasks(activeBoard.name, {
+        titles,
+        template: bulkTemplate,
+        role: bulkRole,
+        priority: bulkPriority,
+        claim: bulkClaim,
+      });
+      showBulkAdd = false;
+      bulkTitles = "";
+      await load();
+      await selectBoard(activeBoard.name);
+    } catch (e) {
+      alert(e.message || "Bulk add failed");
+    } finally {
+      bulkBusy = false;
+    }
+  }
 
   let agentRuns = $state({});
   let dragTask = $state(null);
@@ -64,6 +112,14 @@
         fetchWebhookDeliveries(),
       ]);
     } catch { webhookConfigs = []; webhookDeliveries = []; }
+  }
+
+  async function loadTemplates() {
+    try {
+      const data = await fetchTemplates();
+      templates = data.templates || {};
+      roleNames = data.roles || [];
+    } catch { templates = {}; roleNames = []; }
   }
 
   const defaultColumns = ["backlog", "claimed", "in-progress", "review", "done"];
@@ -173,13 +229,15 @@
   async function doAddTask() {
     if (!newTaskTitle.trim() || !activeBoard) return;
     try {
-      await addBoardTask(activeBoard.name, newTaskTitle.trim(), newTaskPriority, newTaskDescription.trim(), newTaskTool, newTaskModel);
+      await addBoardTask(activeBoard.name, newTaskTitle.trim(), newTaskPriority, newTaskDescription.trim(), newTaskTool, newTaskModel, newTaskRole, newTaskTemplate);
       showAddTask = false;
       newTaskTitle = "";
       newTaskPriority = "medium";
       newTaskDescription = "";
       newTaskTool = "";
       newTaskModel = "";
+      newTaskRole = "";
+      newTaskTemplate = "";
       await selectBoard(activeBoard.name);
     } catch { /* ignore */ }
   }
@@ -315,6 +373,7 @@
     load();
     loadConfig();
     loadAgentRuns();
+    loadTemplates();
     agentPoll = setInterval(loadAgentRuns, 5000);
   });
 
@@ -433,6 +492,7 @@
                 <button class="filter-btn filter-low" class:filter-active={filterPriority === "low"} onclick={() => { filterPriority = filterPriority === "low" ? "" : "low"; }}>Low</button>
               </div>
               <button class="btn btn-sm" onclick={() => { showAddTask = true; }}>+ Task</button>
+              <button class="btn btn-sm" title="Add many tasks at once" onclick={() => { showBulkAdd = true; }}>++ Bulk</button>
               <button class="btn btn-sm" onclick={load}>Refresh</button>
             </div>
           </div>
@@ -474,6 +534,9 @@
                     {#if agentRuns[task.id]}<span class="kanban-agent-pulse" title="Agent running · {agentRuns[task.id].elapsed}"></span>{/if}
                     {task.title}
                   </div>
+                  {#if task.role}
+                    <span class="kanban-role">{task.role}</span>
+                  {/if}
                   {#if task.createdBy}
                     <span class="kanban-origin" class:kanban-origin-agent={task.createdBy !== "human"}>{task.createdBy === "human" ? "manual" : task.createdBy}</span>
                   {/if}
@@ -580,6 +643,15 @@
     </div>
     <div style="display:flex;gap:.6rem">
       <div class="field" style="flex:1">
+        <label for="edit-role">Role</label>
+        <select id="edit-role" value={selectedTask.role || ""} onchange={(e) => updateField(selectedTask.id, "role", e.target.value)}>
+          <option value="">None</option>
+          {#each roleNames as r (r)}
+            <option value={r}>{r}</option>
+          {/each}
+        </select>
+      </div>
+      <div class="field" style="flex:1">
         <label for="edit-tool">Tool</label>
         <select id="edit-tool" value={selectedTask.tool || ""} onchange={(e) => updateField(selectedTask.id, "tool", e.target.value)}>
           <option value="">Board default</option>
@@ -598,6 +670,18 @@
         </select>
       </div>
     </div>
+    {#if selectedTask.externalUrl}
+      <div class="task-external">
+        <a href={selectedTask.externalUrl} target="_blank" rel="noopener">{selectedTask.externalRef || selectedTask.externalUrl} &#8599;</a>
+      </div>
+    {/if}
+    {#if selectedTask.summary}
+      <div class="field">
+        <label for="edit-summary">Last agent status</label>
+        <textarea id="edit-summary" rows="2" value={selectedTask.summary || ""}
+          onchange={(e) => updateField(selectedTask.id, "summary", e.target.value)}></textarea>
+      </div>
+    {/if}
     <div class="field">
       <label for="edit-desc">Description</label>
       <textarea id="edit-desc" rows="4" value={selectedTask.description || ""}
@@ -807,6 +891,22 @@
 <div class="board-overlay" onclick={() => { showAddTask = false; }} role="dialog" aria-modal="true" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') { showAddTask = false; } }}>
   <div class="board-modal" onclick={(e) => e.stopPropagation()} role="presentation">
     <h3>Add Task to {activeBoard?.name}</h3>
+    {#if Object.keys(templates).length > 0}
+      <div class="field">
+        <label for="task-template">Playbook (optional)</label>
+        <select id="task-template" bind:value={newTaskTemplate} onchange={applyTemplateToForm}>
+          <option value="">None — blank task</option>
+          {#each Object.keys(templates).sort() as name (name)}
+            <option value={name}>{name}</option>
+          {/each}
+        </select>
+        {#if newTaskTemplate && templates[newTaskTemplate]?.acceptance?.length}
+          <div class="template-acceptance">
+            Acceptance: {#each templates[newTaskTemplate].acceptance as ac, i (i)}<code>{ac}</code>{/each}
+          </div>
+        {/if}
+      </div>
+    {/if}
     <div class="field">
       <label for="task-title">Title</label>
       <input id="task-title" type="text" bind:value={newTaskTitle} placeholder="What needs to be done?" />
@@ -820,6 +920,15 @@
       </select>
     </div>
     <div style="display:flex;gap:.6rem">
+      <div class="field" style="flex:1">
+        <label for="task-role">Role</label>
+        <select id="task-role" bind:value={newTaskRole}>
+          <option value="">None</option>
+          {#each roleNames as r (r)}
+            <option value={r}>{r}</option>
+          {/each}
+        </select>
+      </div>
       <div class="field" style="flex:1">
         <label for="task-tool">Tool</label>
         <select id="task-tool" bind:value={newTaskTool}>
@@ -846,6 +955,60 @@
     <div class="board-modal-actions">
       <button class="btn" onclick={() => { showAddTask = false; }}>Cancel</button>
       <button class="btn btn-primary" onclick={doAddTask} disabled={!newTaskTitle.trim()}>Add Task</button>
+    </div>
+  </div>
+</div>
+{/if}
+
+<!-- Bulk Add Modal -->
+{#if showBulkAdd}
+<div class="board-overlay" onclick={() => { showBulkAdd = false; }} role="dialog" aria-modal="true" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') { showBulkAdd = false; } }}>
+  <div class="board-modal" onclick={(e) => e.stopPropagation()} role="presentation">
+    <h3>Bulk Add to {activeBoard?.name}</h3>
+    <div class="field">
+      <label for="bulk-titles">One task title per line</label>
+      <textarea id="bulk-titles" bind:value={bulkTitles} rows="8" placeholder="Write tests for auth module&#10;Write tests for payments module&#10;Migrate logger to slog"></textarea>
+      <div class="field-hint">{bulkTitles.split("\n").filter(l => l.trim()).length} task(s)</div>
+    </div>
+    <div style="display:flex;gap:.6rem">
+      {#if Object.keys(templates).length > 0}
+        <div class="field" style="flex:1">
+          <label for="bulk-template">Playbook</label>
+          <select id="bulk-template" bind:value={bulkTemplate}>
+            <option value="">None</option>
+            {#each Object.keys(templates).sort() as name (name)}
+              <option value={name}>{name}</option>
+            {/each}
+          </select>
+        </div>
+      {/if}
+      <div class="field" style="flex:1">
+        <label for="bulk-role">Role</label>
+        <select id="bulk-role" bind:value={bulkRole}>
+          <option value="">None</option>
+          {#each roleNames as r (r)}
+            <option value={r}>{r}</option>
+          {/each}
+        </select>
+      </div>
+      <div class="field" style="flex:1">
+        <label for="bulk-priority">Priority</label>
+        <select id="bulk-priority" bind:value={bulkPriority}>
+          <option value="high">High</option>
+          <option value="medium">Medium</option>
+          <option value="low">Low</option>
+        </select>
+      </div>
+    </div>
+    <label style="display:flex;align-items:center;gap:.4rem;font-size:.85rem;margin-bottom:.8rem">
+      <input type="checkbox" bind:checked={bulkClaim} />
+      Claim immediately (dispatcher picks them up)
+    </label>
+    <div class="board-modal-actions">
+      <button class="btn" onclick={() => { showBulkAdd = false; }}>Cancel</button>
+      <button class="btn btn-primary" onclick={doBulkAdd} disabled={bulkBusy || !bulkTitles.trim()}>
+        {bulkBusy ? "Adding…" : "Add Tasks"}
+      </button>
     </div>
   </div>
 </div>
@@ -893,6 +1056,16 @@
   .webhook-delivery-event { font-weight: 600; white-space: nowrap; }
   .webhook-delivery-detail { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .webhook-delivery-at { color: var(--text-muted); white-space: nowrap; }
+
+  /* Roles & playbooks */
+  .kanban-role { display: inline-block; font-size: .65rem; font-weight: 600; text-transform: uppercase; letter-spacing: .4px;
+    color: var(--primary); background: var(--primary-glow, rgba(99,102,241,.08)); border: 1px solid var(--primary);
+    border-radius: 3px; padding: .05rem .35rem; margin-top: .2rem; }
+  .template-acceptance { font-size: .75rem; color: var(--text-secondary); margin-top: .3rem; display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+  .template-acceptance code { font-size: .7rem; background: var(--bg); border: 1px solid var(--border); border-radius: 3px; padding: .1rem .35rem; }
+  .task-external { margin-bottom: .8rem; font-size: .82rem; }
+  .task-external a { color: var(--primary); text-decoration: none; }
+  .task-external a:hover { text-decoration: underline; }
 
   /* Layout: sidebar + main */
   .board-layout { display: flex; gap: 1rem; min-height: 500px; }
