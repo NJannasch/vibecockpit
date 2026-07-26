@@ -33,6 +33,7 @@
   let newLabel = $state("");
   let newInterval = $state(15);
   let newAutoDispatch = $state(true);
+  let newPlaybook = $state("");
   let addBusy = $state(false);
   let addError = $state("");
 
@@ -110,8 +111,9 @@
         label: newLabel.trim(),
         intervalMinutes: parseInt(newInterval) || 15,
         autoDispatch: newAutoDispatch,
+        playbook: newPlaybook || undefined,
       });
-      newRepo = ""; newLabel = "";
+      newRepo = ""; newLabel = ""; newPlaybook = "";
       await load();
     } catch (e) {
       addError = e.message;
@@ -180,104 +182,140 @@
     } catch (e) { error = e.message; }
   }
 
+  /** nextPollIn estimates the wait until the next poll of a repo. The
+   * backend ticks once a minute and syncs a repo when its interval has
+   * elapsed, so the estimate is accurate to ~1 minute. */
+  function nextPollIn(r) {
+    if (!r.lastRun) return "";
+    const interval = (r.intervalMinutes || 15) * 60 * 1000;
+    const due = new Date(r.lastRun).getTime() + interval - Date.now();
+    if (due <= 60 * 1000) return "next poll within a minute";
+    return `next poll in ~${Math.round(due / 60000)}m`;
+  }
+
   const roleNames = $derived(status ? Object.keys(status.roles || {}).sort() : []);
   const templateNames = $derived(status ? Object.keys(status.templates || {}).sort() : []);
+  const minInterval = $derived(repos.length > 0 ? Math.min(...repos.map((r) => r.intervalMinutes || 15)) : 15);
 </script>
 
 <div class="harness-page">
   {#if error}
-    <div class="harness-error">{error} <button class="link-btn" onclick={() => { error = ""; }}>dismiss</button></div>
+    <div class="banner-error">{error} <button class="link-btn" onclick={() => { error = ""; }}>dismiss</button></div>
   {/if}
 
-  <!-- How it works -->
-  <section class="harness-section">
-    <div class="flow-strip" title="The automation loop">
-      <span class="flow-step">GitHub issue / PR</span>
-      <span class="flow-arrow">→</span>
-      <span class="flow-step">sync poll or webhook</span>
-      <span class="flow-arrow">→</span>
-      <span class="flow-step">task on a board</span>
-      <span class="flow-arrow">→</span>
-      <span class="flow-step">dispatcher claims it</span>
-      <span class="flow-arrow">→</span>
-      <span class="flow-step">agent runs in a worktree</span>
-      <span class="flow-arrow">→</span>
-      <span class="flow-step">you review &amp; merge</span>
+  <!-- The loop -->
+  <div class="loop-card">
+    <div class="loop-track">
+      <div class="loop-step">
+        <span class="loop-num">1</span>
+        <span class="loop-text">Issue or PR opened on GitHub</span>
+      </div>
+      <span class="loop-link"></span>
+      <div class="loop-step">
+        <span class="loop-num">2</span>
+        <span class="loop-text">Poll or webhook picks it up</span>
+      </div>
+      <span class="loop-link"></span>
+      <div class="loop-step">
+        <span class="loop-num">3</span>
+        <span class="loop-text">Task appears on a board</span>
+      </div>
+      <span class="loop-link"></span>
+      <div class="loop-step">
+        <span class="loop-num">4</span>
+        <span class="loop-text">Dispatcher launches an agent</span>
+      </div>
+      <span class="loop-link"></span>
+      <div class="loop-step">
+        <span class="loop-num">5</span>
+        <span class="loop-text">You review &amp; merge the result</span>
+      </div>
     </div>
-  </section>
+  </div>
 
-  <!-- Dispatcher -->
-  <section class="harness-section">
-    <h3>Dispatcher</h3>
-    <p class="harness-hint">
-      The dispatcher picks up claimed tasks and launches agents for them, limited by how many
-      may run at once and how much they may cost per month. Set concurrency to 0 to pause it.
-    </p>
-    {#if status}
-      <div class="harness-cards">
-        <div class="harness-card">
-          <span class="harness-card-value">{status.dispatcher.enabled ? "on" : "off"}</span>
-          <span class="harness-card-label">auto-dispatch</span>
-        </div>
-        <div class="harness-card">
-          <span class="harness-card-value">{status.dispatcher.activeRuns} / {status.dispatcher.maxConcurrent || "—"}</span>
-          <span class="harness-card-label">agents running</span>
-        </div>
-        <div class="harness-card">
-          <span class="harness-card-value">${status.dispatcher.monthlySpend.toFixed(2)}</span>
-          <span class="harness-card-label">spent this month{status.dispatcher.costCap > 0 ? ` of $${status.dispatcher.costCap.toFixed(0)} cap` : ""}</span>
-        </div>
+  <!-- Three ways to trigger -->
+  <div class="triggers">
+    <div class="trigger-card">
+      <div class="trigger-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </div>
-      <div class="harness-addform">
-        <label class="harness-field">agents at once
-          <input type="number" bind:value={dispMax} min="0" max="16" style="width:4.5rem" />
-        </label>
-        <label class="harness-field">monthly cost cap ($)
-          <input type="number" bind:value={dispCap} min="0" step="1" style="width:5.5rem" />
-        </label>
-        <button class="btn btn-primary btn-sm" onclick={doSaveDispatcher} disabled={dispBusy}>
-          {dispBusy ? "Saving…" : "Save limits"}
-        </button>
-        {#if dispMsg}<span class="harness-muted" class:harness-err={dispMsg !== "saved"}>{dispMsg}</span>{/if}
+      <div class="trigger-body">
+        <span class="trigger-title">Polling</span>
+        <span class="trigger-desc">Open an issue or PR in a monitored repo — it becomes a board task on the next poll.</span>
+        {#if repos.length > 0}
+          <span class="chip chip-ok">{repos.length} repo{repos.length === 1 ? "" : "s"} · every {minInterval}m or less</span>
+        {:else}
+          <span class="chip">no repos yet — add one below</span>
+        {/if}
       </div>
-      {#if !status.dispatcher.enabled}
-        <p class="harness-hint">Auto-dispatch is off — claimed tasks wait for a manual run. Set "agents at once" above 0 to enable it.</p>
-      {/if}
-    {/if}
-  </section>
+    </div>
+    <div class="trigger-card">
+      <div class="trigger-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      </div>
+      <div class="trigger-body">
+        <span class="trigger-title">Webhook — instant</span>
+        <span class="trigger-desc">Same result without waiting: GitHub pushes issue/PR events the moment they happen.</span>
+        {#if webhookConfigs.length > 0}
+          <span class="chip chip-ok">{webhookConfigs.length} endpoint{webhookConfigs.length === 1 ? "" : "s"} live</span>
+        {:else}
+          <span class="chip">not set up — optional</span>
+        {/if}
+      </div>
+    </div>
+    <div class="trigger-card">
+      <div class="trigger-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>
+      </div>
+      <div class="trigger-body">
+        <span class="trigger-title">@vibecockpit mention</span>
+        <span class="trigger-desc">Comment <code>@vibecockpit fix this</code> on any issue or PR. Add a playbook with <code>@vibecockpit /ci-fixer …</code>. CI failures also auto-create fixer tasks.</span>
+        {#if webhookConfigs.length > 0}
+          <span class="chip chip-ok">active</span>
+        {:else}
+          <span class="chip">needs a webhook</span>
+        {/if}
+      </div>
+    </div>
+  </div>
 
   <!-- Monitored repos -->
-  <section class="harness-section">
-    <div class="harness-section-head">
-      <h3>Monitored repos</h3>
-      <button class="btn btn-sm" onclick={doSyncNow} disabled={repos.length === 0}>Sync now</button>
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h3>Monitored repos</h3>
+        <p class="panel-sub">Each repo is polled for new issues and PRs, which become tasks on its board. Polling starts the moment you add a repo. Pick a playbook to shape how agents work on its tasks.</p>
+      </div>
+      <button class="btn btn-sm" onclick={doSyncNow} disabled={repos.length === 0}>Sync all now</button>
     </div>
-    <p class="harness-hint">
-      Each repo below is polled for new issues and PRs, which become tasks on its board.
-    </p>
+
     {#if repos.length === 0}
-      <p class="harness-hint">No repos monitored yet. Add one below — its issues and PRs will appear as board tasks.</p>
+      <div class="empty-state">No repos monitored yet — add your first one below.</div>
     {:else}
       <div class="repo-cards">
         {#each repos as r (r.repo)}
           <div class="repo-card">
             <div class="repo-card-head">
               <a class="repo-link" href="https://github.com/{r.repo}" target="_blank" rel="noopener">{r.repo}</a>
-              {#if r.autoDispatch}<span class="harness-tag" title="New items are claimed immediately">auto-claim</span>{/if}
+              {#if r.autoDispatch}<span class="chip chip-ok">auto-claim</span>{/if}
               <button class="link-btn repo-remove" title="Stop monitoring" onclick={() => doRemoveRepo(r.repo)}>remove</button>
             </div>
-            <div class="repo-card-line">
-              polls every {r.intervalMinutes || 15}m
-              {#if r.label} · only label <code>{r.label}</code>{/if}
-              · → board <code>{r.board}</code>
+            <div class="repo-meta">
+              <span class="repo-meta-item">every <strong>{r.intervalMinutes || 15}m</strong></span>
+              {#if r.label}<span class="repo-meta-item">label <code>{r.label}</code></span>{/if}
+              {#if r.playbook}<span class="repo-meta-item">playbook <code>{r.playbook}</code></span>{/if}
+              <span class="repo-meta-item">→ board <code>{r.board}</code></span>
             </div>
-            <div class="repo-card-line">
+            <div class="repo-status">
               {#if r.lastError}
-                <span class="harness-err" title={r.lastError}>last sync failed: {r.lastError}</span>
+                <span class="dot dot-err"></span>
+                <span class="status-err" title={r.lastError}>sync failed — {r.lastError}</span>
               {:else if r.lastRun}
-                <span class="harness-muted">last sync {relativeTime(r.lastRun)}{r.lastCreated > 0 ? ` · ${r.lastCreated} new task${r.lastCreated === 1 ? "" : "s"}` : ""}</span>
+                <span class="dot dot-ok"></span>
+                <span class="status-ok">synced {relativeTime(r.lastRun)}{r.lastCreated > 0 ? ` · ${r.lastCreated} new` : ""} · {nextPollIn(r)}</span>
               {:else}
-                <span class="harness-muted">not synced yet</span>
+                <span class="dot"></span>
+                <span class="status-idle">first sync on its way</span>
               {/if}
             </div>
           </div>
@@ -285,7 +323,7 @@
       </div>
     {/if}
 
-    <div class="harness-addform">
+    <div class="inline-form">
       <input type="text" bind:value={newRepo} placeholder="Repository (owner/name)" style="flex:1.4" />
       <select bind:value={newBoard} style="flex:1" title="Board the tasks land on">
         {#each boards as b (b.name)}
@@ -293,52 +331,106 @@
         {/each}
       </select>
       <input type="text" bind:value={newLabel} placeholder="Only this label (optional)" style="flex:1" />
+      <select bind:value={newPlaybook} style="flex:1" title="Playbook applied to every new task from this repo">
+        <option value="">no playbook</option>
+        {#each templateNames as tn (tn)}
+          <option value={tn}>{tn}</option>
+        {/each}
+      </select>
       <input type="number" bind:value={newInterval} min="1" max="1440" title="Poll every N minutes" style="width:5rem" />
-      <label class="harness-check" title="New issues/PRs are claimed immediately instead of waiting in the backlog">
+      <label class="check" title="New issues/PRs are claimed immediately instead of waiting in the backlog">
         <input type="checkbox" bind:checked={newAutoDispatch} /> auto-claim
       </label>
       <button class="btn btn-primary btn-sm" onclick={doAddRepo} disabled={addBusy || !newRepo.trim() || boards.length === 0}>
-        {addBusy ? "Adding…" : "Monitor"}
+        {addBusy ? "Adding…" : "Monitor repo"}
       </button>
     </div>
-    {#if addError}<p class="harness-err" style="margin-top:.4rem">{addError}</p>{/if}
-    {#if boards.length === 0}<p class="harness-hint">Create a board first (Planner) — repos sync onto boards.</p>{/if}
+    {#if addError}<p class="form-err">{addError}</p>{/if}
+    {#if boards.length === 0}<p class="panel-sub">Create a board first (Planner) — repos sync onto boards.</p>{/if}
+  </section>
+
+  <!-- Dispatcher -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h3>Dispatcher</h3>
+        <p class="panel-sub">Picks up claimed tasks and runs agents for them. Set concurrency to 0 to pause — claimed tasks then wait for a manual run.</p>
+      </div>
+      {#if status}
+        <span class="chip" class:chip-ok={status.dispatcher.enabled} class:chip-off={!status.dispatcher.enabled}>
+          {status.dispatcher.enabled ? "running" : "paused"}
+        </span>
+      {/if}
+    </div>
+    {#if status}
+      <div class="stat-row">
+        <div class="stat">
+          <span class="stat-value">{status.dispatcher.activeRuns} / {status.dispatcher.maxConcurrent || "—"}</span>
+          <span class="stat-label">agents running</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">${status.dispatcher.monthlySpend.toFixed(2)}</span>
+          <span class="stat-label">spent this month{status.dispatcher.costCap > 0 ? ` of $${status.dispatcher.costCap.toFixed(0)}` : ""}</span>
+        </div>
+      </div>
+      <div class="inline-form">
+        <label class="field">agents at once
+          <input type="number" bind:value={dispMax} min="0" max="16" style="width:4.5rem" />
+        </label>
+        <label class="field">monthly cost cap ($)
+          <input type="number" bind:value={dispCap} min="0" step="1" style="width:5.5rem" />
+        </label>
+        <button class="btn btn-primary btn-sm" onclick={doSaveDispatcher} disabled={dispBusy}>
+          {dispBusy ? "Saving…" : "Save limits"}
+        </button>
+        {#if dispMsg}<span class="form-note" class:form-err-inline={dispMsg !== "saved"}>{dispMsg}</span>{/if}
+      </div>
+    {/if}
   </section>
 
   <!-- Webhooks -->
-  <section class="harness-section">
-    <h3>Webhooks</h3>
-    <p class="harness-hint">
-      Polling works on its own; webhooks make it instant and enable <code>@vibecockpit</code> mentions
-      and CI-failure fixers. Register the shown URL in your GitHub repo under Settings → Webhooks.
-      The secret value itself must be set as an environment variable — the UI only stores its name.
-    </p>
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h3>Webhooks</h3>
+        <p class="panel-sub">
+          Optional but recommended: instant sync, <code>@vibecockpit</code> mentions and automatic CI-failure fixers.
+          Register the shown URL in your GitHub repo under Settings → Webhooks (events: issues, pull_request, issue_comment, pull_request_review_comment, check_suite).
+          The secret value itself must be set as an environment variable — the UI only stores its name.
+        </p>
+      </div>
+    </div>
     {#if webhookConfigs.length > 0}
       <div class="repo-cards">
         {#each webhookConfigs as wc (wc.name)}
           <div class="repo-card">
             <div class="repo-card-head">
               <span class="repo-name">{wc.name}</span>
-              <span class="harness-muted">({wc.source})</span>
+              <span class="chip">{wc.source}</span>
               <button class="link-btn repo-remove" title="Remove webhook" onclick={() => doRemoveWebhook(wc.name)}>remove</button>
             </div>
-            <div class="repo-card-line"><code>{location.origin}{wc.path}</code> → board <code>{wc.board}</code></div>
-            <div class="repo-card-line">
+            <div class="repo-meta">
+              <span class="repo-meta-item"><code>{location.origin}{wc.path}</code> → board <code>{wc.board}</code></span>
+            </div>
+            <div class="repo-status">
               {#if wc.secretEnv}
                 {#if wc.secretSet}
-                  <span class="secret-ok">secret <code>{wc.secretEnv}</code> is set</span>
+                  <span class="dot dot-ok"></span>
+                  <span class="status-ok">secret <code>{wc.secretEnv}</code> is set</span>
                 {:else}
-                  <span class="secret-state">secret env var <code>{wc.secretEnv}</code> is not set — signature checks will fail</span>
+                  <span class="dot dot-warn"></span>
+                  <span class="status-warn">env var <code>{wc.secretEnv}</code> is not set — signature checks will fail</span>
                 {/if}
               {:else}
-                <span class="harness-muted">no secret configured — deliveries are not verified</span>
+                <span class="dot dot-warn"></span>
+                <span class="status-warn">no secret — deliveries are not verified</span>
               {/if}
             </div>
           </div>
         {/each}
       </div>
     {/if}
-    <div class="harness-addform">
+    <div class="inline-form">
       <input type="text" bind:value={whName} placeholder="Name (e.g. github)" style="flex:1" />
       <select bind:value={whBoard} style="flex:1" title="Board the tasks land on">
         {#each boards as b (b.name)}
@@ -350,75 +442,58 @@
         {whBusy ? "Adding…" : "Add webhook"}
       </button>
     </div>
-    {#if whError}<p class="harness-err" style="margin-top:.4rem">{whError}</p>{/if}
+    {#if whError}<p class="form-err">{whError}</p>{/if}
 
     {#if deliveries.length > 0}
-      <h4 class="harness-subhead">Recent deliveries</h4>
-      <div class="harness-deliveries">
+      <h4 class="subhead">Recent deliveries</h4>
+      <div class="deliveries">
         {#each deliveries.slice(0, 10) as d (d.at + d.event)}
-          <div class="harness-delivery">
+          <div class="delivery">
             <span class="delivery-status" class:delivery-ok={d.status === 200}>{d.status}</span>
             <span class="delivery-event">{d.event}</span>
             <span class="delivery-detail" title={d.detail}>{d.detail}</span>
-            <span class="harness-muted">{relativeTime(d.at)}</span>
+            <span class="delivery-time">{relativeTime(d.at)}</span>
           </div>
         {/each}
       </div>
     {/if}
   </section>
 
-  <!-- Roles -->
-  <section class="harness-section">
-    <h3>Roles</h3>
-    <p class="harness-hint">
-      Specializations a task can carry — set on the task, by a playbook, or by a board rule.
-      Customize via <code>roles:</code> in <code>config.yaml</code> or the prompt files in <code>~/.config/vibecockpit/roles/</code>.
-    </p>
-    <div class="harness-cards">
-      {#each roleNames as name (name)}
-        {@const r = status.roles[name]}
-        <div class="harness-card harness-card-wide">
-          <span class="harness-card-value">{name}</span>
-          <span class="harness-card-label">
-            {r.tool || "any tool"}{r.model ? ` · ${r.model}` : ""}{r.readonly ? " · readonly" : ""}{r.maxIterations > 1 ? ` · ≤${r.maxIterations} iters` : ""}
-          </span>
-          {#if r.prompt}<p class="harness-prompt">{r.prompt.slice(0, 140)}{r.prompt.length > 140 ? "…" : ""}</p>{/if}
-        </div>
-      {/each}
-    </div>
-  </section>
-
   <!-- Playbooks -->
-  <section class="harness-section">
-    <h3>Playbooks</h3>
-    <p class="harness-hint">
-      Playbooks pre-fill new tasks (role, prompt, acceptance criteria) — pick them in the Planner's Add Task dialog.
-      {#if status?.mcpServers?.length}
-        MCP servers available for injection: {status.mcpServers.join(", ")} (reference by name in <code>config.yaml</code>).
-      {/if}
-    </p>
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h3>Playbooks</h3>
+        <p class="panel-sub">
+          Reusable task presets (role, prompt, acceptance criteria) — pick them in the Planner's Add Task dialog.
+          {#if status?.mcpServers?.length}
+            MCP servers available for injection: {status.mcpServers.join(", ")} (reference by name in <code>config.yaml</code>).
+          {/if}
+        </p>
+      </div>
+    </div>
     {#if templateNames.length > 0}
-      <div class="harness-cards">
+      <div class="tile-grid">
         {#each templateNames as name (name)}
           {@const t = status.templates[name]}
-          <div class="harness-card harness-card-wide">
-            <div class="repo-card-head">
-              <span class="harness-card-value">{name}</span>
-              <button class="link-btn repo-remove" title="Delete playbook" onclick={() => doDeletePlaybook(name)}>delete</button>
+          <div class="tile">
+            <div class="tile-head">
+              <span class="tile-title">{name}</span>
+              <button class="link-btn" title="Delete playbook" onclick={() => doDeletePlaybook(name)}>delete</button>
             </div>
-            <span class="harness-card-label">
+            <span class="tile-meta">
               {t.role || "no role"}{t.priority ? ` · ${t.priority}` : ""}{t.tool ? ` · ${t.tool}` : ""}
             </span>
-            {#if t.description}<p class="harness-prompt">{t.description.slice(0, 140)}{t.description.length > 140 ? "…" : ""}</p>{/if}
+            {#if t.description}<p class="tile-desc">{t.description.slice(0, 140)}{t.description.length > 140 ? "…" : ""}</p>{/if}
             {#if t.acceptance?.length}
-              <p class="harness-prompt">✓ {t.acceptance.join(" · ")}</p>
+              <p class="tile-accept">✓ {t.acceptance.join(" · ")}</p>
             {/if}
           </div>
         {/each}
       </div>
     {/if}
-    <div class="playbook-form">
-      <div class="harness-addform" style="margin-top:0">
+    <div class="stack-form">
+      <div class="inline-form" style="margin-top:0">
         <input type="text" bind:value={pbName} placeholder="Name (lowercase-with-dashes)" style="flex:1" />
         <select bind:value={pbRole} title="Role the task carries">
           <option value="">no role</option>
@@ -438,60 +513,130 @@
         <button class="btn btn-primary btn-sm" onclick={doSavePlaybook} disabled={pbBusy || !pbName.trim()}>
           {pbBusy ? "Saving…" : "Save playbook"}
         </button>
-        {#if pbError}<span class="harness-err" style="margin-left:.5rem">{pbError}</span>{/if}
+        {#if pbError}<span class="form-err-inline" style="margin-left:.5rem">{pbError}</span>{/if}
       </div>
+    </div>
+  </section>
+
+  <!-- Roles -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h3>Roles</h3>
+        <p class="panel-sub">
+          Specializations a task can carry — set on the task, by a playbook, or by a board rule.
+          Customize via <code>roles:</code> in <code>config.yaml</code> or the prompt files in <code>~/.config/vibecockpit/roles/</code>.
+        </p>
+      </div>
+    </div>
+    <div class="tile-grid">
+      {#each roleNames as name (name)}
+        {@const r = status.roles[name]}
+        <div class="tile">
+          <div class="tile-head">
+            <span class="tile-title">{name}</span>
+          </div>
+          <span class="tile-meta">
+            {r.tool || "any tool"}{r.model ? ` · ${r.model}` : ""}{r.readonly ? " · readonly" : ""}{r.maxIterations > 1 ? ` · ≤${r.maxIterations} iters` : ""}
+          </span>
+          {#if r.prompt}<p class="tile-desc">{r.prompt.slice(0, 140)}{r.prompt.length > 140 ? "…" : ""}</p>{/if}
+        </div>
+      {/each}
     </div>
   </section>
 </div>
 
 <style>
-  .harness-page { max-width: 1000px; margin: 0 auto; padding: 0 1rem 2rem; }
-  .harness-section { margin-bottom: 1.8rem; }
-  .harness-section h3 { font-size: .95rem; font-weight: 700; margin-bottom: .6rem; }
-  .harness-section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .6rem; }
-  .harness-section-head h3 { margin: 0; }
-  .harness-subhead { font-size: .82rem; font-weight: 600; margin: .8rem 0 .3rem; color: var(--text-secondary); }
-  .harness-hint { font-size: .8rem; color: var(--text-muted); line-height: 1.5; }
-  .harness-hint code, .repo-card-line code { font-size: .72rem; background: var(--surface); padding: .1rem .3rem; border-radius: 3px; }
-  .harness-error { background: var(--danger); color: #fff; padding: .5rem .8rem; border-radius: var(--radius-sm); margin-bottom: 1rem; font-size: .85rem; }
-  .harness-err { color: var(--danger); font-size: .8rem; }
-  .harness-muted { color: var(--text-muted); font-size: .8rem; }
+  .harness-page { max-width: 1040px; margin: 0 auto; padding: 0 1rem 2.5rem; display: flex; flex-direction: column; gap: 1.1rem; }
 
-  .flow-strip { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .55rem .8rem; }
-  .flow-step { font-size: .76rem; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
-  .flow-arrow { color: var(--text-muted); font-size: .8rem; }
+  .banner-error { background: var(--danger); color: #fff; padding: .5rem .8rem; border-radius: var(--radius-sm); font-size: .85rem; }
 
-  .harness-cards { display: flex; gap: .7rem; flex-wrap: wrap; }
-  .harness-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .7rem .9rem; min-width: 8rem; display: flex; flex-direction: column; gap: .15rem; }
-  .harness-card-wide { min-width: 15rem; max-width: 22rem; }
-  .harness-card-value { font-size: 1rem; font-weight: 700; }
-  .harness-card-label { font-size: .7rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .4px; }
-  .harness-prompt { font-size: .75rem; color: var(--text-secondary); margin-top: .35rem; line-height: 1.4; }
+  /* --- the loop stepper --- */
+  .loop-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: .9rem 1.1rem; }
+  .loop-track { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+  .loop-step { display: flex; align-items: center; gap: .5rem; }
+  .loop-num { width: 1.35rem; height: 1.35rem; border-radius: 50%; background: var(--primary-glow); color: var(--primary); font-size: .72rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .loop-text { font-size: .8rem; font-weight: 600; color: var(--text); white-space: nowrap; }
+  .loop-link { flex: 1; min-width: .8rem; height: 1px; background: var(--border); }
 
-  .repo-cards { display: flex; flex-direction: column; gap: .5rem; margin-top: .5rem; }
-  .repo-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .55rem .8rem; display: flex; flex-direction: column; gap: .2rem; }
+  /* --- trigger cards --- */
+  .triggers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .8rem; }
+  .trigger-card { display: flex; gap: .7rem; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: .85rem 1rem; }
+  .trigger-icon { flex: none; width: 2rem; height: 2rem; border-radius: var(--radius-sm); background: var(--primary-glow); color: var(--primary); display: flex; align-items: center; justify-content: center; }
+  .trigger-icon svg { width: 1.05rem; height: 1.05rem; }
+  .trigger-body { display: flex; flex-direction: column; gap: .25rem; align-items: flex-start; }
+  .trigger-title { font-size: .85rem; font-weight: 700; }
+  .trigger-desc { font-size: .76rem; color: var(--text-secondary); line-height: 1.45; }
+  .trigger-desc code { font-size: .7rem; background: var(--bg); padding: .05rem .3rem; border-radius: 3px; }
+
+  .chip { font-size: .66rem; font-weight: 700; padding: .12rem .5rem; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
+  .chip-ok { background: var(--success-dim); border-color: transparent; color: var(--success); }
+  .chip-off { background: var(--danger-dim); border-color: transparent; color: var(--danger); }
+
+  /* --- panels --- */
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem 1.1rem; }
+  .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: .7rem; }
+  .panel-head h3 { font-size: .95rem; font-weight: 700; margin: 0 0 .2rem; }
+  .panel-sub { font-size: .78rem; color: var(--text-secondary); line-height: 1.5; margin: 0; }
+  .panel-sub code { font-size: .7rem; background: var(--bg); padding: .05rem .3rem; border-radius: 3px; }
+  .subhead { font-size: .8rem; font-weight: 600; margin: .9rem 0 .35rem; color: var(--text-secondary); }
+  .empty-state { font-size: .82rem; color: var(--text-secondary); background: var(--bg); border: 1px dashed var(--border); border-radius: var(--radius-sm); padding: .9rem 1rem; text-align: center; }
+
+  /* --- repo / webhook cards --- */
+  .repo-cards { display: flex; flex-direction: column; gap: .55rem; }
+  .repo-card { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .6rem .8rem; display: flex; flex-direction: column; gap: .3rem; transition: border-color var(--transition); }
+  .repo-card:hover { border-color: var(--primary); }
   .repo-card-head { display: flex; align-items: center; gap: .5rem; }
   .repo-name { font-weight: 700; font-size: .88rem; }
   .repo-link { color: var(--primary); text-decoration: none; font-weight: 700; font-size: .88rem; }
   .repo-link:hover { text-decoration: underline; }
   .repo-remove { margin-left: auto; }
-  .repo-card-line { font-size: .78rem; color: var(--text-secondary); }
+  .repo-meta { display: flex; gap: .9rem; flex-wrap: wrap; }
+  .repo-meta-item { font-size: .76rem; color: var(--text-secondary); }
+  .repo-meta-item code, .repo-status code { font-size: .7rem; background: var(--bg); padding: .05rem .3rem; border-radius: 3px; }
+  .repo-status { display: flex; align-items: center; gap: .4rem; font-size: .76rem; }
+  .dot { width: .45rem; height: .45rem; border-radius: 50%; background: var(--border); flex: none; }
+  .dot-ok { background: var(--success); }
+  .dot-err { background: var(--danger); }
+  .dot-warn { background: var(--warning, #f59e0b); }
+  .status-ok { color: var(--success); }
+  .status-err { color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status-warn { color: var(--warning, #f59e0b); }
+  .status-idle { color: var(--text-secondary); }
 
-  .harness-tag { font-size: .62rem; font-weight: 700; color: var(--success, #22c55e); border: 1px solid var(--success, #22c55e); border-radius: 3px; padding: 0 .3rem; vertical-align: middle; }
-  .harness-check { display: flex; align-items: center; gap: .3rem; font-size: .78rem; color: var(--text-secondary); white-space: nowrap; }
-  .harness-addform { display: flex; gap: .5rem; align-items: center; margin-top: .7rem; flex-wrap: wrap; }
-  .harness-field { display: flex; align-items: center; gap: .35rem; font-size: .78rem; color: var(--text-secondary); }
-  .secret-state { font-size: .78rem; color: var(--warning, #f59e0b); }
-  .secret-ok { font-size: .78rem; color: var(--success, #22c55e); }
+  /* --- forms --- */
+  .inline-form { display: flex; gap: .5rem; align-items: center; margin-top: .75rem; flex-wrap: wrap; }
+  .check { display: flex; align-items: center; gap: .3rem; font-size: .78rem; color: var(--text-secondary); white-space: nowrap; }
+  .field { display: flex; align-items: center; gap: .35rem; font-size: .78rem; color: var(--text-secondary); }
+  .form-err { color: var(--danger); font-size: .8rem; margin: .45rem 0 0; }
+  .form-err-inline { color: var(--danger); font-size: .8rem; }
+  .form-note { font-size: .78rem; color: var(--success); }
+  .stack-form { display: flex; flex-direction: column; gap: .45rem; margin-top: .75rem; max-width: 34rem; }
+  .stack-form textarea { width: 100%; font-size: .8rem; padding: .4rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); resize: vertical; font-family: inherit; }
 
-  .playbook-form { display: flex; flex-direction: column; gap: .45rem; margin-top: .7rem; max-width: 34rem; }
-  .playbook-form textarea { width: 100%; font-size: .8rem; padding: .4rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); resize: vertical; }
+  /* --- stats --- */
+  .stat-row { display: flex; gap: .7rem; flex-wrap: wrap; }
+  .stat { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .55rem .85rem; min-width: 8rem; display: flex; flex-direction: column; gap: .1rem; }
+  .stat-value { font-size: 1.05rem; font-weight: 700; }
+  .stat-label { font-size: .68rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .4px; }
 
-  .harness-deliveries { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
-  .harness-delivery { display: flex; gap: .5rem; align-items: baseline; font-size: .76rem; padding: .3rem .6rem; border-bottom: 1px solid var(--border); }
-  .harness-delivery:last-child { border-bottom: none; }
+  /* --- tiles (roles, playbooks) --- */
+  .tile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .6rem; }
+  .tile { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .6rem .75rem; display: flex; flex-direction: column; gap: .15rem; transition: border-color var(--transition); }
+  .tile:hover { border-color: var(--primary); }
+  .tile-head { display: flex; align-items: center; justify-content: space-between; }
+  .tile-title { font-weight: 700; font-size: .86rem; }
+  .tile-meta { font-size: .68rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .4px; }
+  .tile-desc { font-size: .75rem; color: var(--text-secondary); margin: .3rem 0 0; line-height: 1.45; }
+  .tile-accept { font-size: .73rem; color: var(--success); margin: .25rem 0 0; }
+
+  /* --- deliveries --- */
+  .deliveries { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+  .delivery { display: flex; gap: .5rem; align-items: baseline; font-size: .76rem; padding: .35rem .6rem; border-bottom: 1px solid var(--border); }
+  .delivery:last-child { border-bottom: none; }
   .delivery-status { font-weight: 700; color: var(--danger); }
-  .delivery-ok { color: var(--success, #22c55e); }
+  .delivery-ok { color: var(--success); }
   .delivery-event { font-weight: 600; white-space: nowrap; }
   .delivery-detail { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .delivery-time { color: var(--text-secondary); white-space: nowrap; }
 </style>
