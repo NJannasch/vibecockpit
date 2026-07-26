@@ -89,6 +89,7 @@ type GitHubSyncConfig struct {
 	Label           string `yaml:"label,omitempty" json:"label,omitempty"`       // only sync issues with this label
 	IntervalMinutes int    `yaml:"interval_minutes,omitempty" json:"intervalMinutes,omitempty"`
 	AutoDispatch    bool   `yaml:"auto_dispatch,omitempty" json:"autoDispatch,omitempty"`
+	Playbook        string `yaml:"playbook,omitempty" json:"playbook,omitempty"` // template applied to newly synced tasks
 }
 
 // HarnessConfig holds limits for the auto-dispatch loop.

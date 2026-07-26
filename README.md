@@ -86,6 +86,7 @@ github_sync:                    # poll issues/PRs onto a board
     board: my-project
     label: agent-ready          # optional filter
     auto_dispatch: true         # new issues land in "claimed"
+    playbook: bug-triage        # optional: playbook applied to every new task from this repo
 
 webhooks:                       # or push instead of poll (instant)
   - name: github
@@ -126,6 +127,13 @@ rules:                          # transition automation
 ```
 
 Secrets stay out of config: `.vibecockpit/env` (chmod 600) holds `KEY=VALUE` pairs injected into every run. Webhook events handled: issues/PRs (mirrored), `check_suite` failures (→ claimed fixer task, deduped per commit), `@vibecockpit` mentions in issue/PR comments and review comments (→ task from comment, done tasks get reclaimed). See `examples/vibecockpit-setup.sh` for a worktree bootstrap recipe.
+
+### Triggering a specific playbook from GitHub
+
+Playbooks (templates) decide *how* an agent works a task — role, priority, prompt prefix, acceptance criteria. Two ways to pick one from GitHub:
+
+- **Per repo**: set `playbook: <name>` on a `github_sync` entry (or pick one in the Harness page when adding the repo). Every new issue/PR from that repo gets the playbook — works with plain polling, no webhook needed.
+- **Per issue/PR**: comment `@vibecockpit /<name> <what to do>` (requires a webhook). Example: `@vibecockpit /ci-fixer the build is red`. Works on issue comments and PR review comments; mentioning a done task re-claims it. Unknown names still create the task, just without a playbook (noted in the task history).
 
 ## Install
 

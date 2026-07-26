@@ -120,6 +120,65 @@ func TestWebhookIssuesLifecycle(t *testing.T) {
 	}
 }
 
+func TestWebhookIssuesEventAppliesRepoPlaybook(t *testing.T) {
+	w, b := setupWebhook(t, "")
+	w.cfg.GitHubSync = []config.GitHubSyncConfig{{Repo: "o/r", Board: "test", Playbook: "bug-triage"}}
+	w.cfg.Templates = map[string]config.TaskTemplate{
+		"bug-triage": {Role: "triage", Priority: "high"},
+	}
+
+	status, detail := postEvent(t, w, "gh", "issues", "", issuesOpenedPayload)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s)", status, detail)
+	}
+	task, _ := reloadBoard(t, b).FindTaskByExternalRef("github:o/r#42")
+	if task == nil {
+		t.Fatal("task not created from issues event")
+	}
+	if task.Role != "triage" || task.Priority != "high" {
+		t.Errorf("role/priority = %q/%q, want from repo playbook", task.Role, task.Priority)
+	}
+}
+
+func TestWebhookMentionAppliesPlaybook(t *testing.T) {
+	w, b := setupWebhook(t, "")
+	w.cfg.Templates = map[string]config.TaskTemplate{
+		"ci-fixer": {Role: "fixer", Description: "Fix the failing CI:"},
+	}
+	payload := `{
+	  "action": "created",
+	  "issue": {"number": 5, "title": "Build broken", "html_url": "https://github.com/o/r/issues/5"},
+	  "comment": {"body": "@vibecockpit /ci-fixer please handle this", "html_url": "https://github.com/o/r/issues/5#issuecomment-1"},
+	  "repository": {"full_name": "o/r"}
+	}`
+	status, detail := postEvent(t, w, "gh", "issue_comment", "", payload)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s)", status, detail)
+	}
+	task, _ := reloadBoard(t, b).FindTaskByExternalRef("github:o/r#5")
+	if task == nil {
+		t.Fatal("mention did not create task")
+	}
+	if task.Role != "fixer" {
+		t.Errorf("role = %q, want fixer from /ci-fixer", task.Role)
+	}
+	if !strings.HasPrefix(task.Description, "Fix the failing CI:") {
+		t.Errorf("description = %q, want playbook prefix", task.Description)
+	}
+
+	// unknown playbook → plain task, noted in history
+	unknown := strings.Replace(payload, "/ci-fixer", "/nope", 1)
+	unknown = strings.Replace(unknown, `"number": 5`, `"number": 6`, 1)
+	status, detail = postEvent(t, w, "gh", "issue_comment", "", unknown)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s)", status, detail)
+	}
+	task, _ = reloadBoard(t, b).FindTaskByExternalRef("github:o/r#6")
+	if task == nil || task.Role != "" {
+		t.Errorf("unknown playbook: task = %+v, want plain task", task)
+	}
+}
+
 func TestWebhookBadSignature(t *testing.T) {
 	t.Setenv("WH_SECRET", "s3cret")
 	w, _ := setupWebhook(t, "WH_SECRET")

@@ -277,7 +277,15 @@ func (w *WebhookReceiver) upsertEvent(boardName, repo string, number int,
 	if err != nil {
 		return http.StatusInternalServerError, err.Error()
 	}
-	created := upsertExternal(b, ExternalRef(repo, number), title, url, bodyText, closed, false)
+	// If the repo is monitored with a playbook, apply it to new tasks.
+	var tmpl *config.TaskTemplate
+	for _, rc := range w.cfg.GitHubSync {
+		if rc.Repo == repo {
+			tmpl = resolvePlaybook(w.cfg, rc.Playbook)
+			break
+		}
+	}
+	created := upsertExternal(b, ExternalRef(repo, number), title, url, bodyText, closed, false, tmpl)
 	if err := b.Save(); err != nil {
 		return http.StatusInternalServerError, "save board: " + err.Error()
 	}
@@ -327,16 +335,24 @@ func (w *WebhookReceiver) createFixerTask(boardName string, ev *ghCheckSuiteEven
 
 // handleMention reacts to "@vibecockpit" in an issue or PR comment:
 // existing tasks get a note (done tasks are reclaimed), unknown items
-// get a new task built from the comment.
+// get a new task built from the comment. A "/playbook" token right
+// after the mention applies that playbook, e.g.:
+//
+//	@vibecockpit /ci-fixer please look at this
 func (w *WebhookReceiver) handleMention(boardName, repo string, item ghEventIssue,
 	commentBody, commentURL string) (int, string) {
 	b, err := w.board(boardName)
 	if err != nil {
 		return http.StatusInternalServerError, err.Error()
 	}
+	playbook, tmpl := w.mentionPlaybook(commentBody)
 	ref := ExternalRef(repo, item.Number)
 	if t, _ := b.FindTaskByExternalRef(ref); t != nil {
 		t.RecordHistory("mention", "webhook", commentURL)
+		if tmpl != nil {
+			ApplyTemplate(t, *tmpl) // fills empty fields only
+			t.RecordHistory("playbook", "webhook", playbook)
+		}
 		if t.Status == "done" {
 			_ = b.MoveTaskBy(t.ID, "claimed", "webhook")
 		}
@@ -349,6 +365,12 @@ func (w *WebhookReceiver) handleMention(boardName, repo string, item ghEventIssu
 		t, _ := b.FindTask(task.ID)
 		t.ExternalRef = ref
 		t.ExternalURL = item.URL
+		if tmpl != nil {
+			ApplyTemplate(t, *tmpl)
+			t.RecordHistory("playbook", "webhook", playbook)
+		} else if playbook != "" {
+			t.RecordHistory("playbook-missing", "webhook", playbook)
+		}
 		t.RecordHistory("created", "webhook", "@vibecockpit mention")
 		_ = b.MoveTaskBy(t.ID, "claimed", "webhook")
 	}
@@ -358,4 +380,21 @@ func (w *WebhookReceiver) handleMention(boardName, repo string, item ghEventIssu
 	t, _ := b.FindTaskByExternalRef(ref)
 	FireEvent(w.cfg, "webhook.received", b, t, 0)
 	return http.StatusOK, "handled mention"
+}
+
+// mentionPlaybook extracts an optional "/playbook" token directly
+// after the @vibecockpit mention and resolves it against the
+// configured templates. Returns ("", nil) when there is no token;
+// (name, nil) when the token names an unknown playbook.
+func (w *WebhookReceiver) mentionPlaybook(body string) (string, *config.TaskTemplate) {
+	idx := strings.Index(body, "@vibecockpit")
+	if idx < 0 {
+		return "", nil
+	}
+	rest := strings.TrimSpace(body[idx+len("@vibecockpit"):])
+	if !strings.HasPrefix(rest, "/") {
+		return "", nil
+	}
+	name := strings.TrimPrefix(strings.Fields(rest)[0], "/")
+	return name, resolvePlaybook(w.cfg, name)
 }

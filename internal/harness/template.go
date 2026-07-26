@@ -36,3 +36,16 @@ func ApplyTemplate(t *board.Task, tmpl config.TaskTemplate) {
 		}
 	}
 }
+
+// resolvePlaybook looks up a named playbook in the config. Unknown or
+// empty names resolve to nil so a typo never blocks syncing or webhook
+// handling — the task is just created without a playbook.
+func resolvePlaybook(cfg *config.Config, name string) *config.TaskTemplate {
+	if name == "" {
+		return nil
+	}
+	if tmpl, ok := cfg.Templates[name]; ok {
+		return &tmpl
+	}
+	return nil
+}

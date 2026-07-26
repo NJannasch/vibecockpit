@@ -158,6 +158,46 @@ func TestSyncAutoDispatch(t *testing.T) {
 	}
 }
 
+func TestSyncAppliesPlaybook(t *testing.T) {
+	cfg := setupBoard(t)
+	cfg.GitHubSync[0].Playbook = "ci-fixer"
+	cfg.Templates = map[string]config.TaskTemplate{
+		"ci-fixer": {
+			Role:        "fixer",
+			Priority:    "high",
+			Description: "Fix the failing CI:",
+			Acceptance:  []string{"run: make check"},
+		},
+	}
+	fakeGitHub(t, []ghIssue{{Number: 1, Title: "A", Body: "logs here", URL: "https://x/1", State: "OPEN"}}, nil)
+	if _, err := NewGitHubSync(cfg).syncRepo(cfg.GitHubSync[0]); err != nil {
+		t.Fatal(err)
+	}
+	task, _ := loadBoard(t, cfg).FindTaskByExternalRef("github:o/r#1")
+	if task == nil {
+		t.Fatal("task not created")
+	}
+	if task.Role != "fixer" || task.Priority != "high" {
+		t.Errorf("role/priority = %q/%q", task.Role, task.Priority)
+	}
+	if !strings.HasPrefix(task.Description, "Fix the failing CI:\n\nlogs here") {
+		t.Errorf("description = %q, want playbook prefix + issue body", task.Description)
+	}
+	if len(task.Acceptance) != 1 || task.Acceptance[0] != "run: make check" {
+		t.Errorf("acceptance = %v", task.Acceptance)
+	}
+
+	// unknown playbook names must not block syncing
+	cfg.GitHubSync[0].Playbook = "nope"
+	fakeGitHub(t, []ghIssue{{Number: 2, Title: "B", URL: "https://x/2", State: "OPEN"}}, nil)
+	if _, err := NewGitHubSync(cfg).syncRepo(cfg.GitHubSync[0]); err != nil {
+		t.Fatal(err)
+	}
+	if task, _ := loadBoard(t, cfg).FindTaskByExternalRef("github:o/r#2"); task == nil || task.Role != "" {
+		t.Errorf("unknown playbook: task = %+v, want plain task", task)
+	}
+}
+
 func TestSyncLabelFlag(t *testing.T) {
 	cfg := setupBoard(t)
 	cfg.GitHubSync[0].Label = "agent"

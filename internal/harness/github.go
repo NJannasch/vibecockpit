@@ -78,6 +78,7 @@ type RepoStatus struct {
 	Label        string `json:"label,omitempty"`
 	IntervalMin  int    `json:"intervalMinutes"`
 	AutoDispatch bool   `json:"autoDispatch"`
+	Playbook     string `json:"playbook,omitempty"`
 	LastRun      string `json:"lastRun,omitempty"`
 	LastError    string `json:"lastError,omitempty"`
 	LastCreated  int    `json:"lastCreated"`
@@ -96,6 +97,7 @@ func (g *GitHubSync) Status() []RepoStatus {
 			Label:        rc.Label,
 			IntervalMin:  rc.IntervalMinutes,
 			AutoDispatch: rc.AutoDispatch,
+			Playbook:     rc.Playbook,
 			LastCreated:  g.lastCreated[rc.Repo],
 			LastError:    g.lastErr[rc.Repo],
 		}
@@ -221,9 +223,10 @@ func (g *GitHubSync) syncRepo(rc config.GitHubSyncConfig) (int, error) {
 
 	created := 0
 	dirty := false
+	tmpl := resolvePlaybook(g.cfg, rc.Playbook)
 	for _, is := range issues {
 		if upsertExternal(b, ExternalRef(rc.Repo, is.Number), is.Title, is.URL,
-			is.Body, is.State == "CLOSED", rc.AutoDispatch) {
+			is.Body, is.State == "CLOSED", rc.AutoDispatch, tmpl) {
 			created++
 		}
 		dirty = true
@@ -231,7 +234,7 @@ func (g *GitHubSync) syncRepo(rc config.GitHubSyncConfig) (int, error) {
 	for _, pr := range prs {
 		closed := pr.State == "CLOSED" || pr.State == "MERGED"
 		if upsertExternal(b, ExternalRef(rc.Repo, pr.Number), pr.Title, pr.URL,
-			"", closed, rc.AutoDispatch) {
+			"", closed, rc.AutoDispatch, tmpl) {
 			created++
 		}
 		dirty = true
@@ -246,8 +249,9 @@ func (g *GitHubSync) syncRepo(rc config.GitHubSyncConfig) (int, error) {
 }
 
 // upsertExternal mirrors one external item into the board. Returns true
-// when a new task was created.
-func upsertExternal(b *board.Board, ref, title, url, body string, closed, autoDispatch bool) bool {
+// when a new task was created. A non-nil template is applied to newly
+// created tasks (the repo's configured playbook or a mention command).
+func upsertExternal(b *board.Board, ref, title, url, body string, closed, autoDispatch bool, tmpl *config.TaskTemplate) bool {
 	if t, _ := b.FindTaskByExternalRef(ref); t != nil {
 		changed := false
 		if t.Title != title && title != "" {
@@ -281,6 +285,9 @@ func upsertExternal(b *board.Board, ref, title, url, body string, closed, autoDi
 	nt, _ := b.FindTask(t.ID)
 	nt.ExternalRef = ref
 	nt.ExternalURL = url
+	if tmpl != nil {
+		ApplyTemplate(nt, *tmpl)
+	}
 	if autoDispatch {
 		_ = b.MoveTaskBy(nt.ID, "claimed", "github-sync")
 	}

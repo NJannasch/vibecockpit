@@ -217,6 +217,12 @@ func (s *server) handleAddGitHubRepo(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, fmt.Sprintf("board %q not found — create it first", req.Board), 400)
 		return
 	}
+	if req.Playbook != "" {
+		if _, ok := s.cfg.Templates[req.Playbook]; !ok {
+			jsonError(w, fmt.Sprintf("playbook %q not found — create it first", req.Playbook), 400)
+			return
+		}
+	}
 	for _, rc := range s.cfg.GitHubSync {
 		if rc.Repo == req.Repo {
 			jsonError(w, "repo already monitored", 409)
