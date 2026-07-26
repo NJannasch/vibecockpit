@@ -311,6 +311,10 @@ export function saveTemplate(name, payload) {
   return mutateJSON(`/api/templates/${encodeURIComponent(name)}`, "PUT", payload, "Failed to save playbook");
 }
 
+export function saveBoardSettings(name, payload) {
+  return mutateJSON(`/api/boards/${encodeURIComponent(name)}/settings`, "PUT", payload, "Failed to save board settings");
+}
+
 export function deleteTemplate(name) {
   return mutateJSON(`/api/templates/${encodeURIComponent(name)}`, "DELETE", undefined, "Failed to delete playbook");
 }

@@ -258,6 +258,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("DELETE /api/webhooks/configs/{name}", s.handleDeleteWebhook)
 	mux.HandleFunc("PUT /api/templates/{name}", s.handleSaveTemplate)
 	mux.HandleFunc("DELETE /api/templates/{name}", s.handleDeleteTemplate)
+	mux.HandleFunc("PUT /api/boards/{name}/settings", s.handleBoardSettings)
 	mux.HandleFunc("GET /api/notifications", s.handleNotifications)
 	mux.HandleFunc("GET /api/chats", s.handleListChats)
 	mux.HandleFunc("POST /api/chats", s.handleCreateChat)

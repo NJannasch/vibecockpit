@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries, fetchTemplates, bulkAddTasks } from "../lib/api.js";
+  import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries, fetchTemplates, bulkAddTasks, saveBoardSettings } from "../lib/api.js";
   import { relativeTime, providerColors } from "../lib/utils.js";
 
   let { sessions = [] } = $props();
@@ -112,6 +112,69 @@
         fetchWebhookDeliveries(),
       ]);
     } catch { webhookConfigs = []; webhookDeliveries = []; }
+  }
+
+  // ── Board automation (rules + setup/env) ──
+  let rulesDraft = $state([]);
+  let setupDraft = $state("");
+  let envDraft = $state("");
+  let settingsBusy = $state(false);
+  let settingsMsg = $state("");
+
+  function openAutomation() {
+    showWebhooks = true;
+    loadWebhooks();
+    rulesDraft = (activeBoard?.rules || []).map((r) => ({
+      on: r.on || "",
+      if: r.if || "",
+      move: r.then?.move || "",
+      setRole: r.then?.setRole || "",
+      comment: r.then?.comment || "",
+      createTask: r.then?.createTask || "",
+      webhookOut: r.then?.webhookOut || "",
+    }));
+    setupDraft = activeBoard?.setup || "";
+    envDraft = (activeBoard?.env || []).join(", ");
+    settingsMsg = "";
+  }
+
+  function addRuleRow() {
+    rulesDraft = [...rulesDraft, { on: "", if: "", move: "", setRole: "", comment: "", createTask: "", webhookOut: "" }];
+  }
+
+  function removeRuleRow(i) {
+    rulesDraft = rulesDraft.filter((_, j) => j !== i);
+  }
+
+  async function saveAutomation() {
+    settingsBusy = true;
+    settingsMsg = "";
+    try {
+      const rules = rulesDraft
+        .filter((r) => r.on.trim())
+        .map((r) => ({
+          on: r.on.trim(),
+          if: r.if.trim() || undefined,
+          then: {
+            move: r.move || undefined,
+            setRole: r.setRole || undefined,
+            comment: r.comment.trim() || undefined,
+            createTask: r.createTask.trim() || undefined,
+            webhookOut: r.webhookOut.trim() || undefined,
+          },
+        }));
+      await saveBoardSettings(activeBoard.name, {
+        setup: setupDraft.trim(),
+        env: envDraft.split(",").map((x) => x.trim()).filter(Boolean),
+        rules,
+      });
+      settingsMsg = "saved";
+      await load();
+    } catch (e) {
+      settingsMsg = e.message;
+    } finally {
+      settingsBusy = false;
+    }
   }
 
   async function loadTemplates() {
@@ -445,7 +508,7 @@
         <div class="board-sidebar-header">
           <span class="board-sidebar-title">Boards</span>
           <span>
-            <button class="btn btn-sm" title="Automation & webhooks" onclick={() => { showWebhooks = true; loadWebhooks(); }}>&#9889;</button>
+            <button class="btn btn-sm" title="Board automation: rules, setup, webhooks" onclick={openAutomation}>&#9889;</button>
             <button class="btn btn-sm" onclick={() => { showCreateBoard = true; }}>+</button>
           </span>
         </div>
@@ -786,7 +849,72 @@
 {#if showWebhooks}
 <div class="board-overlay" onclick={() => { showWebhooks = false; }} role="dialog" aria-modal="true" tabindex="-1" onkeydown={(e) => { if (e.key === 'Escape') { showWebhooks = false; } }}>
   <div class="board-modal" onclick={(e) => e.stopPropagation()} role="presentation">
-    <h3>&#9889; Automation & Webhooks</h3>
+    <h3>&#9889; Board automation — {activeBoard?.name}</h3>
+
+    <!-- Transition rules -->
+    <div class="field">
+      <label>Rules — fire on task events</label>
+        <p class="field-hint">
+          Move tasks through review automatically. Events: <code>task.&lt;column&gt;</code> (e.g. <code>task.review</code>) and <code>webhook.received</code>.
+          Conditions are <code>&amp;&amp;</code>-joined terms like <code>task.role == "implement"</code>.
+        </p>
+        {#each rulesDraft as rule, i (i)}
+          <div class="rule-card">
+            <div class="rule-line">
+              <input type="text" list="rule-events" bind:value={rule.on} placeholder="on: task.review" style="flex:1" />
+              <input type="text" bind:value={rule.if} placeholder='if (optional): task.role == "implement"' style="flex:1.4" />
+              <button class="link-btn" title="Remove rule" onclick={() => removeRuleRow(i)}>✕</button>
+            </div>
+            <div class="rule-line">
+              <select bind:value={rule.move} title="Move the task">
+                <option value="">no move</option>
+                {#each columns() as col (col)}
+                  <option value={col}>move → {col}</option>
+                {/each}
+              </select>
+              <select bind:value={rule.setRole} title="Set the task's role">
+                <option value="">no role change</option>
+                {#each roleNames as rn (rn)}
+                  <option value={rn}>role → {rn}</option>
+                {/each}
+              </select>
+            </div>
+            <div class="rule-line">
+              <input type="text" bind:value={rule.comment} placeholder="comment on linked issue/PR (optional)" style="flex:1" />
+              <input type="text" bind:value={rule.createTask} placeholder="create follow-up task (optional)" style="flex:1" />
+              <input type="text" bind:value={rule.webhookOut} placeholder="POST to URL (optional)" style="flex:1" />
+            </div>
+          </div>
+        {/each}
+        <datalist id="rule-events">
+          <option value="task.backlog"></option>
+          <option value="task.claimed"></option>
+          <option value="task.in-progress"></option>
+          <option value="task.review"></option>
+          <option value="task.done"></option>
+          <option value="webhook.received"></option>
+        </datalist>
+        <button class="btn btn-sm" onclick={addRuleRow}>+ Add rule</button>
+    </div>
+
+    <!-- Setup & env -->
+    <div class="field" style="margin-top:.8rem">
+      <label for="setup-script">Worktree setup script</label>
+      <input id="setup-script" type="text" bind:value={setupDraft} placeholder=".vibecockpit/setup.sh (runs in each fresh worktree)" />
+      <label for="env-passthrough" style="margin-top:.5rem">Env passthrough</label>
+      <input id="env-passthrough" type="text" bind:value={envDraft} placeholder="GH_TOKEN, NPM_TOKEN — variable names forwarded to agent runs" />
+    </div>
+
+    <div class="board-modal-actions" style="justify-content:flex-start">
+      <button class="btn btn-primary btn-sm" onclick={saveAutomation} disabled={settingsBusy}>
+        {settingsBusy ? "Saving…" : "Save automation"}
+      </button>
+      {#if settingsMsg}
+        <span class="settings-msg" class:settings-err={settingsMsg !== "saved"}>{settingsMsg}</span>
+      {/if}
+    </div>
+
+    <hr class="automation-sep" />
 
     {#if webhookConfigs.length === 0}
       <p style="font-size:.85rem;color:var(--text-secondary)">
@@ -1050,6 +1178,12 @@
   .webhook-secret { font-size: .72rem; color: var(--warning, #f59e0b); white-space: nowrap; }
   .webhook-secret-ok { color: var(--success, #22c55e); }
   .webhook-deliveries { max-height: 12rem; overflow-y: auto; }
+  .rule-card { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .5rem .6rem; margin: .4rem 0; display: flex; flex-direction: column; gap: .35rem; }
+  .rule-line { display: flex; gap: .4rem; align-items: center; }
+  .rule-line input, .rule-line select { font-size: .78rem; }
+  .settings-msg { font-size: .78rem; color: var(--success, #22c55e); }
+  .settings-err { color: var(--danger); }
+  .automation-sep { border: none; border-top: 1px solid var(--border); margin: 1rem 0; }
   .webhook-delivery { display: flex; gap: .5rem; align-items: baseline; font-size: .75rem; padding: .25rem 0; border-bottom: 1px solid var(--border); }
   .webhook-delivery-status { font-weight: 700; color: var(--danger); }
   .webhook-delivery-ok { color: var(--success, #22c55e); }

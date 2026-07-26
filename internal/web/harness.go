@@ -269,3 +269,53 @@ func (s *server) handleDeleteGitHubRepo(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"status": "removed", "repo": repo})
 }
+
+// envNameRe validates variable names in a board's env passthrough list.
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// handleBoardSettings updates a board's automation settings (setup
+// script, env passthrough, transition rules) and persists the board.
+func (s *server) handleBoardSettings(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req struct {
+		Setup string       `json:"setup"`
+		Env   []string     `json:"env"`
+		Rules []board.Rule `json:"rules"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request", 400)
+		return
+	}
+	for _, v := range req.Env {
+		if !envNameRe.MatchString(v) {
+			jsonError(w, fmt.Sprintf("invalid env var name %q", v), 400)
+			return
+		}
+	}
+	for _, rule := range req.Rules {
+		if strings.TrimSpace(rule.On) == "" {
+			jsonError(w, "every rule needs an event (on)", 400)
+			return
+		}
+		a := rule.Then
+		if a.Move == "" && a.SetRole == "" && a.Comment == "" && a.CreateTask == "" && a.WebhookOut == "" {
+			jsonError(w, fmt.Sprintf("rule %q needs at least one action", rule.On), 400)
+			return
+		}
+	}
+	boards, _ := s.discoverBoards()
+	b := board.FindBoard(boards, name)
+	if b == nil {
+		jsonError(w, "board not found", 404)
+		return
+	}
+	b.Setup = req.Setup
+	b.Env = req.Env
+	b.Rules = req.Rules
+	if err := b.Save(); err != nil {
+		jsonError(w, "save board: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"setup": b.Setup, "env": b.Env, "rules": b.Rules})
+}
