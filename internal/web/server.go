@@ -1661,6 +1661,16 @@ func (s *server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
 		t.Acceptance = acc
 		t.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
+	if v, ok := req["mcp"].([]any); ok {
+		var mcp []string
+		for _, a := range v {
+			if s, ok := a.(string); ok {
+				mcp = append(mcp, s)
+			}
+		}
+		t.MCP = mcp
+		t.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
 	if v, ok := req["maxIterations"].(float64); ok {
 		t.MaxIterations = int(v)
 		t.UpdatedAt = time.Now().UTC().Format(time.RFC3339)

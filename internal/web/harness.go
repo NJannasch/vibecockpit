@@ -318,13 +318,16 @@ func (s *server) handleDeleteGitHubRepo(w http.ResponseWriter, r *http.Request) 
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // handleBoardSettings updates a board's automation settings (setup
-// script, env passthrough, transition rules) and persists the board.
+// script, env passthrough, task defaults, auto-review flag, transition
+// rules) and persists the board.
 func (s *server) handleBoardSettings(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
-		Setup string       `json:"setup"`
-		Env   []string     `json:"env"`
-		Rules []board.Rule `json:"rules"`
+		Setup      string             `json:"setup"`
+		Env        []string           `json:"env"`
+		Rules      []board.Rule       `json:"rules"`
+		Defaults   board.TaskDefaults `json:"defaults"`
+		AutoReview bool               `json:"autoReview"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid request", 400)
@@ -356,12 +359,17 @@ func (s *server) handleBoardSettings(w http.ResponseWriter, r *http.Request) {
 	b.Setup = req.Setup
 	b.Env = req.Env
 	b.Rules = req.Rules
+	b.Defaults = req.Defaults
+	b.AutoReview = req.AutoReview
 	if err := b.Save(); err != nil {
 		jsonError(w, "save board: "+err.Error(), 500)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"setup": b.Setup, "env": b.Env, "rules": b.Rules})
+	json.NewEncoder(w).Encode(map[string]any{
+		"setup": b.Setup, "env": b.Env, "rules": b.Rules,
+		"defaults": b.Defaults, "autoReview": b.AutoReview,
+	})
 }
 
 // handleSaveRole creates a role preset or overrides a built-in default

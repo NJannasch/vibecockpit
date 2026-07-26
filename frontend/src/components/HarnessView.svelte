@@ -69,6 +69,7 @@
   let rlModel = $state("");
   let rlPrompt = $state("");
   let rlMcp = $state("");
+  let rlEnv = $state("");
   let rlReadonly = $state(false);
   let rlMaxIter = $state(1);
   let rlEditing = $state(null);
@@ -271,6 +272,7 @@
     rlModel = r.model || "";
     rlPrompt = r.prompt || "";
     rlMcp = (r.mcp || []).join(", ");
+    rlEnv = (r.env || []).join(", ");
     rlReadonly = !!r.readonly;
     rlMaxIter = r.maxIterations || 1;
     rlError = "";
@@ -278,7 +280,7 @@
 
   function cancelEditRole() {
     rlEditing = null;
-    rlName = ""; rlTool = ""; rlModel = ""; rlPrompt = ""; rlMcp = "";
+    rlName = ""; rlTool = ""; rlModel = ""; rlPrompt = ""; rlMcp = ""; rlEnv = "";
     rlReadonly = false; rlMaxIter = 1;
   }
 
@@ -295,6 +297,7 @@
         readonly: rlReadonly || undefined,
         maxIterations: parseInt(rlMaxIter) > 1 ? parseInt(rlMaxIter) : undefined,
         mcp: rlMcp.split(",").map((s) => s.trim()).filter(Boolean),
+        env: rlEnv.split(",").map((s) => s.trim()).filter(Boolean),
       });
       cancelEditRole();
       await load();
@@ -460,8 +463,18 @@
     </div>
   </div>
 
+  <!-- quick nav -->
+  <nav class="page-nav">
+    <a href="#h-repos">Repos</a>
+    <a href="#h-dispatcher">Dispatcher</a>
+    <a href="#h-webhooks">Webhooks</a>
+    <a href="#h-playbooks">Playbooks</a>
+    <a href="#h-roles">Roles</a>
+    <a href="#h-mcp">MCP servers</a>
+  </nav>
+
   <!-- Monitored repos -->
-  <section class="panel">
+  <section class="panel" id="h-repos">
     <div class="panel-head">
       <div>
         <h3>Monitored repos</h3>
@@ -535,7 +548,7 @@
   </section>
 
   <!-- Dispatcher -->
-  <section class="panel">
+  <section class="panel" id="h-dispatcher">
     <div class="panel-head">
       <div>
         <h3>Dispatcher</h3>
@@ -574,7 +587,7 @@
   </section>
 
   <!-- Webhooks -->
-  <section class="panel">
+  <section class="panel" id="h-webhooks">
     <div class="panel-head">
       <div>
         <h3>Webhooks</h3>
@@ -645,7 +658,7 @@
   </section>
 
   <!-- Playbooks -->
-  <section class="panel">
+  <section class="panel" id="h-playbooks">
     <div class="panel-head">
       <div>
         <h3>Playbooks</h3>
@@ -682,6 +695,8 @@
           </div>
         {/each}
       </div>
+    {:else}
+      <div class="empty-state">No playbooks yet — create one below, then pick it when adding tasks or monitoring repos.</div>
     {/if}
     <div class="stack-form">
       <div class="inline-form" style="margin-top:0">
@@ -728,7 +743,7 @@
   </section>
 
   <!-- Roles -->
-  <section class="panel">
+  <section class="panel" id="h-roles">
     <div class="panel-head">
       <div>
         <h3>Roles</h3>
@@ -759,6 +774,9 @@
           {#if r.mcp?.length}
             <span class="tile-meta">mcp: {r.mcp.join(", ")}</span>
           {/if}
+          {#if r.env?.length}
+            <span class="tile-meta">env: {r.env.join(", ")}</span>
+          {/if}
           {#if r.prompt}<p class="tile-desc">{r.prompt.slice(0, 140)}{r.prompt.length > 140 ? "…" : ""}</p>{/if}
         </div>
       {/each}
@@ -782,6 +800,7 @@
         </label>
       </div>
       <input type="text" bind:value={rlMcp} placeholder="MCP servers, comma-separated (optional)" title={mcpNames.length > 0 ? `Configured: ${mcpNames.join(", ")}` : "No MCP servers configured"} />
+      <input type="text" bind:value={rlEnv} placeholder="Env passthrough, comma-separated (optional)" title="Variable names forwarded into runs with this role" />
       <textarea bind:value={rlPrompt} rows="3" placeholder="System prompt — who the agent is and how it should work"></textarea>
       <div>
         <button class="btn btn-primary btn-sm" onclick={doSaveRole} disabled={rlBusy || !rlName.trim()}>
@@ -796,7 +815,7 @@
   </section>
 
   <!-- MCP servers -->
-  <section class="panel">
+  <section class="panel" id="h-mcp">
     <div class="panel-head">
       <div>
         <h3>MCP servers</h3>
@@ -823,6 +842,8 @@
           </div>
         {/each}
       </div>
+    {:else}
+      <div class="empty-state">No MCP servers configured — add one below, then reference it by name in roles, playbooks or jobs.</div>
     {/if}
     <div class="stack-form">
       <div class="inline-form" style="margin-top:0">
@@ -870,7 +891,10 @@
   .chip-off { background: var(--danger-dim); border-color: transparent; color: var(--danger); }
 
   /* --- panels --- */
-  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem 1.1rem; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1rem 1.1rem; scroll-margin-top: .8rem; }
+  .page-nav { display: flex; gap: .4rem; flex-wrap: wrap; }
+  .page-nav a { font-size: .74rem; font-weight: 600; color: var(--text-secondary); text-decoration: none; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: .25rem .7rem; transition: color var(--transition), border-color var(--transition); }
+  .page-nav a:hover { color: var(--primary); border-color: var(--primary); }
   .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: .7rem; }
   .panel-head h3 { font-size: .95rem; font-weight: 700; margin: 0 0 .2rem; }
   .panel-sub { font-size: .78rem; color: var(--text-secondary); line-height: 1.5; margin: 0; }

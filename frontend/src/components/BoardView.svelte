@@ -118,6 +118,9 @@
   let rulesDraft = $state([]);
   let setupDraft = $state("");
   let envDraft = $state("");
+  let defToolDraft = $state("");
+  let defModelDraft = $state("");
+  let autoReviewDraft = $state(false);
   let settingsBusy = $state(false);
   let settingsMsg = $state("");
 
@@ -135,6 +138,9 @@
     }));
     setupDraft = activeBoard?.setup || "";
     envDraft = (activeBoard?.env || []).join(", ");
+    defToolDraft = activeBoard?.defaults?.tool || "";
+    defModelDraft = activeBoard?.defaults?.model || "";
+    autoReviewDraft = !!activeBoard?.autoReview;
     settingsMsg = "";
   }
 
@@ -167,6 +173,8 @@
         setup: setupDraft.trim(),
         env: envDraft.split(",").map((x) => x.trim()).filter(Boolean),
         rules,
+        defaults: { tool: defToolDraft, model: defModelDraft.trim() },
+        autoReview: autoReviewDraft,
       });
       settingsMsg = "saved";
       await load();
@@ -763,6 +771,12 @@
         <input id="edit-maxiter" type="number" min="1" max="10" value={selectedTask.maxIterations || 1}
           onchange={(e) => updateField(selectedTask.id, "maxIterations", parseInt(e.target.value) || 1)} />
       </div>
+      <div class="field" style="flex:1.4">
+        <label for="edit-mcp">MCP servers <span style="font-weight:400;color:var(--text-muted)">(comma-separated, injected into the run)</span></label>
+        <input id="edit-mcp" type="text" value={(selectedTask.mcp || []).join(", ")}
+          onchange={(e) => updateField(selectedTask.id, "mcp", e.target.value.split(",").map(s => s.trim()).filter(Boolean))}
+          placeholder="github, postgres" />
+      </div>
       {#if selectedTask.iterations > 0}
         <div class="field" style="flex:1">
           <span style="font-size:.78rem;font-weight:500;color:var(--text-secondary)">Current iteration</span>
@@ -903,6 +917,19 @@
       <input id="setup-script" type="text" bind:value={setupDraft} placeholder=".vibecockpit/setup.sh (runs in each fresh worktree)" />
       <label for="env-passthrough" style="margin-top:.5rem">Env passthrough</label>
       <input id="env-passthrough" type="text" bind:value={envDraft} placeholder="GH_TOKEN, NPM_TOKEN — variable names forwarded to agent runs" />
+      <label style="margin-top:.5rem">Task defaults</label>
+      <div style="display:flex;gap:.5rem;align-items:center">
+        <select bind:value={defToolDraft} title="Default tool for new tasks" style="flex:1">
+          <option value="">no default tool</option>
+          {#each availableProviders as p (p)}
+            <option value={p}>{p}</option>
+          {/each}
+        </select>
+        <input type="text" bind:value={defModelDraft} placeholder="Default model (optional)" style="flex:1.4" />
+        <label style="display:flex;align-items:center;gap:.3rem;font-size:.78rem;color:var(--text-secondary);white-space:nowrap" title="Exposed to rule conditions as board.auto_review">
+          <input type="checkbox" bind:checked={autoReviewDraft} /> auto-review flag
+        </label>
+      </div>
     </div>
 
     <div class="board-modal-actions" style="justify-content:flex-start">
@@ -918,14 +945,9 @@
 
     {#if webhookConfigs.length === 0}
       <p style="font-size:.85rem;color:var(--text-secondary)">
-        No webhooks configured yet. Add one to your <code>config.yaml</code> to let GitHub push work onto a board
-        (new issues, failing CI, <code>@vibecockpit</code> mentions):
+        No webhooks configured yet. Add one on the <a href="/harness">Harness page</a> to let GitHub push work onto a board
+        (new issues, failing CI, <code>@vibecockpit</code> mentions).
       </p>
-      <pre class="mcp-inline-snippet">{`webhooks:
-  - name: github
-    source: github
-    secret_env: VIBECOCKPIT_WEBHOOK_SECRET
-    board: my-board`}</pre>
     {:else}
       <div class="field">
         <label>Configured endpoints</label>
