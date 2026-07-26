@@ -7,8 +7,8 @@
    */
   import { onMount, onDestroy } from "svelte";
   import {
-    fetchHarnessStatus, fetchGitHubSync, syncGitHubNow, addGitHubRepo, removeGitHubRepo,
-    fetchBoards, fetchWebhookConfigs, fetchWebhookDeliveries,
+    fetchHarnessStatus, fetchGitHubSync, syncGitHubNow, addGitHubRepo, removeGitHubRepo, updateGitHubRepo,
+    fetchBoards, fetchWebhookConfigs, fetchWebhookDeliveries, fetchConfig,
     updateDispatcher, addWebhookConfig, removeWebhookConfig, saveTemplate, deleteTemplate,
   } from "../lib/api.js";
   import { relativeTime } from "../lib/utils.js";
@@ -27,15 +27,20 @@
   let dispBusy = $state(false);
   let dispMsg = $state("");
 
-  // add-repo form
+  // add-repo form (doubles as edit form when editingRepo is set)
   let newRepo = $state("");
   let newBoard = $state("");
   let newLabel = $state("");
   let newInterval = $state(15);
   let newAutoDispatch = $state(true);
   let newPlaybook = $state("");
+  let editingRepo = $state(null);
   let addBusy = $state(false);
   let addError = $state("");
+
+  // tool/model choices for playbooks
+  let availableProviders = $state([]);
+  let availableModels = $state([]);
 
   // add-webhook form
   let whName = $state("github");
@@ -44,24 +49,32 @@
   let whBusy = $state(false);
   let whError = $state("");
 
-  // add-playbook form
+  // add-playbook form (doubles as edit form when pbEditing is set)
   let pbName = $state("");
   let pbRole = $state("");
   let pbPriority = $state("medium");
   let pbDesc = $state("");
   let pbAccept = $state("");
+  let pbTool = $state("");
+  let pbModel = $state("");
+  let pbMcp = $state("");
+  let pbEditing = $state(null);
   let pbBusy = $state(false);
   let pbError = $state("");
 
   async function load() {
     try {
-      [status, repos, boards, webhookConfigs, deliveries] = await Promise.all([
+      const [st, rp, bd, wc, dv, cfg] = await Promise.all([
         fetchHarnessStatus(),
         fetchGitHubSync(),
         fetchBoards(),
         fetchWebhookConfigs(),
         fetchWebhookDeliveries(),
+        fetchConfig(),
       ]);
+      [status, repos, boards, webhookConfigs, deliveries] = [st, rp, bd, wc, dv];
+      availableProviders = (cfg.allProviders || []).map((p) => p.id);
+      availableModels = cfg.models || [];
       if (!newBoard && boards.length > 0) newBoard = boards[0].name;
       if (!whBoard && boards.length > 0) whBoard = boards[0].name;
       if (dispMax === null && status) {
@@ -100,19 +113,41 @@
     } catch (e) { error = e.message; }
   }
 
+  function startEditRepo(r) {
+    editingRepo = r.repo;
+    newRepo = r.repo;
+    newBoard = r.board;
+    newLabel = r.label || "";
+    newInterval = r.intervalMinutes || 15;
+    newAutoDispatch = !!r.autoDispatch;
+    newPlaybook = r.playbook || "";
+    addError = "";
+  }
+
+  function cancelEditRepo() {
+    editingRepo = null;
+    newRepo = ""; newLabel = ""; newPlaybook = "";
+  }
+
   async function doAddRepo() {
     addError = "";
     if (!newRepo.trim() || !newBoard) return;
     addBusy = true;
     try {
-      await addGitHubRepo({
+      const payload = {
         repo: newRepo.trim(),
         board: newBoard,
         label: newLabel.trim(),
         intervalMinutes: parseInt(newInterval) || 15,
         autoDispatch: newAutoDispatch,
         playbook: newPlaybook || undefined,
-      });
+      };
+      if (editingRepo) {
+        await updateGitHubRepo(editingRepo, payload);
+        editingRepo = null;
+      } else {
+        await addGitHubRepo(payload);
+      }
       newRepo = ""; newLabel = ""; newPlaybook = "";
       await load();
     } catch (e) {
@@ -153,9 +188,29 @@
     } catch (e) { error = e.message; }
   }
 
+  function startEditPlaybook(name) {
+    const t = status?.templates?.[name];
+    if (!t) return;
+    pbEditing = name;
+    pbName = name;
+    pbRole = t.role || "";
+    pbPriority = t.priority || "medium";
+    pbDesc = t.description || "";
+    pbAccept = (t.acceptance || []).join("\n");
+    pbTool = t.tool || "";
+    pbModel = t.model || "";
+    pbMcp = (t.mcp || []).join(", ");
+    pbError = "";
+  }
+
+  function cancelEditPlaybook() {
+    pbEditing = null;
+    pbName = ""; pbDesc = ""; pbAccept = ""; pbTool = ""; pbModel = ""; pbMcp = "";
+  }
+
   async function doSavePlaybook() {
     pbError = "";
-    const name = pbName.trim().toLowerCase();
+    const name = (pbEditing || pbName).trim().toLowerCase();
     if (!name) return;
     pbBusy = true;
     try {
@@ -164,8 +219,11 @@
         priority: pbPriority,
         description: pbDesc.trim(),
         acceptance: pbAccept.split("\n").map((l) => l.trim()).filter(Boolean),
+        tool: pbTool || undefined,
+        model: pbModel || undefined,
+        mcp: pbMcp.split(",").map((s) => s.trim()).filter(Boolean),
       });
-      pbName = ""; pbDesc = ""; pbAccept = "";
+      cancelEditPlaybook();
       await load();
     } catch (e) {
       pbError = e.message;
@@ -298,7 +356,8 @@
             <div class="repo-card-head">
               <a class="repo-link" href="https://github.com/{r.repo}" target="_blank" rel="noopener">{r.repo}</a>
               {#if r.autoDispatch}<span class="chip chip-ok">auto-claim</span>{/if}
-              <button class="link-btn repo-remove" title="Stop monitoring" onclick={() => doRemoveRepo(r.repo)}>remove</button>
+              <button class="link-btn repo-edit" title="Edit settings" onclick={() => startEditRepo(r)}>edit</button>
+              <button class="link-btn" title="Stop monitoring" onclick={() => doRemoveRepo(r.repo)}>remove</button>
             </div>
             <div class="repo-meta">
               <span class="repo-meta-item">every <strong>{r.intervalMinutes || 15}m</strong></span>
@@ -324,7 +383,7 @@
     {/if}
 
     <div class="inline-form">
-      <input type="text" bind:value={newRepo} placeholder="Repository (owner/name)" style="flex:1.4" />
+      <input type="text" bind:value={newRepo} placeholder="Repository (owner/name)" style="flex:1.4" disabled={!!editingRepo} />
       <select bind:value={newBoard} style="flex:1" title="Board the tasks land on">
         {#each boards as b (b.name)}
           <option value={b.name}>{b.name}</option>
@@ -342,8 +401,11 @@
         <input type="checkbox" bind:checked={newAutoDispatch} /> auto-claim
       </label>
       <button class="btn btn-primary btn-sm" onclick={doAddRepo} disabled={addBusy || !newRepo.trim() || boards.length === 0}>
-        {addBusy ? "Adding…" : "Monitor repo"}
+        {addBusy ? "Saving…" : editingRepo ? "Save changes" : "Monitor repo"}
       </button>
+      {#if editingRepo}
+        <button class="btn btn-sm" onclick={cancelEditRepo}>Cancel</button>
+      {/if}
     </div>
     {#if addError}<p class="form-err">{addError}</p>{/if}
     {#if boards.length === 0}<p class="panel-sub">Create a board first (Planner) — repos sync onto boards.</p>{/if}
@@ -479,11 +541,17 @@
           <div class="tile">
             <div class="tile-head">
               <span class="tile-title">{name}</span>
-              <button class="link-btn" title="Delete playbook" onclick={() => doDeletePlaybook(name)}>delete</button>
+              <span>
+                <button class="link-btn" title="Edit playbook" onclick={() => startEditPlaybook(name)}>edit</button>
+                <button class="link-btn" title="Delete playbook" onclick={() => doDeletePlaybook(name)}>delete</button>
+              </span>
             </div>
             <span class="tile-meta">
-              {t.role || "no role"}{t.priority ? ` · ${t.priority}` : ""}{t.tool ? ` · ${t.tool}` : ""}
+              {t.role || "no role"}{t.priority ? ` · ${t.priority}` : ""}{t.tool ? ` · ${t.tool}` : ""}{t.model ? ` · ${t.model}` : ""}
             </span>
+            {#if t.mcp?.length}
+              <span class="tile-meta">mcp: {t.mcp.join(", ")}</span>
+            {/if}
             {#if t.description}<p class="tile-desc">{t.description.slice(0, 140)}{t.description.length > 140 ? "…" : ""}</p>{/if}
             {#if t.acceptance?.length}
               <p class="tile-accept">✓ {t.acceptance.join(" · ")}</p>
@@ -494,7 +562,7 @@
     {/if}
     <div class="stack-form">
       <div class="inline-form" style="margin-top:0">
-        <input type="text" bind:value={pbName} placeholder="Name (lowercase-with-dashes)" style="flex:1" />
+        <input type="text" bind:value={pbName} placeholder="Name (lowercase-with-dashes)" style="flex:1" disabled={!!pbEditing} />
         <select bind:value={pbRole} title="Role the task carries">
           <option value="">no role</option>
           {#each roleNames as rn (rn)}
@@ -507,12 +575,30 @@
           <option value="low">low</option>
         </select>
       </div>
+      <div class="inline-form">
+        <select bind:value={pbTool} title="Tool the agent runs with" style="flex:1">
+          <option value="">any tool</option>
+          {#each availableProviders as p (p)}
+            <option value={p}>{p}</option>
+          {/each}
+        </select>
+        <input type="text" list="pb-models" bind:value={pbModel} placeholder="Model (optional)" style="flex:1.4" />
+        <datalist id="pb-models">
+          {#each availableModels as m (m)}
+            <option value={m}></option>
+          {/each}
+        </datalist>
+        <input type="text" bind:value={pbMcp} placeholder="MCP servers, comma-separated (optional)" style="flex:1.4" title={status?.mcpServers?.length ? `Configured: ${status.mcpServers.join(", ")}` : "No MCP servers configured"} />
+      </div>
       <textarea bind:value={pbDesc} rows="2" placeholder="Prompt prefix — what an agent should do, e.g. Fix the failing CI on the PR:"></textarea>
       <textarea bind:value={pbAccept} rows="2" placeholder="Acceptance criteria, one per line (optional)"></textarea>
       <div>
         <button class="btn btn-primary btn-sm" onclick={doSavePlaybook} disabled={pbBusy || !pbName.trim()}>
-          {pbBusy ? "Saving…" : "Save playbook"}
+          {pbBusy ? "Saving…" : pbEditing ? "Update playbook" : "Save playbook"}
         </button>
+        {#if pbEditing}
+          <button class="btn btn-sm" style="margin-left:.4rem" onclick={cancelEditPlaybook}>Cancel</button>
+        {/if}
         {#if pbError}<span class="form-err-inline" style="margin-left:.5rem">{pbError}</span>{/if}
       </div>
     </div>
@@ -590,7 +676,8 @@
   .repo-name { font-weight: 700; font-size: .88rem; }
   .repo-link { color: var(--primary); text-decoration: none; font-weight: 700; font-size: .88rem; }
   .repo-link:hover { text-decoration: underline; }
-  .repo-remove { margin-left: auto; }
+  .repo-remove, .repo-edit { margin-left: auto; }
+  .repo-edit + .link-btn { margin-left: 0; }
   .repo-meta { display: flex; gap: .9rem; flex-wrap: wrap; }
   .repo-meta-item { font-size: .76rem; color: var(--text-secondary); }
   .repo-meta-item code, .repo-status code { font-size: .7rem; background: var(--bg); padding: .05rem .3rem; border-radius: 3px; }

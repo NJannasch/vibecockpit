@@ -196,6 +196,21 @@ func (s *server) handleGitHubSyncStatus(w http.ResponseWriter, r *http.Request) 
 	json.NewEncoder(w).Encode(s.ghSync.Status())
 }
 
+// validateRepoTarget checks that the board exists and the playbook is
+// configured. Returns "" when valid, else the error message.
+func (s *server) validateRepoTarget(boardName, playbook string) string {
+	boards, _ := s.discoverBoards()
+	if b := board.FindBoard(boards, boardName); b == nil {
+		return fmt.Sprintf("board %q not found — create it first", boardName)
+	}
+	if playbook != "" {
+		if _, ok := s.cfg.Templates[playbook]; !ok {
+			return fmt.Sprintf("playbook %q not found — create it first", playbook)
+		}
+	}
+	return ""
+}
+
 // handleAddGitHubRepo starts monitoring a repo (writes config.yaml).
 func (s *server) handleAddGitHubRepo(w http.ResponseWriter, r *http.Request) {
 	var req config.GitHubSyncConfig
@@ -212,16 +227,9 @@ func (s *server) handleAddGitHubRepo(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "board required", 400)
 		return
 	}
-	boards, _ := s.discoverBoards()
-	if b := board.FindBoard(boards, req.Board); b == nil {
-		jsonError(w, fmt.Sprintf("board %q not found — create it first", req.Board), 400)
+	if msg := s.validateRepoTarget(req.Board, req.Playbook); msg != "" {
+		jsonError(w, msg, 400)
 		return
-	}
-	if req.Playbook != "" {
-		if _, ok := s.cfg.Templates[req.Playbook]; !ok {
-			jsonError(w, fmt.Sprintf("playbook %q not found — create it first", req.Playbook), 400)
-			return
-		}
 	}
 	for _, rc := range s.cfg.GitHubSync {
 		if rc.Repo == req.Repo {
@@ -238,6 +246,40 @@ func (s *server) handleAddGitHubRepo(w http.ResponseWriter, r *http.Request) {
 	go s.ghSync.SyncAll()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(req)
+}
+
+// handleUpdateGitHubRepo changes a monitored repo's settings in place
+// (writes config.yaml). The repo name comes from the path; the board
+// and playbook are validated like in the add flow.
+func (s *server) handleUpdateGitHubRepo(w http.ResponseWriter, r *http.Request) {
+	repo := strings.TrimPrefix(r.URL.Path, "/api/github-sync/repos/")
+	var req config.GitHubSyncConfig
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request", 400)
+		return
+	}
+	if req.Board == "" {
+		jsonError(w, "board required", 400)
+		return
+	}
+	if msg := s.validateRepoTarget(req.Board, req.Playbook); msg != "" {
+		jsonError(w, msg, 400)
+		return
+	}
+	for i, rc := range s.cfg.GitHubSync {
+		if rc.Repo == repo {
+			req.Repo = repo // path is authoritative
+			s.cfg.GitHubSync[i] = req
+			if err := s.cfg.Save(); err != nil {
+				jsonError(w, "save config: "+err.Error(), 500)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(req)
+			return
+		}
+	}
+	jsonError(w, "repo not monitored", 404)
 }
 
 // handleDeleteGitHubRepo stops monitoring a repo (writes config.yaml).

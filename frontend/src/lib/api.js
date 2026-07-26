@@ -295,6 +295,10 @@ async function mutateJSON(url, method, payload, failMsg) {
   return res.json();
 }
 
+export function updateGitHubRepo(repo, payload) {
+  return mutateJSON(`/api/github-sync/repos/${repo}`, "PUT", payload, "Failed to update repo");
+}
+
 export function updateDispatcher(payload) {
   return mutateJSON("/api/harness/dispatcher", "PUT", payload, "Failed to update dispatcher");
 }

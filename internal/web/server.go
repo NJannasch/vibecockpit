@@ -253,6 +253,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("GET /api/github-sync", s.handleGitHubSyncStatus)
 	mux.HandleFunc("POST /api/github-sync", s.handleGitHubSyncStatus)
 	mux.HandleFunc("POST /api/github-sync/repos", s.handleAddGitHubRepo)
+	mux.HandleFunc("PUT /api/github-sync/repos/{repo...}", s.handleUpdateGitHubRepo)
 	mux.HandleFunc("DELETE /api/github-sync/repos/{repo...}", s.handleDeleteGitHubRepo)
 	mux.HandleFunc("POST /api/webhooks/configs", s.handleAddWebhook)
 	mux.HandleFunc("DELETE /api/webhooks/configs/{name}", s.handleDeleteWebhook)
