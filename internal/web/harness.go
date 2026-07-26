@@ -21,7 +21,8 @@ var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 // roles, playbooks and webhooks.
 
 // handleHarnessStatus returns the dispatcher's live state plus the
-// configured roles and playbooks.
+// configured roles and playbooks. customRoles marks presets that
+// override a built-in default (deleting one restores the default).
 func (s *server) handleHarnessStatus(w http.ResponseWriter, _ *http.Request) {
 	roles := make(map[string]config.RolePreset, len(s.cfg.Roles)+4)
 	for name, preset := range config.DefaultRolePrompts {
@@ -30,18 +31,19 @@ func (s *server) handleHarnessStatus(w http.ResponseWriter, _ *http.Request) {
 	for name, preset := range s.cfg.Roles {
 		roles[name] = preset // configured presets override built-ins
 	}
-	mcpNames := make([]string, 0, len(s.cfg.MCPServers))
-	for name := range s.cfg.MCPServers {
-		mcpNames = append(mcpNames, name)
+	custom := make([]string, 0, len(s.cfg.Roles))
+	for name := range s.cfg.Roles {
+		custom = append(custom, name)
 	}
-	sort.Strings(mcpNames)
+	sort.Strings(custom)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"dispatcher": s.dispatcher.Status(),
-		"roles":      roles,
-		"templates":  s.cfg.Templates,
-		"webhooks":   len(s.cfg.Webhooks),
-		"mcpServers": mcpNames,
+		"dispatcher":  s.dispatcher.Status(),
+		"roles":       roles,
+		"customRoles": custom,
+		"templates":   s.cfg.Templates,
+		"webhooks":    len(s.cfg.Webhooks),
+		"mcpServers":  s.cfg.MCPServers,
 	})
 }
 
@@ -360,4 +362,96 @@ func (s *server) handleBoardSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{"setup": b.Setup, "env": b.Env, "rules": b.Rules})
+}
+
+// handleSaveRole creates a role preset or overrides a built-in default
+// and persists it to config.yaml.
+func (s *server) handleSaveRole(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !slugRe.MatchString(name) {
+		jsonError(w, "name must be lowercase letters, digits and dashes", 400)
+		return
+	}
+	var req config.RolePreset
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request", 400)
+		return
+	}
+	if req.MaxIterations < 0 {
+		jsonError(w, "maxIterations must be ≥ 0", 400)
+		return
+	}
+	if s.cfg.Roles == nil {
+		s.cfg.Roles = map[string]config.RolePreset{}
+	}
+	s.cfg.Roles[name] = req
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{name: req})
+}
+
+// handleDeleteRole removes a role preset. When it overrode a built-in
+// default, the default becomes active again.
+func (s *server) handleDeleteRole(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if _, ok := s.cfg.Roles[name]; !ok {
+		jsonError(w, "role not configured", 404)
+		return
+	}
+	delete(s.cfg.Roles, name)
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "removed", "name": name})
+}
+
+// handleSaveMCPServer declares a named MCP server that roles, tasks,
+// playbooks and jobs can inject. Exactly one of command or URL must
+// be set.
+func (s *server) handleSaveMCPServer(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !slugRe.MatchString(name) {
+		jsonError(w, "name must be lowercase letters, digits and dashes", 400)
+		return
+	}
+	var req config.MCPServerDef
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request", 400)
+		return
+	}
+	if (req.Command == "") == (req.URL == "") {
+		jsonError(w, "set exactly one of command or url", 400)
+		return
+	}
+	if s.cfg.MCPServers == nil {
+		s.cfg.MCPServers = map[string]config.MCPServerDef{}
+	}
+	s.cfg.MCPServers[name] = req
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{name: req})
+}
+
+// handleDeleteMCPServer removes a named MCP server.
+func (s *server) handleDeleteMCPServer(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if _, ok := s.cfg.MCPServers[name]; !ok {
+		jsonError(w, "MCP server not found", 404)
+		return
+	}
+	delete(s.cfg.MCPServers, name)
+	if err := s.cfg.Save(); err != nil {
+		jsonError(w, "save config: "+err.Error(), 500)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"status": "removed", "name": name})
 }

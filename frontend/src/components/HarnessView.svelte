@@ -10,6 +10,7 @@
     fetchHarnessStatus, fetchGitHubSync, syncGitHubNow, addGitHubRepo, removeGitHubRepo, updateGitHubRepo,
     fetchBoards, fetchWebhookConfigs, fetchWebhookDeliveries, fetchConfig,
     updateDispatcher, addWebhookConfig, removeWebhookConfig, saveTemplate, deleteTemplate,
+    saveRole, deleteRole, saveMCPServer, deleteMCPServer,
   } from "../lib/api.js";
   import { relativeTime } from "../lib/utils.js";
 
@@ -61,6 +62,27 @@
   let pbEditing = $state(null);
   let pbBusy = $state(false);
   let pbError = $state("");
+
+  // role form (doubles as edit form when rlEditing is set)
+  let rlName = $state("");
+  let rlTool = $state("");
+  let rlModel = $state("");
+  let rlPrompt = $state("");
+  let rlMcp = $state("");
+  let rlReadonly = $state(false);
+  let rlMaxIter = $state(1);
+  let rlEditing = $state(null);
+  let rlBusy = $state(false);
+  let rlError = $state("");
+
+  // MCP server form (doubles as edit form when mcEditing is set)
+  let mcName = $state("");
+  let mcCommand = $state("");
+  let mcArgs = $state("");
+  let mcUrl = $state("");
+  let mcEditing = $state(null);
+  let mcBusy = $state(false);
+  let mcError = $state("");
 
   async function load() {
     try {
@@ -240,6 +262,105 @@
     } catch (e) { error = e.message; }
   }
 
+  function startEditRole(name) {
+    const r = status?.roles?.[name];
+    if (!r) return;
+    rlEditing = name;
+    rlName = name;
+    rlTool = r.tool || "";
+    rlModel = r.model || "";
+    rlPrompt = r.prompt || "";
+    rlMcp = (r.mcp || []).join(", ");
+    rlReadonly = !!r.readonly;
+    rlMaxIter = r.maxIterations || 1;
+    rlError = "";
+  }
+
+  function cancelEditRole() {
+    rlEditing = null;
+    rlName = ""; rlTool = ""; rlModel = ""; rlPrompt = ""; rlMcp = "";
+    rlReadonly = false; rlMaxIter = 1;
+  }
+
+  async function doSaveRole() {
+    rlError = "";
+    const name = (rlEditing || rlName).trim().toLowerCase();
+    if (!name) return;
+    rlBusy = true;
+    try {
+      await saveRole(name, {
+        tool: rlTool || undefined,
+        model: rlModel || undefined,
+        prompt: rlPrompt.trim(),
+        readonly: rlReadonly || undefined,
+        maxIterations: parseInt(rlMaxIter) > 1 ? parseInt(rlMaxIter) : undefined,
+        mcp: rlMcp.split(",").map((s) => s.trim()).filter(Boolean),
+      });
+      cancelEditRole();
+      await load();
+    } catch (e) {
+      rlError = e.message;
+    } finally {
+      rlBusy = false;
+    }
+  }
+
+  async function doDeleteRole(name) {
+    if (!confirm(`Remove role "${name}"? If it overrode a built-in, the default becomes active again.`)) return;
+    try {
+      await deleteRole(name);
+      await load();
+    } catch (e) { error = e.message; }
+  }
+
+  function startEditMCP(name) {
+    const d = status?.mcpServers?.[name];
+    if (!d) return;
+    mcEditing = name;
+    mcName = name;
+    mcCommand = d.command || "";
+    mcArgs = (d.args || []).join(" ");
+    mcUrl = d.url || "";
+    mcError = "";
+  }
+
+  function cancelEditMCP() {
+    mcEditing = null;
+    mcName = ""; mcCommand = ""; mcArgs = ""; mcUrl = "";
+  }
+
+  async function doSaveMCP() {
+    mcError = "";
+    const name = (mcEditing || mcName).trim().toLowerCase();
+    if (!name) return;
+    if ((mcCommand.trim() === "") === (mcUrl.trim() === "")) {
+      mcError = "set exactly one of command or URL";
+      return;
+    }
+    mcBusy = true;
+    try {
+      await saveMCPServer(name, {
+        command: mcCommand.trim() || undefined,
+        args: mcArgs.trim() ? mcArgs.trim().split(/\s+/) : undefined,
+        url: mcUrl.trim() || undefined,
+      });
+      cancelEditMCP();
+      await load();
+    } catch (e) {
+      mcError = e.message;
+    } finally {
+      mcBusy = false;
+    }
+  }
+
+  async function doDeleteMCP(name) {
+    if (!confirm(`Remove MCP server "${name}"? Roles and playbooks referencing it keep the name but get nothing injected.`)) return;
+    try {
+      await deleteMCPServer(name);
+      await load();
+    } catch (e) { error = e.message; }
+  }
+
   /** nextPollIn estimates the wait until the next poll of a repo. The
    * backend ticks once a minute and syncs a repo when its interval has
    * elapsed, so the estimate is accurate to ~1 minute. */
@@ -253,6 +374,8 @@
 
   const roleNames = $derived(status ? Object.keys(status.roles || {}).sort() : []);
   const templateNames = $derived(status ? Object.keys(status.templates || {}).sort() : []);
+  const mcpNames = $derived(status ? Object.keys(status.mcpServers || {}).sort() : []);
+  const customRoles = $derived(status?.customRoles || []);
   const minInterval = $derived(repos.length > 0 ? Math.min(...repos.map((r) => r.intervalMinutes || 15)) : 15);
 </script>
 
@@ -528,8 +651,8 @@
         <h3>Playbooks</h3>
         <p class="panel-sub">
           Reusable task presets (role, prompt, acceptance criteria) — pick them in the Planner's Add Task dialog.
-          {#if status?.mcpServers?.length}
-            MCP servers available for injection: {status.mcpServers.join(", ")} (reference by name in <code>config.yaml</code>).
+          {#if mcpNames.length > 0}
+            MCP servers available for injection: {mcpNames.join(", ")}.
           {/if}
         </p>
       </div>
@@ -588,7 +711,7 @@
             <option value={m}></option>
           {/each}
         </datalist>
-        <input type="text" bind:value={pbMcp} placeholder="MCP servers, comma-separated (optional)" style="flex:1.4" title={status?.mcpServers?.length ? `Configured: ${status.mcpServers.join(", ")}` : "No MCP servers configured"} />
+        <input type="text" bind:value={pbMcp} placeholder="MCP servers, comma-separated (optional)" style="flex:1.4" title={mcpNames.length > 0 ? `Configured: ${mcpNames.join(", ")}` : "No MCP servers configured"} />
       </div>
       <textarea bind:value={pbDesc} rows="2" placeholder="Prompt prefix — what an agent should do, e.g. Fix the failing CI on the PR:"></textarea>
       <textarea bind:value={pbAccept} rows="2" placeholder="Acceptance criteria, one per line (optional)"></textarea>
@@ -611,7 +734,8 @@
         <h3>Roles</h3>
         <p class="panel-sub">
           Specializations a task can carry — set on the task, by a playbook, or by a board rule.
-          Customize via <code>roles:</code> in <code>config.yaml</code> or the prompt files in <code>~/.config/vibecockpit/roles/</code>.
+          Built-ins can be overridden; deleting an override restores the default.
+          Longer prompts can also live in <code>~/.config/vibecockpit/roles/</code>.
         </p>
       </div>
     </div>
@@ -621,13 +745,99 @@
         <div class="tile">
           <div class="tile-head">
             <span class="tile-title">{name}</span>
+            <span>
+              {#if customRoles.includes(name)}<span class="chip chip-ok">custom</span>{/if}
+              <button class="link-btn" title="Edit role" onclick={() => startEditRole(name)}>edit</button>
+              {#if customRoles.includes(name)}
+                <button class="link-btn" title="Remove override" onclick={() => doDeleteRole(name)}>delete</button>
+              {/if}
+            </span>
           </div>
           <span class="tile-meta">
             {r.tool || "any tool"}{r.model ? ` · ${r.model}` : ""}{r.readonly ? " · readonly" : ""}{r.maxIterations > 1 ? ` · ≤${r.maxIterations} iters` : ""}
           </span>
+          {#if r.mcp?.length}
+            <span class="tile-meta">mcp: {r.mcp.join(", ")}</span>
+          {/if}
           {#if r.prompt}<p class="tile-desc">{r.prompt.slice(0, 140)}{r.prompt.length > 140 ? "…" : ""}</p>{/if}
         </div>
       {/each}
+    </div>
+    <div class="stack-form">
+      <div class="inline-form" style="margin-top:0">
+        <input type="text" bind:value={rlName} placeholder="Role name (lowercase-with-dashes)" style="flex:1" disabled={!!rlEditing} />
+        <select bind:value={rlTool} title="Tool the agent runs with">
+          <option value="">any tool</option>
+          {#each availableProviders as p (p)}
+            <option value={p}>{p}</option>
+          {/each}
+        </select>
+        <input type="text" list="pb-models" bind:value={rlModel} placeholder="Model (optional)" />
+        <label class="check" title="The role may look but not modify code">
+          <input type="checkbox" bind:checked={rlReadonly} /> readonly
+        </label>
+        <label class="field" title="Ralph loop: retry until acceptance passes">
+          iters
+          <input type="number" bind:value={rlMaxIter} min="1" max="10" style="width:3.5rem" />
+        </label>
+      </div>
+      <input type="text" bind:value={rlMcp} placeholder="MCP servers, comma-separated (optional)" title={mcpNames.length > 0 ? `Configured: ${mcpNames.join(", ")}` : "No MCP servers configured"} />
+      <textarea bind:value={rlPrompt} rows="3" placeholder="System prompt — who the agent is and how it should work"></textarea>
+      <div>
+        <button class="btn btn-primary btn-sm" onclick={doSaveRole} disabled={rlBusy || !rlName.trim()}>
+          {rlBusy ? "Saving…" : rlEditing ? "Update role" : "Save role"}
+        </button>
+        {#if rlEditing}
+          <button class="btn btn-sm" style="margin-left:.4rem" onclick={cancelEditRole}>Cancel</button>
+        {/if}
+        {#if rlError}<span class="form-err-inline" style="margin-left:.5rem">{rlError}</span>{/if}
+      </div>
+    </div>
+  </section>
+
+  <!-- MCP servers -->
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h3>MCP servers</h3>
+        <p class="panel-sub">
+          Named tool servers that roles, playbooks, tasks and jobs can inject by name.
+          Set exactly one of command (local process) or URL (remote server).
+        </p>
+      </div>
+    </div>
+    {#if mcpNames.length > 0}
+      <div class="tile-grid">
+        {#each mcpNames as name (name)}
+          {@const d = status.mcpServers[name]}
+          <div class="tile">
+            <div class="tile-head">
+              <span class="tile-title">{name}</span>
+              <span>
+                <button class="link-btn" title="Edit server" onclick={() => startEditMCP(name)}>edit</button>
+                <button class="link-btn" title="Remove server" onclick={() => doDeleteMCP(name)}>delete</button>
+              </span>
+            </div>
+            <span class="tile-meta">{d.command ? "command" : "url"}</span>
+            <p class="tile-desc"><code>{d.command ? `${d.command} ${(d.args || []).join(" ")}` : d.url}</code></p>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    <div class="stack-form">
+      <div class="inline-form" style="margin-top:0">
+        <input type="text" bind:value={mcName} placeholder="Name (e.g. github)" style="flex:1" disabled={!!mcEditing} />
+        <input type="text" bind:value={mcCommand} placeholder="Command (e.g. npx)" style="flex:1" />
+        <input type="text" bind:value={mcArgs} placeholder="Args (e.g. -y @modelcontextprotocol/server-github)" style="flex:1.6" />
+        <input type="text" bind:value={mcUrl} placeholder="or URL (e.g. https://mcp.example.com/sse)" style="flex:1.4" />
+        <button class="btn btn-primary btn-sm" onclick={doSaveMCP} disabled={mcBusy || !mcName.trim()}>
+          {mcBusy ? "Saving…" : mcEditing ? "Update" : "Add server"}
+        </button>
+        {#if mcEditing}
+          <button class="btn btn-sm" onclick={cancelEditMCP}>Cancel</button>
+        {/if}
+      </div>
+      {#if mcError}<span class="form-err">{mcError}</span>{/if}
     </div>
   </section>
 </div>

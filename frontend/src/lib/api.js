@@ -323,6 +323,22 @@ export function deleteTemplate(name) {
   return mutateJSON(`/api/templates/${encodeURIComponent(name)}`, "DELETE", undefined, "Failed to delete playbook");
 }
 
+export function saveRole(name, payload) {
+  return mutateJSON(`/api/roles/${encodeURIComponent(name)}`, "PUT", payload, "Failed to save role");
+}
+
+export function deleteRole(name) {
+  return mutateJSON(`/api/roles/${encodeURIComponent(name)}`, "DELETE", undefined, "Failed to delete role");
+}
+
+export function saveMCPServer(name, payload) {
+  return mutateJSON(`/api/mcp-servers/${encodeURIComponent(name)}`, "PUT", payload, "Failed to save MCP server");
+}
+
+export function deleteMCPServer(name) {
+  return mutateJSON(`/api/mcp-servers/${encodeURIComponent(name)}`, "DELETE", undefined, "Failed to delete MCP server");
+}
+
 export async function createJob(job) {
   const res = await fetch("/api/jobs", {
     method: "POST",
