@@ -15,7 +15,8 @@
   let transitions = $state([]);
   let selectedTrace = $state(null);
   let selectedTraceKey = $state("");
-  let selectedFindingEventId = $state(initialFinding);
+  let selectedFindingEventId = $state("");
+  $effect(() => { selectedFindingEventId = initialFinding || ""; });
   let initialTraceLoaded = false;
 
   async function request(url, options) {

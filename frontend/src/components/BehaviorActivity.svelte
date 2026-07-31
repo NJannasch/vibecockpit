@@ -1,11 +1,18 @@
 <script>
   let { providers = [], ontrace, onfacet, initialQuery = "", initialProvider = "", initialCategory = "", initialRange = "30d" } = $props();
 
-  let query = $state(initialQuery);
-  let provider = $state(initialProvider);
-  let category = $state(initialCategory);
+  let query = $state("");
+  let provider = $state("");
+  let category = $state("");
   let bucket = $state("day");
-  let range = $state(initialRange);
+  let range = $state("30d");
+
+  $effect(() => {
+    query = initialQuery || "";
+    provider = initialProvider || "";
+    category = initialCategory || "";
+    range = initialRange || "30d";
+  });
   let loading = $state(true);
   let error = $state("");
   let activity = $state({ buckets: [], paths: [], domains: [], matched: 0 });
