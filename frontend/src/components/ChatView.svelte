@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
   import { modelsForTool as pickModels } from "../lib/models.js";
   import { requestJSON, JSON_HEADERS } from "../lib/api/request.js";
 
@@ -19,6 +19,13 @@
   let allModels = $state([]);
   let runnableTools = $state([]);
   let messagesEnd = $state();
+  let turnPollTimer = $state(null);
+  let sessionOptions = $state([]);
+  let contextOpen = $state(false);
+  let contextQuery = $state("");
+  let contextCandidates = $state([]);
+  let attachedContext = $state([]);
+  let contextSearching = $state(false);
 
   async function loadTools() {
     try {
@@ -29,6 +36,7 @@
   async function loadSessionData() {
     try {
       const sessions = await requestJSON("/api/sessions", {}, "Session list is unavailable");
+      sessionOptions = sessions.filter(s => s.id && s.projectPath).slice(0, 30);
       const seen = new Map();
       const provModels = {};
       const allM = new Set();
@@ -50,6 +58,57 @@
     return pickModels(modelsByProvider, allModels, tool);
   }
 
+  function contextKey(ref) {
+    return `${ref.kind}:${ref.id || ref.label}`;
+  }
+
+  function attachContext(ref) {
+    if (!ref || attachedContext.some(existing => contextKey(existing) === contextKey(ref))) return;
+    attachedContext = [...attachedContext, ref];
+  }
+
+  function removeContext(ref) {
+    const key = contextKey(ref);
+    attachedContext = attachedContext.filter(existing => contextKey(existing) !== key);
+  }
+
+  async function searchContext() {
+    const query = contextQuery.trim();
+    if (!query) {
+      contextCandidates = sessionOptions.slice(0, 8).map(s => ({
+        kind: "session", id: s.id, label: `${s.projectName || s.provider || "Session"} · ${s.model || "default"}`,
+        route: `/memory?session=${encodeURIComponent(s.id)}`,
+        snapshot: s.summary || s.firstPrompt || `${s.provider || "agent"} session in ${s.projectPath}`,
+      }));
+      return;
+    }
+    contextSearching = true;
+    try {
+      const data = await requestJSON(`/api/memory/search?q=${encodeURIComponent(query)}&limit=8`, {}, "Memory search is unavailable");
+      const hits = (data.results || []).map(hit => ({
+        kind: "memory", id: `${hit.sessionId}:${hit.messageIdx}`,
+        label: `${hit.projectName || hit.provider || "Memory"} · message ${hit.messageIdx + 1}`,
+        route: `/memory?session=${encodeURIComponent(hit.sessionId)}&message=${hit.messageIdx}`,
+        snapshot: (hit.snippet || hit.summary || "").replace(/<[^>]+>/g, ""),
+      }));
+      contextCandidates = hits;
+    } catch {
+      contextCandidates = [];
+    } finally {
+      contextSearching = false;
+    }
+  }
+
+  async function attachInventory() {
+    try {
+      const inv = await requestJSON("/api/inventory", {}, "Inventory is unavailable");
+      attachContext({
+        kind: "inventory", id: "current", label: "Current inventory", route: "/inventory",
+        snapshot: `${inv.tools?.length || 0} tools, ${inv.models?.length || 0} models, ${inv.mcpServers?.length || 0} MCP servers, ${inv.sensitiveFiles?.length || 0} sensitive files detected.`,
+      });
+    } catch { /* keep the picker open */ }
+  }
+
   async function loadChats() {
     try {
       chats = await requestJSON("/api/chats", {}, "Chat list is unavailable");
@@ -57,12 +116,42 @@
   }
 
   async function selectChat(id) {
+    stopTurnWatch();
     try {
       activeChat = await requestJSON(`/api/chats/${encodeURIComponent(id)}`, {}, "Chat is unavailable");
     } catch { /* ignore */ }
     viewingFile = null;
     loadFiles(id);
+    if (hasActiveTurns(activeChat)) watchTurns(id);
     scrollToBottom();
+  }
+
+  function hasActiveTurns(chat) {
+    return (chat?.activeTurns || []).some(t => t.status === "queued" || t.status === "running");
+  }
+
+  function stopTurnWatch() {
+    if (turnPollTimer) {
+      clearInterval(turnPollTimer);
+      turnPollTimer = null;
+    }
+  }
+
+  function watchTurns(id) {
+    stopTurnWatch();
+    turnPollTimer = setInterval(async () => {
+      try {
+        const latest = await requestJSON("/api/chats/" + encodeURIComponent(id), {}, "Chat is unavailable");
+        if (activeChat?.id === id) {
+          activeChat = latest;
+          scrollToBottom();
+        }
+        if (!hasActiveTurns(latest)) {
+          stopTurnWatch();
+          await loadChats();
+        }
+      } catch { /* keep the next poll alive */ }
+    }, 800);
   }
 
   async function loadFiles(id) {
@@ -117,16 +206,22 @@
     const model = msgModel || activeChat.model;
     messageInput = "";
     sending = true;
-    activeChat.messages = [...activeChat.messages, { role: "user", content, timestamp: new Date().toISOString(), tool, model }];
+    const context = [...attachedContext];
+    const optimistic = { role: "user", content, timestamp: new Date().toISOString(), tool, model, authorKind: "human", status: "sending", context };
+    activeChat.messages = [...activeChat.messages, optimistic];
     scrollToBottom();
     try {
       const body = { content };
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
-      const msg = await requestJSON(`/api/chats/${encodeURIComponent(activeChat.id)}/message`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
-      activeChat.messages = [...activeChat.messages, msg];
+      if (context.length) body.context = context;
+      const result = await requestJSON("/api/chats/" + encodeURIComponent(activeChat.id) + "/message", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
+      const queued = result.message || result;
+      activeChat.messages = activeChat.messages.map((m, index) => index === activeChat.messages.length - 1 ? queued : m);
+      if (result.turn) watchTurns(activeChat.id);
+      attachedContext = [];
     } catch (e) {
-      activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + e.message, timestamp: new Date().toISOString() }];
+      activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + e.message, timestamp: new Date().toISOString(), status: "failed" }];
     }
     sending = false;
     scrollToBottom();
@@ -165,6 +260,8 @@
     loadSessionData();
     loadTools();
   });
+
+  onDestroy(() => stopTurnWatch());
 </script>
 
 <div class="chat-page">
@@ -252,6 +349,21 @@
         </div>
       </div>
 
+  {#if hasActiveTurns(activeChat)}
+        <div class="chat-turn-banner" role="status">
+          <span class="chat-turn-pulse" aria-hidden="true"></span>
+          <div>
+            <strong>Agent work in progress</strong>
+            <span class="chat-turn-detail">
+              {#each activeChat.activeTurns.filter(t => t.status === "queued" || t.status === "running") as turn (turn.id)}
+                {turn.status === "queued" ? "Queued" : "Working"} · {turn.tool}{turn.model ? " / " + turn.model : ""}
+              {/each}
+            </span>
+          </div>
+          <span class="chat-turn-hint">You can send a follow-up while it runs.</span>
+        </div>
+      {/if}
+
       {#if showFiles && chatFiles.length > 0}
         <div class="chat-files-panel">
           {#if viewingFile}
@@ -284,6 +396,9 @@
           <div class="chat-msg chat-msg-{msg.role}">
             <div class="chat-msg-role">
               {msg.role === 'user' ? 'You' : (msg.tool || activeChat.tool)}
+              {#if msg.status && msg.status !== "sent" && msg.status !== "responded"}
+                <span class="chat-msg-status">{msg.status}</span>
+              {/if}
               {#if msg.model && msg.role === 'assistant'}
                 <span class="chat-msg-model">{msg.model}</span>
               {/if}
@@ -292,6 +407,11 @@
               <div class="chat-msg-content">{@html renderMarkdown(msg.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->
             {:else}
               <div class="chat-msg-content">{msg.content}</div>
+            {/if}
+            {#if msg.context?.length}
+              <div class="chat-msg-context">
+                {#each msg.context as ref (contextKey(ref))}<span>{ref.kind} · {ref.label}</span>{/each}
+              </div>
             {/if}
           </div>
         {/each}
@@ -305,6 +425,46 @@
       </div>
 
       <div class="chat-input-area">
+        {#if attachedContext.length > 0}
+          <div class="chat-context-chips" aria-label="Attached context">
+            {#each attachedContext as ref (contextKey(ref))}
+              <button class="chat-context-chip" onclick={() => removeContext(ref)} title="Remove context">
+                <span>{ref.kind}</span> {ref.label} <b aria-hidden="true">×</b>
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="chat-context-toolbar">
+          <button class="chat-context-toggle" onclick={() => { contextOpen = !contextOpen; if (contextOpen) searchContext(); }} aria-expanded={contextOpen}>
+            + Context
+          </button>
+          {#if attachedContext.length > 0}
+            <span class="chat-context-count">{attachedContext.length} attached</span>
+          {/if}
+        </div>
+        {#if contextOpen}
+          <div class="chat-context-picker">
+            <div class="chat-context-search-row">
+              <input class="chat-context-search" bind:value={contextQuery} oninput={searchContext} onkeydown={(e) => e.key === "Enter" && searchContext()} placeholder="Search memory or sessions..." aria-label="Search context" />
+              <button class="chat-context-inventory" onclick={attachInventory}>Inventory</button>
+            </div>
+            {#if contextSearching}
+              <div class="chat-context-empty">Searching memory...</div>
+            {:else if contextCandidates.length === 0}
+              <div class="chat-context-empty">No context matches yet.</div>
+            {:else}
+              <div class="chat-context-results">
+                {#each contextCandidates as ref (contextKey(ref))}
+                  <button class="chat-context-result" onclick={() => attachContext(ref)}>
+                    <span class="chat-context-kind">{ref.kind}</span>
+                    <span class="chat-context-result-main"><strong>{ref.label}</strong><small>{ref.snapshot}</small></span>
+                    <span class="chat-context-add">+</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
         <div class="chat-input-row">
           <textarea
             class="chat-input"
@@ -384,6 +544,51 @@
   .chat-files-toggle:hover { border-color: var(--primary); color: var(--primary); }
   .chat-delete-btn { background: none; border: none; cursor: pointer; font-size: 1rem; opacity: .5; }
   .chat-delete-btn:hover { opacity: 1; }
+
+  .chat-turn-banner {
+    display: flex; align-items: center; gap: .55rem; padding: .55rem 1rem;
+    border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+    font-size: .78rem; color: var(--text);
+  }
+  .chat-turn-pulse {
+    width: .55rem; height: .55rem; flex: 0 0 auto; border-radius: 50%;
+    background: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 16%, transparent);
+    animation: chat-pulse 1.5s ease-in-out infinite;
+  }
+  .chat-turn-detail { margin-left: .45rem; color: var(--text-muted); }
+  .chat-turn-hint { margin-left: auto; color: var(--text-muted); font-size: .7rem; }
+  .chat-msg-status { margin-left: .4rem; color: var(--primary); text-transform: none; font-weight: 500; }
+  @keyframes chat-pulse {
+    50% { opacity: .35; transform: scale(.85); }
+  }
+  .chat-msg-context { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .45rem; }
+  .chat-msg-context span, .chat-context-chip {
+    border: 1px solid var(--border); border-radius: 999px; padding: .16rem .38rem;
+    background: var(--bg); color: var(--text-muted); font-size: .65rem;
+  }
+  .chat-context-toolbar { display: flex; align-items: center; gap: .4rem; margin-bottom: .35rem; }
+  .chat-context-toggle, .chat-context-inventory {
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg);
+    color: var(--text); padding: .22rem .45rem; font: inherit; font-size: .7rem; cursor: pointer;
+  }
+  .chat-context-toggle:hover, .chat-context-inventory:hover { border-color: var(--primary); color: var(--primary); }
+  .chat-context-count { color: var(--text-muted); font-size: .68rem; }
+  .chat-context-chips { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .35rem; }
+  .chat-context-chip { cursor: pointer; font-family: inherit; }
+  .chat-context-chip:hover { border-color: var(--primary); color: var(--text); }
+  .chat-context-chip span, .chat-context-kind { color: var(--primary); text-transform: uppercase; font-size: .58rem; font-weight: 700; }
+  .chat-context-picker { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); margin-bottom: .45rem; padding: .45rem; }
+  .chat-context-search-row { display: flex; gap: .35rem; }
+  .chat-context-search { min-width: 0; flex: 1; padding: .35rem .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: .76rem; }
+  .chat-context-search:focus { outline: none; border-color: var(--primary); }
+  .chat-context-results { display: flex; flex-direction: column; gap: .2rem; margin-top: .4rem; max-height: 180px; overflow-y: auto; }
+  .chat-context-result { display: flex; align-items: center; gap: .45rem; width: 100%; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); padding: .35rem; text-align: left; cursor: pointer; font: inherit; }
+  .chat-context-result:hover { border-color: var(--border); background: var(--surface); }
+  .chat-context-result-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .chat-context-result-main strong { font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-context-result-main small { color: var(--text-muted); font-size: .65rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-context-add { color: var(--primary); font-weight: 700; }
+  .chat-context-empty { padding: .5rem .25rem .2rem; color: var(--text-muted); font-size: .7rem; }
 
   .chat-files-panel {
     border-bottom: 1px solid var(--border); background: var(--bg); max-height: 250px; overflow-y: auto;

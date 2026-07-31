@@ -1855,13 +1855,14 @@ func (s *server) handleChatMessage(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "content is required", 400)
 		return
 	}
-	msg, err := s.chatMgr.SendMessage(id, req)
+	result, err := s.chatMgr.SendMessageAsync(s.ctx, id, req)
 	if err != nil {
 		jsonError(w, err.Error(), 500)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(msg)
+	w.WriteHeader(http.StatusAccepted)
+	json.NewEncoder(w).Encode(result)
 }
 
 func (s *server) handleChatFiles(w http.ResponseWriter, r *http.Request) {

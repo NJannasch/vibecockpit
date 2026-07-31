@@ -1,0 +1,148 @@
+package chat
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type AsyncResponse struct {
+	Message Message `json:"message"`
+	Turn    Turn    `json:"turn"`
+}
+
+func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts) (*AsyncResponse, error) {
+	if strings.TrimSpace(opts.Content) == "" {
+		return nil, fmt.Errorf("content is required")
+	}
+	m.mu.Lock()
+	c, err := m.loadChat(id)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	tool := opts.Tool
+	if tool == "" {
+		tool = c.Tool
+	}
+	model := opts.Model
+	if model == "" {
+		model = c.Model
+	}
+	now := time.Now().UTC()
+	message := Message{
+		ID: messageID(), Role: "user", Content: strings.TrimSpace(opts.Content),
+		Timestamp: now.Format(time.RFC3339), Tool: tool, Model: model,
+		AuthorID: "local-user", AuthorKind: "human", Status: "sent",
+		Context: append([]ContextRef(nil), opts.Context...),
+	}
+	turn := Turn{ID: turnID(), MessageID: message.ID, Status: "queued", Tool: tool, Model: model, Project: c.Project}
+	c.Messages = append(c.Messages, message)
+	c.ActiveTurns = append(c.ActiveTurns, turn)
+	c.UpdatedAt = now.Format(time.RFC3339)
+	mcpServers := opts.MCPServers
+	if mcpServers == nil {
+		mcpServers = c.MCPServers
+	}
+	if err := m.ensureMCPWithServers(m.chatDir(id), tool, mcpServers); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not write MCP config for chat: %v\n", err)
+	}
+	if err := m.saveChat(c); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	m.mu.Unlock()
+	go m.executeTurn(ctx, id, turn, message, c)
+	return &AsyncResponse{Message: message, Turn: turn}, nil
+}
+
+func (m *Manager) executeTurn(parent context.Context, chatID string, turn Turn, trigger Message, snapshot *Chat) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	_ = ctx
+	started := time.Now().UTC()
+	m.updateTurn(chatID, turn.ID, func(t *Turn) {
+		t.Status = "running"
+		t.StartedAt = started.Format(time.RFC3339)
+	})
+	response, err := m.runAgent(m.chatDir(chatID), turn.Tool, turn.Model, m.buildAsyncPrompt(snapshot))
+	completed := time.Now().UTC()
+	if err != nil {
+		message := Message{
+			ID: messageID(), Role: "assistant", Content: "Error: " + err.Error(),
+			Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model,
+			AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "failed", AgentTurnID: turn.ID,
+		}
+		m.finishTurn(chatID, turn.ID, message, "failed", err.Error())
+		return
+	}
+	message := Message{
+		ID: messageID(), Role: "assistant", Content: response,
+		Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model,
+		AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "responded", AgentTurnID: turn.ID,
+	}
+	m.finishTurn(chatID, turn.ID, message, "responded", "")
+}
+
+func (m *Manager) buildAsyncPrompt(c *Chat) string {
+	clone := *c
+	clone.Messages = append([]Message(nil), c.Messages...)
+	return m.buildPrompt(&clone)
+}
+
+func (m *Manager) chatDir(id string) string { return filepath.Join(m.chatsDir, id) }
+
+func (m *Manager) updateTurn(chatID, turnID string, update func(*Turn)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.loadChat(chatID)
+	if err != nil {
+		return
+	}
+	for i := range c.ActiveTurns {
+		if c.ActiveTurns[i].ID == turnID {
+			update(&c.ActiveTurns[i])
+			c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+			_ = m.saveChat(c)
+			return
+		}
+	}
+}
+
+func (m *Manager) finishTurn(chatID, turnID string, message Message, status, turnError string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.loadChat(chatID)
+	if err != nil {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for i := range c.ActiveTurns {
+		if c.ActiveTurns[i].ID == turnID {
+			c.ActiveTurns[i].Status = status
+			c.ActiveTurns[i].CompletedAt = now
+			c.ActiveTurns[i].Error = turnError
+			break
+		}
+	}
+	c.Messages = append(c.Messages, message)
+	c.UpdatedAt = now
+	_ = m.saveChat(c)
+}
+
+var idMu sync.Mutex
+var idCounter uint64
+
+func nextID(prefix string) string {
+	idMu.Lock()
+	defer idMu.Unlock()
+	idCounter++
+	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), idCounter)
+}
+
+func messageID() string { return nextID("msg") }
+func turnID() string    { return nextID("turn") }

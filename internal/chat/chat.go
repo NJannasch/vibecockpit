@@ -15,30 +15,58 @@ import (
 )
 
 type Message struct {
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	Timestamp string `json:"timestamp"`
-	Tool      string `json:"tool,omitempty"`
-	Model     string `json:"model,omitempty"`
+	ID          string       `json:"id,omitempty"`
+	Role        string       `json:"role"`
+	Content     string       `json:"content"`
+	Timestamp   string       `json:"timestamp"`
+	Tool        string       `json:"tool,omitempty"`
+	Model       string       `json:"model,omitempty"`
+	AuthorID    string       `json:"authorId,omitempty"`
+	AuthorKind  string       `json:"authorKind,omitempty"`
+	Status      string       `json:"status,omitempty"`
+	AgentTurnID string       `json:"agentTurnId,omitempty"`
+	Context     []ContextRef `json:"context,omitempty"`
+}
+
+type ContextRef struct {
+	Kind     string `json:"kind"`
+	ID       string `json:"id,omitempty"`
+	Label    string `json:"label"`
+	Route    string `json:"route,omitempty"`
+	Snapshot string `json:"snapshot,omitempty"`
+}
+
+type Turn struct {
+	ID          string `json:"id"`
+	MessageID   string `json:"messageId"`
+	Status      string `json:"status"`
+	Tool        string `json:"tool"`
+	Model       string `json:"model,omitempty"`
+	Project     string `json:"project,omitempty"`
+	StartedAt   string `json:"startedAt,omitempty"`
+	CompletedAt string `json:"completedAt,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 type Chat struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Tool       string   `json:"tool"`
-	Model      string   `json:"model"`
-	Project    string   `json:"project,omitempty"`
-	MCPServers []string `json:"mcpServers,omitempty"`
-	Messages   []Message `json:"messages"`
-	CreatedAt  string   `json:"createdAt"`
-	UpdatedAt  string   `json:"updatedAt"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Tool        string    `json:"tool"`
+	Model       string    `json:"model"`
+	Project     string    `json:"project,omitempty"`
+	MCPServers  []string  `json:"mcpServers,omitempty"`
+	Messages    []Message `json:"messages"`
+	ActiveTurns []Turn    `json:"activeTurns,omitempty"`
+	CreatedAt   string    `json:"createdAt"`
+	UpdatedAt   string    `json:"updatedAt"`
 }
 
 type SendOpts struct {
-	Content    string   `json:"content"`
-	Tool       string   `json:"tool,omitempty"`
-	Model      string   `json:"model,omitempty"`
-	MCPServers []string `json:"mcpServers,omitempty"`
+	Content    string       `json:"content"`
+	Tool       string       `json:"tool,omitempty"`
+	Model      string       `json:"model,omitempty"`
+	MCPServers []string     `json:"mcpServers,omitempty"`
+	Context    []ContextRef `json:"context,omitempty"`
 }
 
 type Manager struct {
@@ -220,14 +248,52 @@ func (m *Manager) buildPrompt(c *Chat) string {
 			if len(content) > 500 {
 				content = content[:500] + "..."
 			}
+			if context := formatContext(msg.Context); context != "" {
+				content += "\nAttached context:\n" + context
+			}
 			parts = append(parts, fmt.Sprintf("%s: %s", prefix, content))
 		}
 		parts = append(parts, "\nRespond to the latest user message above.")
 	} else {
-		parts = append(parts, "User: "+c.Messages[len(c.Messages)-1].Content)
+		latest := c.Messages[len(c.Messages)-1]
+		content := "User: " + latest.Content
+		if context := formatContext(latest.Context); context != "" {
+			content += "\nAttached context:\n" + context
+		}
+		parts = append(parts, content)
 		parts = append(parts, "\nRespond to the user's message.")
 	}
 
+	return strings.Join(parts, "\n")
+}
+
+func formatContext(refs []ContextRef) string {
+	if len(refs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		label := strings.TrimSpace(ref.Label)
+		if label == "" {
+			label = strings.TrimSpace(ref.ID)
+		}
+		if label == "" {
+			label = "context"
+		}
+		kind := strings.TrimSpace(ref.Kind)
+		if kind == "" {
+			kind = "reference"
+		}
+		snapshot := strings.TrimSpace(ref.Snapshot)
+		if len(snapshot) > 2000 {
+			snapshot = snapshot[:2000] + "..."
+		}
+		if snapshot == "" {
+			parts = append(parts, fmt.Sprintf("- %s (%s)", label, kind))
+		} else {
+			parts = append(parts, fmt.Sprintf("- %s (%s): %s", label, kind, snapshot))
+		}
+	}
 	return strings.Join(parts, "\n")
 }
 
