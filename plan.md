@@ -180,7 +180,7 @@ Acceptance criteria:
 - [ ] Keep `internal/web/server.go` limited to server construction and lifecycle.
 - [x] Move route registration into `routes.go` and group handlers by feature:
   `sessions.go`, `boards.go`, `agents.go`, `chat.go`, and `scheduler.go`.
-- [ ] Create a testable `NewServer` that returns an `http.Handler` without
+- [x] Create a testable `NewServer` that returns an `http.Handler` without
   starting background services or binding a port.
 - [x] Add an explicit `Close`/shutdown path for the scheduler, dispatcher,
   GitHub sync, indexes, database handles, and background work.

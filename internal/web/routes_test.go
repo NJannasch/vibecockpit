@@ -48,3 +48,18 @@ func TestServerCloseIsIdempotent(t *testing.T) {
 		t.Fatalf("second Close() error = %v", err)
 	}
 }
+
+func TestNewServerBuildsHandlerWithoutBinding(t *testing.T) {
+	handler, closeServer, err := NewServer(config.Default(), nil, StartOpts{Version: "test"})
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	defer closeServer()
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/terminals", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"terminals"`) {
+		t.Fatalf("NewServer terminal response = %d %s", response.Code, response.Body.String())
+	}
+}
