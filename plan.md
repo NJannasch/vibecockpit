@@ -102,7 +102,7 @@ frontend/src/
 /settings/mcp
 ```
 
-- [ ] Link a session to its transcript/memory results, behavior trace, and cost.
+- [x] Link a session to its transcript/memory results, behavior trace, and cost.
 - [ ] Link a finding to the exact trace event and preserve the originating filter.
 - [ ] Link an agent run to its board task, scheduled job, session, trace, and diff.
 - [x] Make heatmap cells open a filtered trace list for that time/category bucket.
@@ -118,7 +118,7 @@ not replace it.
 
 - [x] Add a `Terminal` route with persistent tabs; each tab owns one independently
   running terminal session.
-- [ ] Offer `Open in web terminal` and `Open in external terminal` from
+- [x] Offer `Open in web terminal` and `Open in external terminal` from
   Sessions, Memory, Agents, and behavior traces.
 - [x] Start local sessions from the provider's existing `ResumeCommand`, with
   the recorded working directory, model override, and sanitized environment.
