@@ -58,7 +58,7 @@ Acceptance criteria:
   global modal host, toast host, theme, and startup lifecycle.
 - [x] Extract `SessionsPage.svelte`, including search, grouping, tree/list
   display, resume, model selection, and deletion.
-- [ ] Extract `SettingsPage.svelte`, including General, Agent, and MCP tabs.
+- [x] Extract `SettingsPage.svelte`, including General, Agent, and MCP tabs.
 - [x] Extract reusable `Sidebar.svelte` and `PageHeader.svelte` components.
 - [x] Introduce a small route module/store. A full routing dependency is optional;
   path parsing and history behavior must have one owner.
