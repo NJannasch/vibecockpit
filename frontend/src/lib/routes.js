@@ -12,7 +12,9 @@ export function parseRoute(locationLike) {
     ? { provider: decodeURIComponent(parts[2]), sessionId: decodeURIComponent(parts[3]) }
     : null;
   const agentTask = page === "agents" && parts[1] ? decodeURIComponent(parts[1]) : "";
-  return { page, behaviorTab: behaviorTrace ? "traces" : behaviorTab, behaviorTrace, ...(agentTask ? { agentTask } : {}) };
+  const plannerBoard = page === "planner" && parts[1] ? decodeURIComponent(parts[1]) : "";
+  const settingsTab = page === "settings" && ["general", "agent", "mcp"].includes(parts[1]) ? parts[1] : "general";
+  return { page, behaviorTab: behaviorTrace ? "traces" : behaviorTab, behaviorTrace, ...(agentTask ? { agentTask } : {}), ...(plannerBoard ? { plannerBoard } : {}), ...(page === "settings" ? { settingsTab } : {}) };
 }
 
 export function sessionRouteState(search = "") {

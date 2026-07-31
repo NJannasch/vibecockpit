@@ -48,7 +48,7 @@
     return new URLSearchParams(window.location.search).get("job") || "";
   }
   function plannerBoardFromPath() {
-    return new URLSearchParams(window.location.search).get("board") || "";
+    return parseRoute(window.location).plannerBoard || new URLSearchParams(window.location.search).get("board") || "";
   }
   function agentTaskFromPath() {
     return parseRoute(window.location).agentTask;
@@ -281,10 +281,12 @@
   // ─── Navigation ───
 
   function syncRouteState() {
-    if (page !== "sessions") return;
-    const state = sessionRouteState(window.location.search);
-    activeFilters.set(state.filters);
-    searchQuery.set(state.query);
+    if (page === "sessions") {
+      const state = sessionRouteState(window.location.search);
+      activeFilters.set(state.filters);
+      searchQuery.set(state.query);
+    }
+    if (page === "settings") settingsTab = parseRoute(window.location).settingsTab || "general";
   }
 
   function navigateTo(p, query = {}) {
@@ -874,7 +876,7 @@
     {/if}
   </main>
 {:else if page === "settings"}
-  <SettingsTabs active={settingsTab} enableMcp={configData.enableMcp} onchange={(tab) => { settingsTab = tab; }} onmcp={loadMCPAudit} />
+  <SettingsTabs active={settingsTab} enableMcp={configData.enableMcp} onchange={(tab) => { navigateToPath("/settings/" + tab); }} onmcp={loadMCPAudit} />
   <main>
     {#if settingsTab === "general"}
       {@render settingsPage()}
@@ -1376,7 +1378,7 @@
           Tools: <code>list_sessions</code>, <code>search_sessions</code>, <code>get_session_detail</code>, <code>scan_secrets</code>, <code>get_costs</code>, <code>get_stats</code>, <code>get_inventory</code>, <code>rescan</code>
         </p>
         <p style="font-size:.78rem;color:var(--text-muted);margin:.4rem 0 0">
-          View tool call history in the <button class="link-btn" onclick={() => { settingsTab = "mcp"; loadMCPAudit(); }}>MCP tab</button>.
+          View tool call history in the <button class="link-btn" onclick={() => { navigateToPath("/settings/mcp"); loadMCPAudit(); }}>MCP tab</button>.
         </p>
       </div>
       {/if}

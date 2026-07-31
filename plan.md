@@ -91,7 +91,7 @@ frontend/src/
 
 ## Phase 2: Routable Investigation Flow
 
-- [ ] Support entity routes and query-backed filters:
+- [x] Support entity routes and query-backed filters:
 
 ```text
 /behavior/activity?provider=codex&q=github.com&range=7d
@@ -107,7 +107,7 @@ frontend/src/
 - [x] Link an agent run to its board task, scheduled job, session, trace, and diff.
 - [x] Make heatmap cells open a filtered trace list for that time/category bucket.
 - [ ] Make domain and sensitive-path facets open all related sessions/findings.
-- [ ] Preserve selected tabs, filters, and entities across navigation and reload.
+- [x] Preserve selected tabs, filters, and entities across navigation and reload.
 
 ## Phase 3: Embedded Terminal Workspace
 

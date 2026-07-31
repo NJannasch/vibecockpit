@@ -25,3 +25,8 @@ test("routePath serializes query parameters", () => {
   assert.equal(routePath("sessions", { provider: "claude", q: "read key" }), "/sessions?provider=claude&q=read+key");
   assert.equal(routePath("dashboard"), "/");
 });
+
+test("planner and settings entity routes preserve identity", () => {
+  assert.deepEqual(parseRoute({ pathname: "/planner/demo-board" }), { page: "planner", behaviorTab: "overview", behaviorTrace: null, plannerBoard: "demo-board" });
+  assert.deepEqual(parseRoute({ pathname: "/settings/mcp" }), { page: "settings", behaviorTab: "overview", behaviorTrace: null, settingsTab: "mcp" });
+});
