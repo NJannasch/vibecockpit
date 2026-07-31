@@ -47,6 +47,10 @@
   function agentTaskFromPath() {
     return parseRoute(window.location).agentTask;
   }
+  function behaviorTabNavigate(tab) {
+    const query = window.location.search;
+    navigateToPath("/behavior/" + tab + query);
+  }
   function behaviorActivityFromPath() {
     const p = new URLSearchParams(window.location.search);
     return { query: p.get("q") || "", provider: p.get("provider") || "", category: p.get("category") || "", range: p.get("range") || "30d" };
@@ -1155,7 +1159,7 @@
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />
   <main>
-    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} initialActivity={behaviorActivityFromPath()} onwebterminal={(id, prov) => openWebTerminal(id, prov)} onlaunch={(id, prov) => launch(id, prov)} onfacet={(value, provider) => navigateTo("sessions", { q: value, provider })} />
+    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} initialActivity={behaviorActivityFromPath()} onwebterminal={(id, prov) => openWebTerminal(id, prov)} onlaunch={(id, prov) => launch(id, prov)} onfacet={(value, provider) => navigateTo("sessions", { q: value, provider })} ontab={behaviorTabNavigate} />
   </main>
 {:else if page === "harness"}
   <PageHeader title="Harness" subtitle="Repos, dispatcher, roles & webhooks" />

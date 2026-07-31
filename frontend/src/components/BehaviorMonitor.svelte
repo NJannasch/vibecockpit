@@ -3,7 +3,7 @@
   import BehaviorVisualizations from "./BehaviorVisualizations.svelte";
   import BehaviorActivity from "./BehaviorActivity.svelte";
 
-  let { initialTab = "overview", initialTrace = null, initialActivity = {}, onwebterminal, onlaunch, onfacet } = $props();
+  let { initialTab = "overview", initialTrace = null, initialActivity = {}, onwebterminal, onlaunch, onfacet, ontab } = $props();
   let loading = $state(true);
   let refreshing = $state(false);
   let error = $state("");
@@ -84,6 +84,11 @@
     }
   }
 
+  function switchTab(tab) {
+    activeTab = tab;
+    ontab?.(tab);
+  }
+
   function formatTime(value) {
     if (!value) return "Unknown";
     const date = new Date(value);
@@ -146,7 +151,7 @@
 
     <div class="behavior-tabs" role="tablist" aria-label="Behavior views">
       {#each [["overview", "Overview"], ["activity", "Activity"], ["traces", "Traces"], ["findings", "Findings"], ["transitions", "Transitions"]] as tab (tab[0])}
-        <button class:active={activeTab === tab[0]} role="tab" aria-selected={activeTab === tab[0]} onclick={() => (activeTab = tab[0])}>{tab[1]}</button>
+        <button class:active={activeTab === tab[0]} role="tab" aria-selected={activeTab === tab[0]} onclick={() => switchTab(tab[0])}>{tab[1]}</button>
       {/each}
     </div>
 
