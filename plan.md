@@ -59,8 +59,8 @@ Acceptance criteria:
 - [ ] Extract `SessionsPage.svelte`, including search, grouping, tree/list
   display, resume, model selection, and deletion.
 - [ ] Extract `SettingsPage.svelte`, including General, Agent, and MCP tabs.
-- [ ] Extract reusable `Sidebar.svelte` and `PageHeader.svelte` components.
-- [ ] Introduce a small route module/store. A full routing dependency is optional;
+- [x] Extract reusable `Sidebar.svelte` and `PageHeader.svelte` components.
+- [x] Introduce a small route module/store. A full routing dependency is optional;
   path parsing and history behavior must have one owner.
 - [ ] Split `lib/api.js` by domain: sessions, behavior, memory, harness, boards,
   agents, chat, scheduler, inventory, and configuration.
@@ -203,7 +203,7 @@ Acceptance criteria:
 
 ## Phase 7: Verification
 
-- [ ] Add frontend unit tests for route parsing, query serialization, search, and
+- [x] Add frontend unit tests for route parsing, query serialization, search, and
   polling cleanup.
 - [ ] Add Playwright smoke tests for every sidebar route, reload, back/forward,
   entity deep links, mobile layout, and onboarding completion.

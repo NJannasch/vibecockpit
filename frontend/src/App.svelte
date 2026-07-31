@@ -28,19 +28,16 @@
   import Scheduler from "./components/Scheduler.svelte";
   import ChatView from "./components/ChatView.svelte";
   import TerminalWorkspace from "./components/TerminalWorkspace.svelte";
+  import PageHeader from "./components/PageHeader.svelte";
+  import { parseRoute, sessionRouteState, routePath } from "./lib/routes.js";
 
   // ─── Reactive State (Svelte 5 runes) ───
 
-  const validPages = ["dashboard", "planner", "agents", "behavior", "harness", "scheduler", "chat", "sessions", "memory", "costs", "inventory", "settings", "terminal"];
-  const redirects = { stats: "dashboard", security: "inventory", mcp: "settings", boards: "planner" };
   function pageFromPath() {
-    const p = window.location.pathname.replace(/^\/+/, "").split("/")[0];
-    if (redirects[p]) return redirects[p];
-    return validPages.includes(p) ? p : "dashboard";
+    return parseRoute(window.location).page;
   }
   function behaviorTabFromPath() {
-    const segment = window.location.pathname.replace(/^\/+/, "").split("/")[1];
-    return ["overview", "activity", "traces", "findings", "transitions"].includes(segment) ? segment : "overview";
+    return parseRoute(window.location).behaviorTab;
   }
   let page = $state(pageFromPath());
   let openModal = $state(null); // "newProject" | "resume" | "delete" | null
@@ -266,21 +263,14 @@
 
   function syncRouteState() {
     if (page !== "sessions") return;
-    const params = new URLSearchParams(window.location.search);
-    const filters = {};
-    for (const key of ["provider", "project", "model", "branch"]) {
-      const value = params.get(key);
-      if (value) filters[key] = value;
-    }
-    activeFilters.set(filters);
-    searchQuery.set(params.get("q") || "");
+    const state = sessionRouteState(window.location.search);
+    activeFilters.set(state.filters);
+    searchQuery.set(state.query);
   }
 
   function navigateTo(p, query = {}) {
     page = p;
-    const params = new URLSearchParams(query);
-    const suffix = params.toString() ? "?" + params.toString() : "";
-    const url = (p === "dashboard" ? "/" : "/" + p) + suffix;
+    const url = routePath(p, query);
     if (window.location.pathname !== url) {
       history.pushState({ page: p }, "", url);
     }
@@ -884,10 +874,7 @@
     </div>
   </main>
 {:else if page === "dashboard"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Dashboard</h1>
-    <span class="page-bar-subtitle">{sessionList.length} sessions · {activeSessionCount > 0 ? `${activeSessionCount} active` : "none active"}</span>
-  </div>
+  <PageHeader title="Dashboard" subtitle={sessionList.length + " sessions · " + (activeSessionCount > 0 ? activeSessionCount + " active" : "none active")} />
   <main>
     <Dashboard
       sessions={sessionList}
@@ -898,10 +885,7 @@
     />
   </main>
 {:else if page === "sessions"}
-<div class="page-bar">
-  <h1 class="page-bar-title">Sessions</h1>
-  <span class="page-bar-subtitle">{sessionList.length} sessions across all tools</span>
-</div>
+<PageHeader title="Sessions" subtitle={sessionList.length + " sessions across all tools"} />
 <!-- Search Bar -->
 <div class="search-wrap">
   <div class="search-box">
@@ -1173,76 +1157,49 @@
   </div>
 </main>
 {:else if page === "planner"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Planner</h1>
-    <span class="page-bar-subtitle">Plan and track agentic tasks</span>
-  </div>
+  <PageHeader title="Planner" subtitle="Plan and track agentic tasks" />
   <main>
     <BoardView sessions={sessionList} />
   </main>
 {:else if page === "agents"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Agents</h1>
-    <span class="page-bar-subtitle">Monitor spawned agents</span>
-  </div>
+  <PageHeader title="Agents" subtitle="Monitor spawned agents" />
   <main>
     <AgentMonitor onnavigate={navigateTo} />
   </main>
 {:else if page === "behavior"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Behavior</h1>
-    <span class="page-bar-subtitle">Tool-call traces and explainable findings</span>
-  </div>
+  <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />
   <main>
     <BehaviorMonitor initialTab={behaviorTabFromPath()} />
   </main>
 {:else if page === "harness"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Harness</h1>
-    <span class="page-bar-subtitle">Repos, dispatcher, roles & webhooks</span>
-  </div>
+  <PageHeader title="Harness" subtitle="Repos, dispatcher, roles & webhooks" />
   <main>
     <HarnessView />
   </main>
 {:else if page === "scheduler"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Scheduler</h1>
-    <span class="page-bar-subtitle">Cron-based agent jobs</span>
-  </div>
+  <PageHeader title="Scheduler" subtitle="Cron-based agent jobs" />
   <main>
     <Scheduler />
   </main>
 {:else if page === "chat"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Chat</h1>
-    <span class="page-bar-subtitle">Conversational AI with MCP tools</span>
-  </div>
+  <PageHeader title="Chat" subtitle="Conversational AI with MCP tools" />
   <main class="chat-main-container">
     <ChatView />
   </main>
 {:else if page === "memory"}
   <Memory onlaunch={(id, prov) => launch(id, prov)} onwebterminal={(id, prov) => openWebTerminal(id, prov)} />
 {:else if page === "terminal"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Terminal</h1>
-    <span class="page-bar-subtitle">Persistent local and SSH sessions</span>
-  </div>
+  <PageHeader title="Terminal" subtitle="Persistent local and SSH sessions" />
   <main>
     <TerminalWorkspace sessions={sessionList} target={terminalTarget} />
   </main>
 {:else if page === "costs"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Costs</h1>
-    <span class="page-bar-subtitle">~${totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)} estimated across all sessions</span>
-  </div>
+  <PageHeader title="Costs" subtitle={"~$" + (totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)) + " estimated across all sessions"} />
   <main>
     <CostsDashboard sessions={sessionList} />
   </main>
 {:else if page === "inventory"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Inventory</h1>
-    <span class="page-bar-subtitle">Tools, extensions, MCP servers, configs</span>
-  </div>
+  <PageHeader title="Inventory" subtitle="Tools, extensions, MCP servers, configs" />
   <main>
     <ToolInventory />
     {#if configData.enableScanner}

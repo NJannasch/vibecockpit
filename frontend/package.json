@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test:unit": "node --test src/lib/routes.test.js",
     "preview": "vite preview",
     "lint": "eslint ."
   },
