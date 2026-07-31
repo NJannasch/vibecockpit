@@ -228,3 +228,42 @@ Acceptance criteria:
 
 Each phase should be independently reviewable and committed without mixing
 behavior changes with broad visual restyling.
+
+## Collaboration Layer: Channels, Threads, and Agent Work
+
+The existing Chat surface should evolve into a local-first collaboration layer that
+fuses Harness and Sessions without replacing either one. Chat is the coordination
+record; the harness remains the execution plane and the session/behavior indexes
+remain the evidence plane.
+
+- [ ] Model a workspace conversation as channels, threads, direct messages, and
+  group DMs. Keep channel membership as the authorization boundary, with explicit
+  open/private/DM visibility and no implicit cross-project access.
+- [ ] Store messages as durable events with author identity, timestamps, replies,
+  reactions, attachments, and delivery state. Index the same event stream for
+  full-text search alongside transcripts, findings, runs, and artifacts.
+- [ ] Add typed context flags to messages and threads instead of relying on copied
+  prose. A flag may reference a project/path, session, trace event, finding,
+  board task, scheduled job, agent run, terminal, domain, or sensitive resource.
+  Flags are immutable references with a human-readable snapshot for safe display.
+- [ ] Provide compose-time context chips and a side panel that can attach or
+  remove references. Selecting a flag opens the existing deep link; selecting an
+  entity elsewhere offers “discuss in channel” with the reference attached.
+- [ ] Treat agents as channel members with explicit capabilities. A mention or
+  message trigger creates a proposed harness action, never an implicit shell
+  command. Show the proposed tool, provider, model, project, context flags,
+  permissions, cost cap, and expected artifacts before execution.
+- [ ] Require approval for write, network, GitHub CLI, secret-sensitive, or
+  destructive actions. Read-only investigation can run automatically when the
+  channel policy permits it; every action links back to the originating message,
+  thread, agent run, trace, and audit record.
+- [ ] Stream agent progress and final artifacts back into the thread, including
+  run status, tool-call summary, diff, terminal link, and “resume/stop/retry”
+  actions. A failed run remains inspectable rather than becoming a chat error.
+- [ ] Start with local persistence and existing HTTP/WebSocket contracts. Defer
+  Nostr-compatible signing, multi-community tenancy, voice, and remote relay
+  federation until the local channel/event/authorization model is stable.
+
+Recommended first slice: channels + threads, typed context flags, one explicit
+“Ask agent” action that creates an approval-backed harness run, and backlinks from
+runs/findings/sessions into the originating thread.
