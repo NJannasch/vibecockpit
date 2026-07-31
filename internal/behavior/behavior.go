@@ -21,7 +21,7 @@ import (
 	"vibecockpit/internal/sanitize"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 type Service struct {
 	db        *sql.DB
@@ -169,7 +169,7 @@ func (s *Service) migrate() error {
 	stmts := []string{
 		"PRAGMA journal_mode = WAL",
 		"PRAGMA synchronous = NORMAL",
-		"CREATE TABLE IF NOT EXISTS behavior_sessions (provider TEXT NOT NULL, session_id TEXT NOT NULL, project_name TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', modified TEXT NOT NULL DEFAULT '', event_count INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, coverage TEXT NOT NULL DEFAULT 'partial', PRIMARY KEY (provider, session_id))",
+		"CREATE TABLE IF NOT EXISTS behavior_sessions (provider TEXT NOT NULL, session_id TEXT NOT NULL, project_name TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', modified TEXT NOT NULL DEFAULT '', event_count INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0, coverage TEXT NOT NULL DEFAULT 'partial', source_version TEXT NOT NULL DEFAULT '', PRIMARY KEY (provider, session_id))",
 		"CREATE TABLE IF NOT EXISTS behavior_events (id TEXT PRIMARY KEY, provider TEXT NOT NULL, session_id TEXT NOT NULL, sequence INTEGER NOT NULL, timestamp TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, tool_name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', parent_call_id TEXT NOT NULL DEFAULT '', event_json TEXT NOT NULL)",
 		"CREATE INDEX IF NOT EXISTS behavior_events_session_idx ON behavior_events(provider, session_id, sequence)",
 		"CREATE INDEX IF NOT EXISTS behavior_events_tool_idx ON behavior_events(tool_name)",
@@ -182,6 +182,9 @@ func (s *Service) migrate() error {
 		if _, err := s.db.Exec(stmt); err != nil {
 			return fmt.Errorf("behavior migration: %w", err)
 		}
+	}
+	if _, err := s.db.Exec("ALTER TABLE behavior_sessions ADD COLUMN source_version TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("behavior migration: %w", err)
 	}
 	return nil
 }
@@ -219,13 +222,17 @@ func (s *Service) Reindex(ctx context.Context) Run {
 			if ctx.Err() != nil {
 				break
 			}
+			if s.sessionCurrent(session, extractorVersion(p.Name())) {
+				run.Skipped++
+				continue
+			}
 			batch, err := ep.ExtractEvents(ctx, session, provider.EventCursor{})
 			if err != nil {
 				run.Errors++
 				run.LastError = session.ID + ": " + err.Error()
 				continue
 			}
-			events := sanitizeEvents(batch.Events)
+			events := sanitizeEvents(correlateEvents(batch.Events))
 			if err := s.putSession(session, events, batch.Complete); err != nil {
 				run.Errors++
 				run.LastError = session.ID + ": " + err.Error()
@@ -302,92 +309,11 @@ func (s *Service) putSession(session provider.Session, events []provider.Event, 
 			return err
 		}
 	}
-	_, err = tx.Exec("INSERT INTO behavior_sessions (provider, session_id, project_name, model, modified, event_count, tool_calls, errors, coverage) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, session_id) DO UPDATE SET project_name=excluded.project_name, model=excluded.model, modified=excluded.modified, event_count=excluded.event_count, tool_calls=excluded.tool_calls, errors=excluded.errors, coverage=excluded.coverage", session.Provider, session.ID, session.ProjectName, session.Model, session.Modified.Format(time.RFC3339Nano), len(events), toolCalls, errorsCount, coverage)
+	_, err = tx.Exec("INSERT INTO behavior_sessions (provider, session_id, project_name, model, modified, event_count, tool_calls, errors, coverage, source_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(provider, session_id) DO UPDATE SET project_name=excluded.project_name, model=excluded.model, modified=excluded.modified, event_count=excluded.event_count, tool_calls=excluded.tool_calls, errors=excluded.errors, coverage=excluded.coverage, source_version=excluded.source_version", session.Provider, session.ID, session.ProjectName, session.Model, session.Modified.Format(time.RFC3339Nano), len(events), toolCalls, errorsCount, coverage, extractorVersion(session.Provider))
 	if err != nil {
 		return err
 	}
 	return tx.Commit()
-}
-
-func (s *Service) rebuildAnalysis() error {
-	rows, err := s.db.Query("SELECT provider, session_id, event_json FROM behavior_events ORDER BY provider, session_id, sequence")
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	traces := map[string]*storedSession{}
-	for rows.Next() {
-		var providerName, sessionID, raw string
-		if err := rows.Scan(&providerName, &sessionID, &raw); err != nil {
-			return err
-		}
-		var event provider.Event
-		if err := json.Unmarshal([]byte(raw), &event); err != nil {
-			continue
-		}
-		key := providerName + ":" + sessionID
-		if traces[key] == nil {
-			traces[key] = &storedSession{Summary: SessionSummary{Provider: providerName, SessionID: sessionID}}
-		}
-		traces[key].Events = append(traces[key].Events, event)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	transitions := map[string]int{}
-	totals := map[string]int{}
-	for _, trace := range traces {
-		states := toolStates(trace.Events)
-		if len(states) == 0 {
-			continue
-		}
-		previous := "START"
-		for _, state := range append(states, "END") {
-			transitions[previous+"\x00"+state]++
-			totals[previous]++
-			previous = state
-		}
-	}
-	states := map[string]bool{"START": true, "END": true}
-	for key := range transitions {
-		parts := strings.Split(key, "\x00")
-		states[parts[0]] = true
-		states[parts[1]] = true
-	}
-	if _, err := s.db.Exec("DELETE FROM behavior_transitions"); err != nil {
-		return err
-	}
-	stmt, err := s.db.Prepare("INSERT INTO behavior_transitions (from_state, to_state, count, source_total, probability) VALUES (?, ?, ?, ?, ?)")
-	if err != nil {
-		return err
-	}
-	for key, count := range transitions {
-		parts := strings.Split(key, "\x00")
-		denom := totals[parts[0]] + len(states)
-		prob := float64(count+1) / float64(denom)
-		if _, err := stmt.Exec(parts[0], parts[1], count, totals[parts[0]], prob); err != nil {
-			_ = stmt.Close()
-			return err
-		}
-	}
-	_ = stmt.Close()
-	if _, err := s.db.Exec("DELETE FROM behavior_findings"); err != nil {
-		return err
-	}
-	findings := make([]Finding, 0)
-	for _, trace := range traces {
-		findings = append(findings, detectFindings(trace, transitions, totals, len(states))...)
-	}
-	for _, finding := range findings {
-		data, _ := json.Marshal(finding.Evidence)
-		if _, err := s.db.Exec("INSERT OR REPLACE INTO behavior_findings (id, provider, session_id, project_name, event_id, type, severity, score, confidence, title, detail, evidence_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", finding.ID, finding.Provider, finding.SessionID, finding.ProjectName, finding.EventID, finding.Type, finding.Severity, finding.Score, finding.Confidence, finding.Title, finding.Detail, data, finding.CreatedAt.Format(time.RFC3339Nano)); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func toolStates(events []provider.Event) []string {
@@ -398,45 +324,6 @@ func toolStates(events []provider.Event) []string {
 		}
 	}
 	return states
-}
-
-func detectFindings(trace *storedSession, transitions map[string]int, totals map[string]int, stateCount int) []Finding {
-	states := toolStates(trace.Events)
-	if len(states) == 0 {
-		return nil
-	}
-	var findings []Finding
-	previous := "START"
-	for i, state := range append(states, "END") {
-		key := previous + "\x00" + state
-		if transitions[key] == 0 && totals[previous] >= 3 {
-			finding := Finding{
-				ID: findingID(trace.Summary.Provider, trace.Summary.SessionID, key), Provider: trace.Summary.Provider,
-				SessionID: trace.Summary.SessionID, Type: "rare_transition", Severity: "medium",
-				Score: 80, Confidence: "medium", Title: "Unseen tool transition",
-				Detail:    fmt.Sprintf("This session moved from %q to %q, a transition not present in the indexed baseline.", previous, state),
-				Evidence:  map[string]any{"from": previous, "to": state, "sourceTotal": totals[previous], "support": 0},
-				CreatedAt: time.Now(),
-			}
-			if i < len(states) {
-				finding.EventID = eventIDForTool(states[i], trace.Events)
-			}
-			findings = append(findings, finding)
-		}
-		previous = state
-	}
-	for i := 0; i+2 < len(states); i++ {
-		if states[i] == states[i+1] && states[i] == states[i+2] {
-			findings = append(findings, Finding{
-				ID: findingID(trace.Summary.Provider, trace.Summary.SessionID, "loop:"+states[i]), Provider: trace.Summary.Provider,
-				SessionID: trace.Summary.SessionID, Type: "repetition_loop", Severity: "low", Score: 65,
-				Confidence: "high", Title: "Repeated tool call", Detail: fmt.Sprintf("%q was called three times consecutively.", states[i]),
-				Evidence: map[string]any{"tool": states[i], "count": 3}, CreatedAt: time.Now(),
-			})
-			break
-		}
-	}
-	return findings
 }
 
 func eventIDForTool(tool string, events []provider.Event) string {

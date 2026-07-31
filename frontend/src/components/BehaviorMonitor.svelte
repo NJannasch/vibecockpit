@@ -1,5 +1,7 @@
 <script>
   import { onMount } from "svelte";
+  import BehaviorVisualizations from "./BehaviorVisualizations.svelte";
+  import BehaviorActivity from "./BehaviorActivity.svelte";
 
   let loading = $state(true);
   let refreshing = $state(false);
@@ -127,7 +129,7 @@
     </div>
 
     <div class="behavior-tabs" role="tablist" aria-label="Behavior views">
-      {#each [["overview", "Overview"], ["traces", "Traces"], ["findings", "Findings"], ["transitions", "Transitions"]] as tab (tab[0])}
+      {#each [["overview", "Overview"], ["activity", "Activity"], ["traces", "Traces"], ["findings", "Findings"], ["transitions", "Transitions"]] as tab (tab[0])}
         <button class:active={activeTab === tab[0]} role="tab" aria-selected={activeTab === tab[0]} onclick={() => (activeTab = tab[0])}>{tab[1]}</button>
       {/each}
     </div>
@@ -170,6 +172,11 @@
           {/if}
         </section>
       </div>
+    {:else if activeTab === "activity"}
+      <section class="behavior-panel">
+        <div class="behavior-panel-head"><h3>Activity and resources</h3><span>Time, tool type, path, and domain</span></div>
+        <BehaviorActivity providers={summary.providers || []} />
+      </section>
     {:else if activeTab === "traces"}
       <div class="behavior-trace-layout">
         <section class="behavior-panel trace-list-panel">
@@ -196,6 +203,7 @@
               <div><h3>{selectedTrace.projectName || selectedTrace.sessionId}</h3><span>{selectedTrace.provider} · {formatTime(selectedTrace.modified)}</span></div>
               <span class="coverage-state">{selectedTrace.coverage}</span>
             </div>
+            <BehaviorVisualizations mode="trace" trace={selectedTrace} />
             <div class="trace-timeline">
               {#each selectedTrace.events as event (event.id)}
                 <div class="trace-event" class:trace-call={event.kind === "tool_call"} class:trace-result={event.kind === "tool_result"}>
@@ -237,6 +245,7 @@
       <section class="behavior-panel">
         <div class="behavior-panel-head"><h3>Transition matrix</h3><span>Smoothed first-order transitions</span></div>
         {#if transitions.length}
+          <BehaviorVisualizations mode="transitions" {transitions} />
           <div class="transition-table-wrap">
             <table class="transition-table">
               <thead><tr><th>From</th><th>To</th><th>Count</th><th>Support</th><th>Probability</th></tr></thead>

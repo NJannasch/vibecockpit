@@ -30,6 +30,14 @@ type Event struct {
 	Provider        string         `json:"provider"`
 	SessionID       string         `json:"sessionId"`
 	ParentSessionID string         `json:"parentSessionId,omitempty"`
+	AgentID         string         `json:"agentId,omitempty"`
+	ParentAgentID   string         `json:"parentAgentId,omitempty"`
+	TurnID          string         `json:"turnId,omitempty"`
+	TraceID         string         `json:"traceId,omitempty"`
+	StepID          string         `json:"stepId,omitempty"`
+	ResourcePaths   []string       `json:"resourcePaths,omitempty"`
+	ExternalDomains []string       `json:"externalDomains,omitempty"`
+	Sensitive       bool           `json:"sensitive,omitempty"`
 	Sequence        int64          `json:"sequence"`
 	Timestamp       time.Time      `json:"timestamp,omitempty"`
 	Kind            EventKind      `json:"kind"`

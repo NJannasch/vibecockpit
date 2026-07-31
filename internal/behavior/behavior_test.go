@@ -42,7 +42,7 @@ func TestReindexIsIdempotentAndQueryable(t *testing.T) {
 	defer s.Close()
 	first := s.Reindex(context.Background())
 	second := s.Reindex(context.Background())
-	if first.Events != 2 || second.Events != 2 {
+	if first.Events != 2 || second.Events != 0 || second.Skipped != 1 {
 		t.Fatalf("unexpected reindex counts: first=%+v second=%+v", first, second)
 	}
 	summary, err := s.Summary()

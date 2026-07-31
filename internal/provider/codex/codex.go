@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -63,7 +64,7 @@ func (c *Codex) ScanSessions(ctx context.Context) ([]provider.Session, error) {
 	var sessions []provider.Session
 	for rows.Next() {
 		var (
-			id, title, cwd                         sql.NullString
+			id, title, cwd                          sql.NullString
 			modelProvider, model                    sql.NullString
 			createdAt, updatedAt                    sql.NullInt64
 			tokensUsed                              sql.NullInt64
@@ -126,7 +127,34 @@ func (c *Codex) ScanSessions(ctx context.Context) ([]provider.Session, error) {
 		}
 	}
 
+	rollouts := c.rolloutPaths()
+	for i := range sessions {
+		if path := rollouts[sessions[i].ID]; path != "" {
+			sessions[i].DataPath = path
+		}
+	}
+
 	return sessions, nil
+}
+
+func (c *Codex) rolloutPaths() map[string]string {
+	result := make(map[string]string)
+	root := filepath.Join(filepath.Dir(c.dbPath), "sessions")
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, ".jsonl") {
+			return nil
+		}
+		stem := strings.TrimSuffix(name, ".jsonl")
+		if len(stem) >= 36 {
+			result[stem[len(stem)-36:]] = path
+		}
+		return nil
+	})
+	return result
 }
 
 func (c *Codex) DeleteSession(sessionID string) error {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"time"
 
 	"vibecockpit/internal/behavior"
 )
@@ -128,4 +129,31 @@ func (s *server) handleBehaviorTransitions(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"available": true, "transitions": result})
+}
+
+func (s *server) handleBehaviorActivity(w http.ResponseWriter, r *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	query := r.URL.Query()
+	bucket := 24 * time.Hour
+	switch query.Get("bucket") {
+	case "hour":
+		bucket = time.Hour
+	case "week":
+		bucket = 7 * 24 * time.Hour
+	}
+	options := behavior.ActivityOptions{
+		Bucket: bucket, Query: query.Get("q"), Provider: query.Get("provider"), Category: query.Get("category"),
+	}
+	options.Since, _ = time.Parse(time.RFC3339, query.Get("since"))
+	options.Until, _ = time.Parse(time.RFC3339, query.Get("until"))
+	result, err := s.behavior.Activity(options)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
 }

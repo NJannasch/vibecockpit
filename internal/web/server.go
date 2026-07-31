@@ -246,6 +246,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("GET /api/behavior/traces/{provider}/{sessionID}", s.handleBehaviorTrace)
 	mux.HandleFunc("GET /api/behavior/findings", s.handleBehaviorFindings)
 	mux.HandleFunc("GET /api/behavior/transitions", s.handleBehaviorTransitions)
+	mux.HandleFunc("GET /api/behavior/activity", s.handleBehaviorActivity)
 	mux.HandleFunc("POST /mcp", s.handleMCPHTTP)
 	mux.HandleFunc("GET /api/boards", s.handleGetBoards)
 	mux.HandleFunc("GET /api/boards/{name}", s.handleGetBoard)
