@@ -8,7 +8,10 @@ export function parseRoute(locationLike) {
   const rawPage = parts[0] || "dashboard";
   const page = redirects[rawPage] || (validPages.includes(rawPage) ? rawPage : "dashboard");
   const behaviorTab = page === "behavior" && ["overview", "activity", "traces", "findings", "transitions"].includes(parts[1]) ? parts[1] : "overview";
-  return { page, behaviorTab };
+  const behaviorTrace = page === "behavior" && parts[1] === "traces" && parts[2] && parts[3]
+    ? { provider: decodeURIComponent(parts[2]), sessionId: decodeURIComponent(parts[3]) }
+    : null;
+  return { page, behaviorTab: behaviorTrace ? "traces" : behaviorTab, behaviorTrace };
 }
 
 export function sessionRouteState(search = "") {

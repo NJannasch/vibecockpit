@@ -39,6 +39,9 @@
   function behaviorTabFromPath() {
     return parseRoute(window.location).behaviorTab;
   }
+  function behaviorTraceFromPath() {
+    return parseRoute(window.location).behaviorTrace;
+  }
   let page = $state(pageFromPath());
   let openModal = $state(null); // "newProject" | "resume" | "delete" | null
   let toasts = $state([]);
@@ -1169,7 +1172,7 @@
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />
   <main>
-    <BehaviorMonitor initialTab={behaviorTabFromPath()} />
+    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} />
   </main>
 {:else if page === "harness"}
   <PageHeader title="Harness" subtitle="Repos, dispatcher, roles & webhooks" />

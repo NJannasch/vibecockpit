@@ -3,7 +3,7 @@
   import BehaviorVisualizations from "./BehaviorVisualizations.svelte";
   import BehaviorActivity from "./BehaviorActivity.svelte";
 
-  let { initialTab = "overview" } = $props();
+  let { initialTab = "overview", initialTrace = null } = $props();
   let loading = $state(true);
   let refreshing = $state(false);
   let error = $state("");
@@ -15,6 +15,7 @@
   let transitions = $state([]);
   let selectedTrace = $state(null);
   let selectedTraceKey = $state("");
+  let initialTraceLoaded = false;
 
   async function request(url, options) {
     const response = await fetch(url, options);
@@ -35,6 +36,11 @@
       traces = nextTraces.traces || [];
       findings = nextFindings.findings || [];
       transitions = nextTransitions.transitions || [];
+      if (initialTrace && !initialTraceLoaded) {
+        initialTraceLoaded = true;
+        activeTab = "traces";
+        await selectTrace(initialTrace);
+      }
       if (!selectedTrace && traces.length > 0) {
         await selectTrace(traces[0]);
       }

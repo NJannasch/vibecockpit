@@ -3,9 +3,10 @@ import test from "node:test";
 import { parseRoute, routePath, sessionRouteState } from "./routes.js";
 
 test("parseRoute handles redirects and nested behavior views", () => {
-  assert.deepEqual(parseRoute({ pathname: "/behavior/activity" }), { page: "behavior", behaviorTab: "activity" });
-  assert.deepEqual(parseRoute({ pathname: "/stats" }), { page: "dashboard", behaviorTab: "overview" });
-  assert.deepEqual(parseRoute({ pathname: "/unknown" }), { page: "dashboard", behaviorTab: "overview" });
+  assert.deepEqual(parseRoute({ pathname: "/behavior/activity" }), { page: "behavior", behaviorTab: "activity", behaviorTrace: null });
+  assert.deepEqual(parseRoute({ pathname: "/behavior/traces/codex/session-1" }), { page: "behavior", behaviorTab: "traces", behaviorTrace: { provider: "codex", sessionId: "session-1" } });
+  assert.deepEqual(parseRoute({ pathname: "/stats" }), { page: "dashboard", behaviorTab: "overview", behaviorTrace: null });
+  assert.deepEqual(parseRoute({ pathname: "/unknown" }), { page: "dashboard", behaviorTab: "overview", behaviorTrace: null });
 });
 
 test("session route state decodes query-backed filters", () => {
