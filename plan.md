@@ -190,13 +190,14 @@ Acceptance criteria:
 
 ## Phase 6: Behavior Query Performance
 
-- [ ] Measure activity endpoint latency and database size at 10k, 100k, and 1M
+- [x] Measure activity endpoint latency and database size at 10k, 100k, and 1M
   tool calls before changing storage.
 - [ ] Store provider, category, timestamp, sensitivity, and agent identity as
   indexed columns rather than filtering only from `event_json`.
 - [ ] Normalize paths and domains into resource tables if measurements show that
   JSON decoding or fuzzy filtering is the bottleneck.
-- [ ] Push time, provider, and category predicates into SQL.
+- [x] Push time and provider predicates into SQL. Category remains JSON-derived until
+  indexed category storage is introduced.
 - [ ] Consider materialized hourly/daily buckets only after indexed raw queries
   are insufficient.
 - [ ] Keep raw event JSON as the lossless source for trace reconstruction.

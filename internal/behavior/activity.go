@@ -53,7 +53,22 @@ func (s *Service) Activity(options ActivityOptions) (Activity, error) {
 		options.Bucket = 24 * time.Hour
 	}
 	result := Activity{Bucket: bucketLabel(options.Bucket), Buckets: []ActivityBucket{}, Paths: []ResourceFacet{}, Domains: []ResourceFacet{}}
-	rows, err := s.db.Query("SELECT event_json FROM behavior_events WHERE kind = 'tool_call' ORDER BY timestamp")
+	query := "SELECT event_json FROM behavior_events WHERE kind = 'tool_call'"
+	args := make([]any, 0, 3)
+	if options.Provider != "" {
+		query += " AND provider = ?"
+		args = append(args, options.Provider)
+	}
+	if !options.Since.IsZero() {
+		query += " AND timestamp >= ?"
+		args = append(args, options.Since.Format(time.RFC3339Nano))
+	}
+	if !options.Until.IsZero() {
+		query += " AND timestamp <= ?"
+		args = append(args, options.Until.Format(time.RFC3339Nano))
+	}
+	query += " ORDER BY timestamp"
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return result, err
 	}
