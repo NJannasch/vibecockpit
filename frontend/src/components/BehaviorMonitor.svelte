@@ -185,7 +185,7 @@
     {:else if activeTab === "activity"}
       <section class="behavior-panel">
         <div class="behavior-panel-head"><h3>Activity and resources</h3><span>Time, tool type, path, and domain</span></div>
-        <BehaviorActivity providers={summary.providers || []} />
+      <BehaviorActivity providers={summary.providers || []} ontrace={(ref) => { const trace = traces.find((item) => item.provider === ref.provider && item.sessionId === ref.sessionId); if (trace) { activeTab = "traces"; selectTrace(trace); } }} />
       </section>
     {:else if activeTab === "traces"}
       <div class="behavior-trace-layout">

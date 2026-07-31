@@ -1,5 +1,5 @@
 <script>
-  let { providers = [] } = $props();
+  let { providers = [], ontrace } = $props();
 
   let query = $state("");
   let provider = $state("");
@@ -9,6 +9,7 @@
   let loading = $state(true);
   let error = $state("");
   let activity = $state({ buckets: [], paths: [], domains: [], matched: 0 });
+  let selectedBucket = $state(null);
 
   function sinceFor(value) {
     const now = Date.now();
@@ -74,6 +75,10 @@
 
   function chooseFacet(value) {
     query = value;
+  }
+
+  function chooseBucket(item) {
+    selectedBucket = item || null;
   }
 
   let heatmap = $derived(buildHeatmap(activity));
@@ -153,17 +158,36 @@
           <div class="category-label">{row}</div>
           {#each heatmap.times as time (time)}
             {@const item = heatmap.cells.get(row + "\u0000" + time)}
-            <div
+            <button
               class="heat-cell"
               style:background={cellBackground(item, heatmap.maximum)}
               title={item ? formatBucket(time) + " · " + row + " · " + item.count + " calls" + (item.errors ? " · " + item.errors + " errors" : "") : formatBucket(time) + " · " + row + " · no calls"}
-            ></div>
+              onclick={() => chooseBucket(item)}
+              disabled={!item}
+            ></button>
           {/each}
         {/each}
       </div>
     </div>
   {:else}
     <div class="activity-empty">No tool activity matches these filters.</div>
+  {/if}
+
+  {#if selectedBucket}
+    <section class="bucket-traces">
+      <div class="resource-head"><strong>{formatBucket(selectedBucket.start)} · {selectedBucket.category}</strong><span>{selectedBucket.sessions?.length || 0} sessions</span></div>
+      {#if selectedBucket.sessions?.length}
+        <div class="facet-list">
+          {#each selectedBucket.sessions as session (session.provider + ":" + session.sessionId)}
+            <button onclick={() => ontrace?.(session)} title="Open matching trace">
+              <span>{session.provider}</span><strong>{session.sessionId}</strong>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <div class="facet-empty">No trace session references are available for this bucket.</div>
+      {/if}
+    </section>
   {/if}
 
   <div class="resource-columns">
@@ -201,7 +225,8 @@
   .activity-filters label{display:flex;flex-direction:column;gap:.25rem;min-width:0}.activity-filters label>span{font-size:.61rem;color:var(--text-secondary);text-transform:uppercase}.activity-filters input,.activity-filters select{height:32px;width:100%;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text);font-size:.72rem;padding:0 .55rem}
   .activity-heading{display:flex;align-items:center;justify-content:space-between;padding:.7rem .85rem;border-bottom:1px solid var(--border)}.activity-heading>div{display:flex;align-items:baseline;gap:.55rem}.activity-heading strong{font-size:.76rem}.activity-heading span{font-size:.65rem;color:var(--text-secondary)}.activity-heading button{border:0;background:none;color:var(--primary);font-size:.68rem;cursor:pointer}
   .activity-error{padding:.6rem .8rem;color:var(--danger);font-size:.72rem;border-bottom:1px solid var(--border)}.activity-empty{min-height:10rem;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:.75rem}
-  .heatmap-scroll{overflow:auto;padding:.75rem}.heatmap{display:grid;gap:3px;min-width:680px;align-items:center}.time-label{height:34px;font-size:0;color:var(--text-muted);writing-mode:vertical-rl;transform:rotate(180deg);overflow:visible}.time-label.show-label{font-size:.55rem}.category-label{text-transform:capitalize;text-align:right;padding-right:.35rem;font-size:.63rem;color:var(--text-secondary)}.heat-cell{aspect-ratio:1;min-height:17px;border:1px solid color-mix(in srgb,var(--border) 50%,transparent);border-radius:2px}
+  .heatmap-scroll{overflow:auto;padding:.75rem}.heatmap{display:grid;gap:3px;min-width:680px;align-items:center}.time-label{height:34px;font-size:0;color:var(--text-muted);writing-mode:vertical-rl;transform:rotate(180deg);overflow:visible}.time-label.show-label{font-size:.55rem}.category-label{text-transform:capitalize;text-align:right;padding-right:.35rem;font-size:.63rem;color:var(--text-secondary)}.heat-cell{aspect-ratio:1;min-height:17px;border:1px solid color-mix(in srgb,var(--border) 50%,transparent);border-radius:2px;background:transparent;cursor:pointer}.heat-cell:disabled{cursor:default}.heat-cell:not(:disabled):hover{outline:2px solid var(--primary);outline-offset:1px}
+  .bucket-traces{border-top:1px solid var(--border)}
   .resource-columns{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border)}.resource-columns>section+section{border-left:1px solid var(--border)}.resource-head{display:flex;justify-content:space-between;padding:.65rem .8rem;border-bottom:1px solid var(--border)}.resource-head strong{font-size:.72rem}.resource-head span{font-size:.65rem;color:var(--text-secondary)}
   .facet-list{max-height:18rem;overflow:auto}.facet-list button{display:flex;width:100%;align-items:center;gap:.5rem;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);padding:.52rem .8rem;text-align:left;cursor:pointer}.facet-list button:hover{background:var(--bg)}.facet-list span{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:10px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}.facet-list span.sensitive{color:var(--danger)}.facet-list em{font-style:normal;color:var(--danger);font-size:.58rem;text-transform:uppercase}.facet-list strong{font-size:.64rem;color:var(--text-secondary)}.facet-empty{min-height:6rem;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:.7rem}
   @media(max-width:850px){.activity-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.activity-search{grid-column:1/-1}.resource-columns{grid-template-columns:1fr}.resource-columns>section+section{border-left:0;border-top:1px solid var(--border)}}

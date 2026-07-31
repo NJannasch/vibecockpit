@@ -19,10 +19,16 @@ type ActivityOptions struct {
 }
 
 type ActivityBucket struct {
-	Start    time.Time `json:"start"`
-	Category string    `json:"category"`
-	Count    int       `json:"count"`
-	Errors   int       `json:"errors"`
+	Start    time.Time         `json:"start"`
+	Category string            `json:"category"`
+	Count    int               `json:"count"`
+	Errors   int               `json:"errors"`
+	Sessions []ActivitySession `json:"sessions,omitempty"`
+}
+
+type ActivitySession struct {
+	Provider  string `json:"provider"`
+	SessionID string `json:"sessionId"`
 }
 
 type ResourceFacet struct {
@@ -53,6 +59,7 @@ func (s *Service) Activity(options ActivityOptions) (Activity, error) {
 	}
 	defer rows.Close()
 	buckets := make(map[string]*ActivityBucket)
+	bucketSessions := make(map[string]map[string]ActivitySession)
 	pathCounts := make(map[string]*ResourceFacet)
 	domainCounts := make(map[string]*ResourceFacet)
 	for rows.Next() {
@@ -79,6 +86,10 @@ func (s *Service) Activity(options ActivityOptions) (Activity, error) {
 		if event.Status == "error" {
 			bucket.Errors++
 		}
+		if bucketSessions[key] == nil {
+			bucketSessions[key] = make(map[string]ActivitySession)
+		}
+		bucketSessions[key][event.Provider+"\x00"+event.SessionID] = ActivitySession{Provider: event.Provider, SessionID: event.SessionID}
 		result.Matched++
 		if result.RangeStart.IsZero() || event.Timestamp.Before(result.RangeStart) {
 			result.RangeStart = event.Timestamp
@@ -97,6 +108,16 @@ func (s *Service) Activity(options ActivityOptions) (Activity, error) {
 		return result, err
 	}
 	for _, bucket := range buckets {
+		key := bucket.Start.Format(time.RFC3339) + "\x00" + bucket.Category
+		for _, session := range bucketSessions[key] {
+			bucket.Sessions = append(bucket.Sessions, session)
+		}
+		sort.Slice(bucket.Sessions, func(i, j int) bool {
+			if bucket.Sessions[i].Provider == bucket.Sessions[j].Provider {
+				return bucket.Sessions[i].SessionID < bucket.Sessions[j].SessionID
+			}
+			return bucket.Sessions[i].Provider < bucket.Sessions[j].Provider
+		})
 		result.Buckets = append(result.Buckets, *bucket)
 	}
 	sort.Slice(result.Buckets, func(i, j int) bool {
