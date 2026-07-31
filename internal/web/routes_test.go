@@ -38,3 +38,13 @@ func TestRegisterRoutesUnavailableBehaviorContract(t *testing.T) {
 		t.Fatalf("behavior unavailable response = %d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestServerCloseIsIdempotent(t *testing.T) {
+	s := &server{terminals: terminal.New(1)}
+	if err := s.Close(); err != nil {
+		t.Fatalf("first Close() error = %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("second Close() error = %v", err)
+	}
+}

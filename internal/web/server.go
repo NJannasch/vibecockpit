@@ -74,10 +74,42 @@ type server struct {
 
 	bindAddr  string // "127.0.0.1" or whatever the user passed via --bind
 	authToken string // bearer token; required for any non-loopback request
+	closeOnce sync.Once
 
 	versionMu      sync.Mutex
 	cachedVersion  *versionResponse
 	versionFetched time.Time
+}
+
+// Close stops server-owned background work and releases local indexes and PTYs.
+// It is idempotent so callers can safely use it from multiple shutdown paths.
+func (s *server) Close() error {
+	var firstErr error
+	s.closeOnce.Do(func() {
+		if s.scheduler != nil {
+			s.scheduler.Stop()
+		}
+		if s.ghSync != nil {
+			s.ghSync.Stop()
+		}
+		if s.dispatcher != nil {
+			s.dispatcher.Stop()
+		}
+		if s.terminals != nil {
+			s.terminals.CloseAll()
+		}
+		if s.behavior != nil {
+			if err := s.behavior.Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if s.memIndex != nil {
+			if err := s.memIndex.Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	})
+	return firstErr
 }
 
 type apiSession struct {
@@ -265,7 +297,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	}
 
 	handler := bearerAuthMiddleware(opts.Token, mux)
-	defer s.terminals.CloseAll()
+	defer s.Close()
 	return http.Serve(listener, handler)
 }
 

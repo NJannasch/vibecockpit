@@ -182,7 +182,7 @@ Acceptance criteria:
   `sessions.go`, `boards.go`, `agents.go`, `chat.go`, and `scheduler.go`.
 - [ ] Create a testable `NewServer` that returns an `http.Handler` without
   starting background services or binding a port.
-- [ ] Add an explicit `Close`/shutdown path for the scheduler, dispatcher,
+- [x] Add an explicit `Close`/shutdown path for the scheduler, dispatcher,
   GitHub sync, indexes, database handles, and background work.
 - [ ] Replace unbounded `context.Background()` jobs with a server-owned context.
 - [ ] Preserve existing domain packages; do not move domain behavior into HTTP
