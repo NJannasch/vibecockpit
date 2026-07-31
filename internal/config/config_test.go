@@ -158,3 +158,29 @@ func TestPathWithoutXDG(t *testing.T) {
 		t.Errorf("Path() = %q, want %q", got, want)
 	}
 }
+
+func TestRolePresetFor(t *testing.T) {
+	cfg := &Config{
+		Roles: map[string]RolePreset{
+			"implement": {Tool: "codex", MaxIterations: 3},
+			"custom":    {Prompt: "inline"},
+		},
+	}
+
+	// User-defined role wins as-is.
+	p, ok := cfg.RolePresetFor("implement")
+	if !ok || p.Tool != "codex" || p.MaxIterations != 3 {
+		t.Errorf("custom preset = %+v, %v", p, ok)
+	}
+
+	// Built-in role without user config falls back to the default prompt.
+	p, ok = cfg.RolePresetFor("critic")
+	if !ok || p.Prompt != DefaultRolePrompts["critic"] {
+		t.Errorf("built-in preset = %+v, %v", p, ok)
+	}
+
+	// Unknown role is not ok.
+	if _, ok = cfg.RolePresetFor("nope"); ok {
+		t.Error("unknown role should not resolve")
+	}
+}

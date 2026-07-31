@@ -78,7 +78,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	readonly := false
 	maxIter := task.MaxIterations
 	if task.Role != "" {
-		if preset, ok := cfg.Roles[task.Role]; ok {
+		if preset, ok := cfg.RolePresetFor(task.Role); ok {
 			if task.Tool == "" && preset.Tool != "" {
 				tool = preset.Tool
 			}

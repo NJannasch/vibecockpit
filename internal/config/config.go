@@ -81,6 +81,19 @@ var DefaultRolePrompts = map[string]string{
 	"fixer": `You are a fixer agent. A previous attempt or CI run failed. Read the task description and the failure context below, then make the minimal changes needed to make all acceptance criteria pass. Commit your fixes when done.`,
 }
 
+// RolePresetFor resolves a role name to its preset: user-defined roles
+// from the config win, built-in roles fall back to a preset carrying
+// just the default prompt. ok is false for unknown roles.
+func (c *Config) RolePresetFor(name string) (preset RolePreset, ok bool) {
+	if p, found := c.Roles[name]; found {
+		return p, true
+	}
+	if prompt, found := DefaultRolePrompts[name]; found {
+		return RolePreset{Prompt: prompt}, true
+	}
+	return RolePreset{}, false
+}
+
 // GitHubSyncConfig describes one repo whose issues/PRs are mirrored onto
 // a board by the harness poller.
 type GitHubSyncConfig struct {
