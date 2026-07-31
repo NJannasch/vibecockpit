@@ -3,7 +3,7 @@
   import BehaviorVisualizations from "./BehaviorVisualizations.svelte";
   import BehaviorActivity from "./BehaviorActivity.svelte";
 
-  let { initialTab = "overview", initialTrace = null, initialActivity = {}, onwebterminal } = $props();
+  let { initialTab = "overview", initialTrace = null, initialActivity = {}, onwebterminal, onlaunch } = $props();
   let loading = $state(true);
   let refreshing = $state(false);
   let error = $state("");
@@ -220,6 +220,7 @@
               <div class="trace-header-actions">
                 <span class="coverage-state">{selectedTrace.coverage}</span>
                 <button class="btn btn-sm btn-ghost" onclick={() => onwebterminal?.(selectedTrace.sessionId, selectedTrace.provider)} title="Open this session in a web terminal">Terminal</button>
+                <button class="btn btn-sm btn-ghost" onclick={() => onlaunch?.(selectedTrace.sessionId, selectedTrace.provider)} title="Resume this session externally">Resume</button>
               </div>
             </div>
             <BehaviorVisualizations mode="trace" trace={selectedTrace} />
