@@ -24,12 +24,13 @@
   import BoardView from "./components/BoardView.svelte";
   import HarnessView from "./components/HarnessView.svelte";
   import AgentMonitor from "./components/AgentMonitor.svelte";
+  import BehaviorMonitor from "./components/BehaviorMonitor.svelte";
   import Scheduler from "./components/Scheduler.svelte";
   import ChatView from "./components/ChatView.svelte";
 
   // ─── Reactive State (Svelte 5 runes) ───
 
-  const validPages = ["dashboard", "planner", "agents", "harness", "scheduler", "chat", "sessions", "costs", "inventory", "settings"];
+  const validPages = ["dashboard", "planner", "agents", "behavior", "harness", "scheduler", "chat", "sessions", "costs", "inventory", "settings"];
   const redirects = { stats: "dashboard", security: "inventory", mcp: "settings", boards: "planner" };
   function pageFromPath() {
     const p = window.location.pathname.replace(/^\/+/, "").split("/")[0];
@@ -751,6 +752,10 @@
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
       <span class="sidebar-label">Agents</span>
     </button>
+    <button class="sidebar-btn" class:active={page === "behavior"} onclick={() => navigateTo("behavior")} title="Trace and analyze agent tool calls">
+      <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 14 15 21 7"/><circle cx="4" cy="17" r="1"/><circle cx="10" cy="11" r="1"/><circle cx="14" cy="15" r="1"/><circle cx="21" cy="7" r="1"/></svg>
+      <span class="sidebar-label">Behavior</span>
+    </button>
     <button class="sidebar-btn" class:active={page === "harness"} onclick={() => navigateTo("harness")} title="Automation: repos, dispatcher, roles, webhooks">
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
       <span class="sidebar-label">Harness</span>
@@ -1144,6 +1149,14 @@
   </div>
   <main>
     <AgentMonitor onnavigate={navigateTo} />
+  </main>
+{:else if page === "behavior"}
+  <div class="page-bar">
+    <h1 class="page-bar-title">Behavior</h1>
+    <span class="page-bar-subtitle">Tool-call traces and explainable findings</span>
+  </div>
+  <main>
+    <BehaviorMonitor />
   </main>
 {:else if page === "harness"}
   <div class="page-bar">

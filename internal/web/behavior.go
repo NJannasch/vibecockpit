@@ -1,0 +1,131 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"strconv"
+
+	"vibecockpit/internal/behavior"
+)
+
+func writeBehaviorUnavailable(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"available": false,
+		"message":   "Behavior indexing is unavailable",
+	})
+}
+
+func (s *server) handleBehaviorStatus(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(s.behavior.Status())
+}
+
+func (s *server) handleBehaviorReindex(w http.ResponseWriter, _ *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	go s.behavior.Reindex(context.Background())
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"started": true})
+}
+
+func (s *server) handleBehaviorSummary(w http.ResponseWriter, _ *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	result, err := s.behavior.Summary()
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func behaviorLimit(r *http.Request, fallback int) int {
+	limit := fallback
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			limit = parsed
+		}
+	}
+	return limit
+}
+
+func (s *server) handleBehaviorTraces(w http.ResponseWriter, r *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	result, err := s.behavior.Traces(behaviorLimit(r, 50))
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if result == nil {
+		result = []behavior.SessionSummary{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"available": true, "traces": result})
+}
+
+func (s *server) handleBehaviorTrace(w http.ResponseWriter, r *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	result, err := s.behavior.Trace(r.PathValue("provider"), r.PathValue("sessionID"))
+	if err != nil {
+		if err == os.ErrNotExist {
+			jsonError(w, "trace not found", http.StatusNotFound)
+		} else {
+			jsonError(w, err.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+func (s *server) handleBehaviorFindings(w http.ResponseWriter, r *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	result, err := s.behavior.Findings(behaviorLimit(r, 100))
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if result == nil {
+		result = []behavior.Finding{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"available": true, "findings": result})
+}
+
+func (s *server) handleBehaviorTransitions(w http.ResponseWriter, r *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	result, err := s.behavior.Transitions(behaviorLimit(r, 500))
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if result == nil {
+		result = []behavior.Transition{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"available": true, "transitions": result})
+}

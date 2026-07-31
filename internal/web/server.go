@@ -21,17 +21,18 @@ import (
 	"time"
 
 	"vibecockpit/internal/audit"
+	"vibecockpit/internal/behavior"
 	"vibecockpit/internal/board"
 	"vibecockpit/internal/chat"
 	"vibecockpit/internal/config"
-	"vibecockpit/internal/harness"
-	"vibecockpit/internal/runner"
 	"vibecockpit/internal/costs"
+	"vibecockpit/internal/harness"
 	"vibecockpit/internal/inventory"
 	"vibecockpit/internal/launcher"
 	mcpserver "vibecockpit/internal/mcp"
 	"vibecockpit/internal/memory"
 	"vibecockpit/internal/provider"
+	"vibecockpit/internal/runner"
 	"vibecockpit/internal/scanner"
 	"vibecockpit/internal/scheduler"
 	"vibecockpit/internal/stats"
@@ -56,6 +57,7 @@ type server struct {
 	demoMode          bool
 
 	auditLog       *audit.Logger
+	behavior       *behavior.Service
 	scheduler      *scheduler.Scheduler
 	chatMgr        *chat.Manager
 	ghSync         *harness.GitHubSync
@@ -63,7 +65,7 @@ type server struct {
 	webhooks       *harness.WebhookReceiver
 	lastSeenAgents map[string]string
 
-	memIndex   *memory.Index   // nil if init failed; search endpoints will return empty
+	memIndex   *memory.Index // nil if init failed; search endpoints will return empty
 	memIndexer *memory.Indexer
 
 	mcpServer *mcpserver.Server // exposes MCP-over-HTTP at /mcp; nil when MCP is disabled in config
@@ -71,8 +73,8 @@ type server struct {
 	bindAddr  string // "127.0.0.1" or whatever the user passed via --bind
 	authToken string // bearer token; required for any non-loopback request
 
-	versionMu     sync.Mutex
-	cachedVersion *versionResponse
+	versionMu      sync.Mutex
+	cachedVersion  *versionResponse
 	versionFetched time.Time
 }
 
@@ -91,29 +93,29 @@ type apiSession struct {
 	Modified     string              `json:"modified,omitempty"`
 	Created      string              `json:"created,omitempty"`
 	IsActive     bool                `json:"isActive"`
-	ActivePID    int    `json:"activePID,omitempty"`
+	ActivePID    int                 `json:"activePID,omitempty"`
 }
 
 type apiConfig struct {
-	Terminal           string   `json:"terminal"`
-	NewProjectDir      string   `json:"newProjectDir"`
-	CustomTermCmd      string   `json:"customTerminalCmd,omitempty"`
-	Theme              string   `json:"theme"`
-	SortBy             string   `json:"sortBy"`
-	GroupBy            string   `json:"groupBy"`
-	AvailableTerminals []string           `json:"availableTerminals,omitempty"`
-	Models             []string           `json:"models,omitempty"`
-	ProviderPaths      map[string]string  `json:"providerPaths,omitempty"`
-	RemoteSources      []map[string]any   `json:"remoteSources,omitempty"`
-	EnableScanner      bool               `json:"enableScanner"`
-	EnableMCP          bool               `json:"enableMcp"`
-	AgentPrompt        string             `json:"agentPrompt,omitempty"`
-	ToolConfigFiles    map[string]string  `json:"toolConfigFiles,omitempty"`
-	ExtraPath          []string           `json:"extraPath,omitempty"`
-	ScanSkipRules      []string           `json:"scanSkipRules,omitempty"`
-	ScanExtraHints     []string           `json:"scanExtraHints,omitempty"`
-	DisabledProviders  []string           `json:"disabledProviders"`
-	AllProviders       []providerInfo     `json:"allProviders,omitempty"`
+	Terminal           string            `json:"terminal"`
+	NewProjectDir      string            `json:"newProjectDir"`
+	CustomTermCmd      string            `json:"customTerminalCmd,omitempty"`
+	Theme              string            `json:"theme"`
+	SortBy             string            `json:"sortBy"`
+	GroupBy            string            `json:"groupBy"`
+	AvailableTerminals []string          `json:"availableTerminals,omitempty"`
+	Models             []string          `json:"models,omitempty"`
+	ProviderPaths      map[string]string `json:"providerPaths,omitempty"`
+	RemoteSources      []map[string]any  `json:"remoteSources,omitempty"`
+	EnableScanner      bool              `json:"enableScanner"`
+	EnableMCP          bool              `json:"enableMcp"`
+	AgentPrompt        string            `json:"agentPrompt,omitempty"`
+	ToolConfigFiles    map[string]string `json:"toolConfigFiles,omitempty"`
+	ExtraPath          []string          `json:"extraPath,omitempty"`
+	ScanSkipRules      []string          `json:"scanSkipRules,omitempty"`
+	ScanExtraHints     []string          `json:"scanExtraHints,omitempty"`
+	DisabledProviders  []string          `json:"disabledProviders"`
+	AllProviders       []providerInfo    `json:"allProviders,omitempty"`
 }
 
 type providerInfo struct {
@@ -144,9 +146,9 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	sched := scheduler.New(cfg)
 	s := &server{
 		cfg: cfg, providers: providers, version: opts.Version,
-		cacheTTL:     10 * time.Second,
-		inventoryTTL: 60 * time.Second,
-		demoMode:     isDemo,
+		cacheTTL:       10 * time.Second,
+		inventoryTTL:   60 * time.Second,
+		demoMode:       isDemo,
 		bindAddr:       opts.Bind,
 		authToken:      opts.Token,
 		auditLog:       audit.NewLogger(),
@@ -168,6 +170,15 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 		}(),
 	}
 
+	if !isDemo {
+		if behaviorSvc, err := behavior.Open("", providers); err == nil {
+			s.behavior = behaviorSvc
+			go s.behavior.Reindex(context.Background())
+		} else {
+			fmt.Fprintf(os.Stderr, "behavior index disabled: %v\n", err)
+		}
+	}
+
 	// Memory index — best-effort. If it can't open we log once and let
 	// /api/memory/search return an empty result set; the rest of the
 	// server keeps working.
@@ -182,6 +193,9 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 				// Re-index whenever a real rescan happens.
 				s.sessionCache.onRefresh = func(_ []provider.Session) {
 					_ = s.memIndexer.IndexAll(context.Background(), providers)
+					if s.behavior != nil {
+						go s.behavior.Reindex(context.Background())
+					}
 				}
 			} else {
 				fmt.Fprintf(os.Stderr, "memory index disabled: %v\n", err)
@@ -225,6 +239,13 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("GET /api/memory/tombstones", s.handleMemoryTombstones)
 	mux.HandleFunc("POST /api/memory/untombstone", s.handleMemoryUntombstone)
 	mux.HandleFunc("GET /api/mcp-audit", s.handleMCPAudit)
+	mux.HandleFunc("GET /api/behavior/status", s.handleBehaviorStatus)
+	mux.HandleFunc("POST /api/behavior/reindex", s.handleBehaviorReindex)
+	mux.HandleFunc("GET /api/behavior/summary", s.handleBehaviorSummary)
+	mux.HandleFunc("GET /api/behavior/traces", s.handleBehaviorTraces)
+	mux.HandleFunc("GET /api/behavior/traces/{provider}/{sessionID}", s.handleBehaviorTrace)
+	mux.HandleFunc("GET /api/behavior/findings", s.handleBehaviorFindings)
+	mux.HandleFunc("GET /api/behavior/transitions", s.handleBehaviorTransitions)
 	mux.HandleFunc("POST /mcp", s.handleMCPHTTP)
 	mux.HandleFunc("GET /api/boards", s.handleGetBoards)
 	mux.HandleFunc("GET /api/boards/{name}", s.handleGetBoard)
@@ -624,9 +645,9 @@ func (s *server) handleNew(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleTestSSH(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Host   string `json:"host"`
-		User   string `json:"user"`
-		Port   int    `json:"port"`
+		Host string `json:"host"`
+		User string `json:"user"`
+		Port int    `json:"port"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid request", 400)
@@ -2120,10 +2141,10 @@ func (s *server) handleDemoBoard(w http.ResponseWriter, _ *http.Request) {
 
 type jobWithStats struct {
 	scheduler.Job
-	RunCount    int     `json:"runCount"`
-	AvgCost     float64 `json:"avgCost,omitempty"`
-	TotalCost   float64 `json:"totalCost,omitempty"`
-	LastOutput  string  `json:"lastOutput,omitempty"`
+	RunCount   int     `json:"runCount"`
+	AvgCost    float64 `json:"avgCost,omitempty"`
+	TotalCost  float64 `json:"totalCost,omitempty"`
+	LastOutput string  `json:"lastOutput,omitempty"`
 }
 
 func (s *server) handleGetJobs(w http.ResponseWriter, _ *http.Request) {
