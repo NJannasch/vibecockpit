@@ -873,7 +873,7 @@
 
     <!-- Transition rules -->
     <div class="field">
-      <label>Rules — fire on task events</label>
+      <div class="field-label">Rules — fire on task events</div>
         <p class="field-hint">
           Move tasks through review automatically. Events: <code>task.&lt;column&gt;</code> (e.g. <code>task.review</code>) and <code>webhook.received</code>.
           Conditions are <code>&amp;&amp;</code>-joined terms like <code>task.role == "implement"</code>.
@@ -923,7 +923,7 @@
       <input id="setup-script" type="text" bind:value={setupDraft} placeholder=".vibecockpit/setup.sh (runs in each fresh worktree)" />
       <label for="env-passthrough" style="margin-top:.5rem">Env passthrough</label>
       <input id="env-passthrough" type="text" bind:value={envDraft} placeholder="GH_TOKEN, NPM_TOKEN — variable names forwarded to agent runs" />
-      <label style="margin-top:.5rem">Task defaults</label>
+      <div class="field-label" style="margin-top:.5rem">Task defaults</div>
       <div style="display:flex;gap:.5rem;align-items:center">
         <select bind:value={defToolDraft} title="Default tool for new tasks" style="flex:1">
           <option value="">no default tool</option>
@@ -960,7 +960,7 @@
       </p>
     {:else}
       <div class="field">
-        <label>Configured endpoints</label>
+        <div class="field-label">Configured endpoints</div>
         {#each webhookConfigs as wc (wc.name)}
           <div class="webhook-row">
             <div>
@@ -981,7 +981,7 @@
     {/if}
 
     <div class="field">
-      <label>Recent deliveries</label>
+      <div class="field-label">Recent deliveries</div>
       {#if webhookDeliveries.length === 0}
         <p style="font-size:.8rem;color:var(--text-muted)">None yet — send a test ping from GitHub to verify.</p>
       {:else}
@@ -1328,7 +1328,7 @@
   .board-modal { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.5rem; width: 90%; max-width: 420px; margin: auto 0; }
   .board-modal h3 { font-size: 1rem; margin: 0 0 1rem; }
   .board-modal .field { margin-bottom: .8rem; }
-  .board-modal .field label { display: block; font-size: .78rem; font-weight: 500; margin-bottom: .3rem; color: var(--text-secondary); }
+  .board-modal .field label, .board-modal .field-label { display: block; font-size: .78rem; font-weight: 500; margin-bottom: .3rem; color: var(--text-secondary); }
   .board-modal .field input,
   .board-modal .field select,
   .board-modal .field textarea { width: 100%; font-size: .85rem; padding: .45rem .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font-family: inherit; box-sizing: border-box; }
