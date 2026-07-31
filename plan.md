@@ -165,7 +165,7 @@ Acceptance criteria:
 
 ## Phase 4: Navigation and Information Architecture
 
-- [ ] Group the flat sidebar into product areas:
+- [x] Group the flat sidebar into product areas:
   - Operate: Planner, Agents, Harness, Scheduler, Chat
   - Observe: Sessions, Behavior, Costs
   - Knowledge: Memory, Inventory

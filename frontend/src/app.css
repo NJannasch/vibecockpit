@@ -64,6 +64,7 @@ code{
 .sidebar-logo{display:flex;align-items:center;gap:.5rem;padding:1.2rem 1rem .8rem;font-size:1.1rem;font-weight:700}
 .logo-icon{color:var(--primary);font-size:1.3rem}
 .sidebar-nav{flex:1;padding:.4rem .5rem;display:flex;flex-direction:column;gap:.1rem}
+.sidebar-group-label{padding:.75rem .65rem .22rem;color:var(--text-muted);font-size:.58rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
 .sidebar-btn{
   display:flex;align-items:center;gap:.6rem;width:100%;
   padding:.5rem .7rem;border-radius:var(--radius-sm);
