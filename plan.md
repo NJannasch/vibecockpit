@@ -62,7 +62,7 @@ Acceptance criteria:
 - [x] Extract reusable `Sidebar.svelte` and `PageHeader.svelte` components.
 - [x] Introduce a small route module/store. A full routing dependency is optional;
   path parsing and history behavior must have one owner.
-- [ ] Split `lib/api.js` by domain: sessions, behavior, memory, harness, boards,
+- [x] Split `lib/api.js` by domain: sessions, behavior, memory, harness, boards,
   agents, chat, scheduler, inventory, and configuration.
 - [ ] Use one request helper for JSON decoding, error messages, cancellation, and
   unavailable-feature responses.
