@@ -30,6 +30,7 @@
   import TerminalWorkspace from "./components/TerminalWorkspace.svelte";
   import PageHeader from "./components/PageHeader.svelte";
   import SessionFilters from "./components/SessionFilters.svelte";
+  import SettingsTabs from "./components/SettingsTabs.svelte";
   import { parseRoute, sessionRouteState, routePath } from "./lib/routes.js";
 
   // ─── Reactive State (Svelte 5 runes) ───
@@ -1161,14 +1162,7 @@
     {/if}
   </main>
 {:else if page === "settings"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Settings</h1>
-    <button class="settings-tab" class:active={settingsTab === "general"} onclick={() => { settingsTab = "general"; }}>General</button>
-    <button class="settings-tab" class:active={settingsTab === "agent"} onclick={() => { settingsTab = "agent"; }}>Agent</button>
-    {#if configData.enableMcp}
-      <button class="settings-tab" class:active={settingsTab === "mcp"} onclick={() => { settingsTab = "mcp"; loadMCPAudit(); }}>MCP</button>
-    {/if}
-  </div>
+  <SettingsTabs active={settingsTab} enableMcp={configData.enableMcp} onchange={(tab) => { settingsTab = tab; }} onmcp={loadMCPAudit} />
   <main>
     {#if settingsTab === "general"}
       {@render settingsPage()}
