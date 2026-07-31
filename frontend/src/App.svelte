@@ -47,6 +47,9 @@
   function agentTaskFromPath() {
     return parseRoute(window.location).agentTask;
   }
+  function behaviorFindingFromPath() {
+    return new URLSearchParams(window.location.search).get("finding") || "";
+  }
   function behaviorTabNavigate(tab) {
     const query = window.location.search;
     navigateToPath("/behavior/" + tab + query);
@@ -1159,7 +1162,7 @@
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />
   <main>
-    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} initialActivity={behaviorActivityFromPath()} onwebterminal={(id, prov) => openWebTerminal(id, prov)} onlaunch={(id, prov) => launch(id, prov)} onfacet={(value, provider) => navigateTo("sessions", { q: value, provider })} ontab={behaviorTabNavigate} />
+    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} initialActivity={behaviorActivityFromPath()} initialFinding={behaviorFindingFromPath()} onwebterminal={(id, prov) => openWebTerminal(id, prov)} onlaunch={(id, prov) => launch(id, prov)} onfacet={(value, provider) => navigateTo("sessions", { q: value, provider })} ontab={behaviorTabNavigate} onfinding={(finding) => navigateToPath("/behavior/traces/" + encodeURIComponent(finding.provider) + "/" + encodeURIComponent(finding.sessionId) + "?finding=" + encodeURIComponent(finding.eventId || ""))} />
   </main>
 {:else if page === "harness"}
   <PageHeader title="Harness" subtitle="Repos, dispatcher, roles & webhooks" />

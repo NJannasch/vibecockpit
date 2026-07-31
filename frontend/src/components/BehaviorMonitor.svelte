@@ -3,7 +3,7 @@
   import BehaviorVisualizations from "./BehaviorVisualizations.svelte";
   import BehaviorActivity from "./BehaviorActivity.svelte";
 
-  let { initialTab = "overview", initialTrace = null, initialActivity = {}, onwebterminal, onlaunch, onfacet, ontab } = $props();
+  let { initialTab = "overview", initialTrace = null, initialActivity = {}, initialFinding = "", onwebterminal, onlaunch, onfacet, ontab, onfinding } = $props();
   let loading = $state(true);
   let refreshing = $state(false);
   let error = $state("");
@@ -15,6 +15,7 @@
   let transitions = $state([]);
   let selectedTrace = $state(null);
   let selectedTraceKey = $state("");
+  let selectedFindingEventId = $state(initialFinding);
   let initialTraceLoaded = false;
 
   async function request(url, options) {
@@ -82,6 +83,14 @@
     } finally {
       refreshing = false;
     }
+  }
+
+  function selectFinding(finding) {
+    activeTab = "traces";
+    selectedFindingEventId = finding.eventId || "";
+    onfinding?.(finding);
+    const trace = traces.find((item) => item.provider === finding.provider && item.sessionId === finding.sessionId);
+    if (trace) selectTrace(trace);
   }
 
   function switchTab(tab) {
@@ -181,7 +190,7 @@
           {#if findings.length}
             <div class="finding-list">
               {#each findings.slice(0, 5) as finding (finding.id)}
-                <button class="finding-row" onclick={() => { activeTab = "traces"; const trace = traces.find((t) => t.provider === finding.provider && t.sessionId === finding.sessionId); if (trace) selectTrace(trace); }}>
+                <button class="finding-row" onclick={() => { selectFinding(finding); }}>
                   <span class={severityClass(finding.severity)}></span>
                   <span><strong>{finding.title}</strong><small>{finding.provider} · {finding.projectName || finding.sessionId}</small></span>
                   <span class="finding-score">{Math.round(finding.score)}</span>
@@ -231,7 +240,7 @@
             <BehaviorVisualizations mode="trace" trace={selectedTrace} />
             <div class="trace-timeline">
               {#each selectedTrace.events as event (event.id)}
-                <div class="trace-event" class:trace-call={event.kind === "tool_call"} class:trace-result={event.kind === "tool_result"}>
+                <div class="trace-event" class:trace-call={event.kind === "tool_call"} class:trace-result={event.kind === "tool_result"} class:trace-finding={selectedFindingEventId && event.id === selectedFindingEventId}>
                   <span class="trace-sequence">{event.sequence + 1}</span>
                   <div class="trace-event-body">
                     <div class="trace-event-line"><strong>{eventLabel(event)}</strong><span>{event.status || event.toolCategory || event.kind}</span><span>{formatDuration(event.durationMs)}</span><time>{formatTime(event.timestamp)}</time></div>
@@ -255,7 +264,7 @@
         {#if findings.length}
           <div class="finding-table">
             {#each findings as finding (finding.id)}
-              <button class="finding-table-row" onclick={() => { activeTab = "traces"; const trace = traces.find((t) => t.provider === finding.provider && t.sessionId === finding.sessionId); if (trace) selectTrace(trace); }}>
+              <button class="finding-table-row" onclick={() => { selectFinding(finding); }}>
                 <span class={severityClass(finding.severity)}></span>
                 <span><strong>{finding.title}</strong><small>{finding.detail}</small></span>
                 <span>{finding.provider}</span><span>{Math.round(finding.score)}</span>
@@ -321,7 +330,7 @@
   .finding-row>span:nth-child(2),.trace-main,.finding-table-row>span:nth-child(2){min-width:0;flex:1}.finding-row strong,.trace-main strong,.finding-table-row strong{font-size:.78rem;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.finding-row small,.trace-main small,.finding-table-row small{display:block;color:var(--text-secondary);font-size:.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:.18rem}.finding-score{font-variant-numeric:tabular-nums;font-size:.75rem;color:var(--text-secondary)}
   .severity-low,.severity-medium,.severity-high,.severity-critical,.severity-none{height:8px;width:8px;border-radius:50%;flex:0 0 auto;background:var(--text-muted)}.severity-low{background:var(--warning)}.severity-medium{background:#e08b32}.severity-high,.severity-critical{background:var(--danger)}
   .behavior-trace-layout{display:grid;grid-template-columns:minmax(260px,.42fr) minmax(0,1fr);gap:1rem;min-height:32rem}.trace-list-panel,.trace-detail-panel{overflow:hidden}.trace-provider{font-size:.67rem;color:var(--primary);text-transform:uppercase;min-width:3.5rem}.trace-count,.trace-error{font-size:.68rem;color:var(--text-secondary);white-space:nowrap}.trace-error{color:var(--danger)}
-  .trace-timeline{padding:1rem}.trace-event{display:flex;gap:.75rem;padding:.45rem 0}.trace-sequence{font-size:.67rem;color:var(--text-muted);width:1.3rem;text-align:right;padding-top:.15rem}.trace-event-body{min-width:0;flex:1;border-left:2px solid var(--border);padding:0 0 .65rem .8rem}.trace-call .trace-event-body{border-left-color:var(--primary)}.trace-result .trace-event-body{border-left-color:var(--success)}.trace-event-line{display:flex;gap:.6rem;align-items:baseline;font-size:.78rem}.trace-event-line span{color:var(--text-secondary);font-size:.68rem}.trace-event-line time{margin-left:auto;color:var(--text-muted);font-size:.66rem;white-space:nowrap}.trace-event pre{white-space:pre-wrap;overflow:auto;max-height:10rem;margin:.45rem 0 0;padding:.55rem;background:var(--bg);border:1px solid var(--border);border-radius:3px;color:var(--text-secondary);font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
+  .trace-timeline{padding:1rem}.trace-event{display:flex;gap:.75rem;padding:.45rem 0}.trace-sequence{font-size:.67rem;color:var(--text-muted);width:1.3rem;text-align:right;padding-top:.15rem}.trace-event-body{min-width:0;flex:1;border-left:2px solid var(--border);padding:0 0 .65rem .8rem}.trace-call .trace-event-body{border-left-color:var(--primary)}.trace-finding .trace-event-body{background:color-mix(in srgb,var(--warning) 12%,transparent);border-left-color:var(--warning);box-shadow:0 0 0 1px color-mix(in srgb,var(--warning) 35%,transparent)}.trace-result .trace-event-body{border-left-color:var(--success)}.trace-event-line{display:flex;gap:.6rem;align-items:baseline;font-size:.78rem}.trace-event-line span{color:var(--text-secondary);font-size:.68rem}.trace-event-line time{margin-left:auto;color:var(--text-muted);font-size:.66rem;white-space:nowrap}.trace-event pre{white-space:pre-wrap;overflow:auto;max-height:10rem;margin:.45rem 0 0;padding:.55rem;background:var(--bg);border:1px solid var(--border);border-radius:3px;color:var(--text-secondary);font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace}
   .finding-table-row{display:grid;grid-template-columns:auto minmax(0,1fr) 80px 42px}.finding-table-row>span:not(:first-child){font-size:.72rem;color:var(--text-secondary)}.transition-table-wrap{overflow:auto}.transition-table{width:100%;border-collapse:collapse;font-size:.76rem}.transition-table th,.transition-table td{text-align:left;padding:.7rem 1rem;border-bottom:1px solid var(--border);white-space:nowrap}.transition-table th{font-size:.68rem;text-transform:uppercase;color:var(--text-secondary);letter-spacing:.04em;background:var(--bg)}.transition-table td:last-child{font-variant-numeric:tabular-nums;color:var(--primary)}
   @media(max-width:800px){.behavior-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.behavior-overview-grid,.behavior-trace-layout{grid-template-columns:1fr}.behavior-toolbar{flex-direction:column}.behavior-actions{width:100%}.behavior-actions button{flex:1}}
   @media(max-width:520px){.behavior-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.coverage-row{grid-template-columns:auto 1fr auto}.coverage-row>span:nth-child(3),.coverage-row>span:nth-child(4){display:none}.finding-table-row{grid-template-columns:auto minmax(0,1fr) 38px}.finding-table-row>span:nth-child(3){display:none}.trace-count{display:none}.trace-event-line{flex-wrap:wrap}.trace-event-line time{margin-left:0;width:100%}}
