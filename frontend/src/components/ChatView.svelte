@@ -30,6 +30,7 @@
   let contextQuery = $state("");
   let contextCandidates = $state([]);
   let attachedContext = $state([]);
+  let replyTo = $state(null);
   let contextSearching = $state(false);
 
   async function loadTools() {
@@ -107,6 +108,15 @@
   function attachContext(ref) {
     if (!ref || attachedContext.some(existing => contextKey(existing) === contextKey(ref))) return;
     attachedContext = [...attachedContext, ref];
+  }
+
+  function setReplyTo(message) {
+    replyTo = message;
+    setTimeout(() => document.querySelector(".chat-input")?.focus(), 0);
+  }
+
+  function clearReply() {
+    replyTo = null;
   }
 
   function removeContext(ref) {
@@ -313,6 +323,10 @@
       const body = { content };
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
+      if (replyTo) {
+        body.threadId = replyTo.threadId || replyTo.id;
+        body.replyToId = replyTo.id;
+      }
       if (context.length) body.context = durableMode ? context.map(ref => ({ ...ref, entityId: ref.entityId || ref.id })) : context;
       const endpoint = durableMode ? `/api/collaboration/conversations/${encodeURIComponent(activeChat.id)}/messages` : `/api/chats/${encodeURIComponent(activeChat.id)}/message`;
       const result = await requestJSON(endpoint, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
@@ -324,6 +338,7 @@
       }
       if (result.turn) watchTurns(activeChat.id);
       attachedContext = [];
+      replyTo = null;
     } catch (e) {
       activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + e.message, timestamp: new Date().toISOString(), status: "failed" }];
     }
@@ -533,7 +548,7 @@
         {#if activeChat.messages.length === 0}
           <div class="chat-empty-msg">Start the conversation. The agent has access to VibeCockpit MCP — ask it to create tasks, schedule jobs, check costs, etc.</div>
         {/if}
-        {#each activeChat.messages as msg, i (i)}
+        {#each activeChat.messages as msg, i (msg.id || i)}
           <div class="chat-msg chat-msg-{msg.role}">
             <div class="chat-msg-role">
               {msg.role === 'user' ? 'You' : (msg.tool || activeChat.tool)}
@@ -544,6 +559,9 @@
                 <span class="chat-msg-model">{msg.model}</span>
               {/if}
             </div>
+            {#if msg.replyToId}
+              <div class="chat-msg-thread-ref">In thread · {msg.replyToId.slice(0, 10)}</div>
+            {/if}
             {#if msg.role === "assistant"}
               <div class="chat-msg-content">{@html renderMarkdown(msg.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->
             {:else}
@@ -554,6 +572,9 @@
                 {#each msg.context as ref (contextKey(ref))}<span>{ref.kind} · {ref.label}</span>{/each}
               </div>
             {/if}
+            <div class="chat-msg-actions">
+              <button class="chat-msg-reply" onclick={() => setReplyTo(msg)} aria-label="Reply to message" title="Reply to message">↩</button>
+            </div>
           </div>
         {/each}
         {#if sending}
@@ -566,6 +587,12 @@
       </div>
 
       <div class="chat-input-area">
+        {#if replyTo}
+          <div class="chat-reply-banner">
+            <span>Replying to {replyTo.tool || replyTo.role || "message"}</span>
+            <button onclick={clearReply} aria-label="Clear reply target" title="Clear reply target">×</button>
+          </div>
+        {/if}
         {#if attachedContext.length > 0}
           <div class="chat-context-chips" aria-label="Attached context">
             {#each attachedContext as ref (contextKey(ref))}
@@ -784,6 +811,10 @@
   .chat-msg-assistant { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 2px; }
   .chat-msg-role { font-size: .65rem; font-weight: 600; opacity: .7; margin-bottom: .2rem; text-transform: uppercase; letter-spacing: .3px; }
   .chat-msg-content { white-space: pre-wrap; word-break: break-word; }
+  .chat-msg-thread-ref { font-size: .65rem; color: var(--text-muted); margin-bottom: .25rem; }
+  .chat-msg-actions { display: flex; justify-content: flex-end; margin-top: .25rem; }
+  .chat-msg-reply { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .85rem; opacity: .7; }
+  .chat-msg-reply:hover { color: var(--primary); opacity: 1; }
   .chat-msg-content :global(.chat-code) { background: var(--bg); padding: .4rem .6rem; border-radius: 4px; font-size: .78rem; overflow-x: auto; display: block; margin: .3rem 0; white-space: pre; }
   .chat-msg-content :global(.chat-inline-code) { background: var(--bg); padding: .1rem .3rem; border-radius: 3px; font-size: .8rem; }
   .chat-msg-content :global(.chat-h1) { font-size: 1rem; display: block; margin: .4rem 0 .2rem; }
@@ -794,6 +825,9 @@
 
   .chat-msg-model { font-weight: 400; opacity: .6; margin-left: .3rem; }
   .chat-form-hint { font-size: .7rem; color: var(--text-muted); margin-top: .2rem; display: block; }
+
+  .chat-reply-banner { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .25rem .45rem; margin-bottom: .35rem; border-left: 2px solid var(--primary); background: var(--bg); color: var(--text-muted); font-size: .7rem; }
+  .chat-reply-banner button { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: .9rem; }
 
   .chat-input-area {
     padding: .6rem 1rem; border-top: 1px solid var(--border); background: var(--surface);
