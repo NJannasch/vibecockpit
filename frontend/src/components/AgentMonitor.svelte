@@ -1,7 +1,7 @@
 <script>
   import { onMount, onDestroy } from "svelte";
   import { relativeTime } from "../lib/utils.js";
-  import { quickRun, fetchSessions, createJob } from "../lib/api.js";
+  import { quickRun, fetchSessions, createJob, requestJSON } from "../lib/api.js";
   import { createPoller } from "../lib/polling.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
 
@@ -31,8 +31,7 @@
 
   async function loadTools() {
     try {
-      const r = await fetch("/api/tools");
-      if (r.ok) runnableTools = await r.json();
+      runnableTools = await requestJSON("/api/tools", {}, "Tool list is unavailable");
     } catch { /* ignored */ }
   }
 
@@ -118,9 +117,8 @@
 
   async function loadAgents() {
     try {
-      const r = await fetch("/api/agents");
-      if (r.ok) {
-        agents = await r.json();
+      agents = await requestJSON("/api/agents", {}, "Agent data is unavailable");
+      {
         if (!selectedAgent && initialTask) {
           const initial = agents.find((run) => run.taskId === initialTask);
           if (initial) selectAgent(initial);
@@ -135,10 +133,7 @@
 
   async function loadLog(taskId) {
     try {
-      const r = await fetch(`/api/agents/${encodeURIComponent(taskId)}/log`);
-      if (r.ok) {
-        agentLog = await r.json();
-      }
+      agentLog = await requestJSON(`/api/agents/${encodeURIComponent(taskId)}/log`, {}, "Agent log is unavailable");
     } catch { agentLog = { stdout: "(failed to load)", status: "", recent: "" }; }
   }
 
@@ -162,12 +157,7 @@
     const jobId = jobIdFromTaskId(taskId);
     if (!jobId) { parentJob = null; return; }
     try {
-      const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
-      if (r.ok) {
-        parentJob = await r.json();
-      } else {
-        parentJob = null;
-      }
+      parentJob = await requestJSON(`/api/jobs/${encodeURIComponent(jobId)}`, {}, "Scheduled job is unavailable");
     } catch { parentJob = null; }
   }
 
@@ -188,26 +178,18 @@
 
   async function viewDiff(taskId) {
     try {
-      const r = await fetch(`/api/agents/${encodeURIComponent(taskId)}/diff`);
-      if (r.ok) {
-        const d = await r.json();
-        diffContent = d.diff || "(no changes)";
-        showDiff = true;
-      }
+      const d = await requestJSON(`/api/agents/${encodeURIComponent(taskId)}/diff`, {}, "Agent diff is unavailable");
+      diffContent = d?.diff || "(no changes)";
+      showDiff = true;
     } catch { diffContent = "(failed to load diff)"; showDiff = true; }
   }
 
   async function mergeAgent(taskId) {
     if (!confirm("Merge this agent's branch into main?")) return;
     try {
-      const r = await fetch(`/api/agents/${encodeURIComponent(taskId)}/merge`, { method: "POST" });
-      if (r.ok) {
-        loadAgents();
-        alert("Branch merged successfully");
-      } else {
-        const d = await r.json();
-        alert("Merge failed: " + (d.error || "unknown error"));
-      }
+      await requestJSON(`/api/agents/${encodeURIComponent(taskId)}/merge`, { method: "POST" }, "Merge failed");
+      loadAgents();
+      alert("Branch merged successfully");
     } catch { alert("Merge failed"); }
   }
 
@@ -218,7 +200,7 @@
   async function doDelete() {
     const { taskId, cleanBranch } = deleteConfirm;
     try {
-      await fetch(`/api/agents/${encodeURIComponent(taskId)}?branch=${cleanBranch}`, { method: "DELETE" });
+      await requestJSON(`/api/agents/${encodeURIComponent(taskId)}?branch=${cleanBranch}`, { method: "DELETE" }, "Could not delete agent");
       if (selectedAgent?.taskId === taskId) selectedAgent = null;
       deleteConfirm = { open: false, taskId: "", cleanBranch: false };
       loadAgents();
@@ -227,7 +209,7 @@
 
   async function stopAgent(taskId) {
     try {
-      await fetch(`/api/agents/${encodeURIComponent(taskId)}/stop`, { method: "POST" });
+      await requestJSON(`/api/agents/${encodeURIComponent(taskId)}/stop`, { method: "POST" }, "Could not stop agent");
       setTimeout(loadAgents, 1000);
     } catch { /* ignore */ }
   }
