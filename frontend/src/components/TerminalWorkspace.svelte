@@ -210,6 +210,16 @@
 
   {#if showPicker || !activeId}
     <div class="terminal-picker-bar"><input aria-label="Filter sessions" placeholder="Filter sessions by provider, project, path, or id" bind:value={sessionFilter} />{#if activeId}<button class="btn btn-sm" onclick={() => { showPicker = false; }}>Close</button>{/if}</div>
+    {#if showPicker}
+      <div class="terminal-session-picker terminal-picker-list">
+        {#each visibleSessions as session (session.provider + ":" + session.id)}
+          <button class="terminal-session" onclick={() => { openSession(session); showPicker = false; }}>
+            <span>{session.projectName || session.id}</span>
+            <small>{session.provider} · {session.projectPath || "project unavailable"}</small>
+          </button>
+        {:else}<span>No matching indexed sessions.</span>{/each}
+      </div>
+    {/if}
   {/if}
 
   <div class="terminal-pane">

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -33,7 +32,7 @@ func (s *server) handleBehaviorReindex(w http.ResponseWriter, _ *http.Request) {
 		writeBehaviorUnavailable(w)
 		return
 	}
-	go s.behavior.Reindex(context.Background())
+	go s.behavior.Reindex(s.ctx)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"started": true})
 }

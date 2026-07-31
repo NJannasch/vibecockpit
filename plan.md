@@ -184,7 +184,7 @@ Acceptance criteria:
   starting background services or binding a port.
 - [x] Add an explicit `Close`/shutdown path for the scheduler, dispatcher,
   GitHub sync, indexes, database handles, and background work.
-- [ ] Replace unbounded `context.Background()` jobs with a server-owned context.
+- [x] Replace unbounded `context.Background()` jobs with a server-owned context.
 - [ ] Preserve existing domain packages; do not move domain behavior into HTTP
   handlers.
 

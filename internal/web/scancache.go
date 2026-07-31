@@ -19,6 +19,7 @@ type scanCache struct {
 	lastScan    time.Time
 	dirModTimes map[string]time.Time
 	cachePath   string
+	ctx         context.Context
 
 	// onRefresh fires after a real rescan completes (i.e. not when
 	// returning the in-memory or on-disk cache). Used by the memory
@@ -32,10 +33,11 @@ type cacheFile struct {
 	CachedAt    string             `json:"cachedAt"`
 }
 
-func newScanCache(providers []provider.Provider) *scanCache {
+func newScanCache(providers []provider.Provider, ctx context.Context) *scanCache {
 	home, _ := os.UserHomeDir()
 	return &scanCache{
 		providers:   providers,
+		ctx:         ctx,
 		dirModTimes: make(map[string]time.Time),
 		cachePath:   filepath.Join(home, ".config", "vibecockpit", "cache", "sessions.json"),
 	}
@@ -79,7 +81,7 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 
 	var all []provider.Session
 	for _, p := range sc.providers {
-		sessions, err := p.ScanSessions(context.Background())
+		sessions, err := p.ScanSessions(sc.ctx)
 		if err != nil {
 			continue
 		}

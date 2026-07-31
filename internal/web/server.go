@@ -75,6 +75,8 @@ type server struct {
 	bindAddr  string // "127.0.0.1" or whatever the user passed via --bind
 	authToken string // bearer token; required for any non-loopback request
 	closeOnce sync.Once
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	versionMu      sync.Mutex
 	cachedVersion  *versionResponse
@@ -86,6 +88,9 @@ type server struct {
 func (s *server) Close() error {
 	var firstErr error
 	s.closeOnce.Do(func() {
+		if s.cancel != nil {
+			s.cancel()
+		}
 		if s.scheduler != nil {
 			s.scheduler.Stop()
 		}
@@ -183,7 +188,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	if !isDemo {
 		if behaviorSvc, err := behavior.Open("", providers); err == nil {
 			s.behavior = behaviorSvc
-			go s.behavior.Reindex(context.Background())
+			go s.behavior.Reindex(s.ctx)
 		} else {
 			fmt.Fprintf(os.Stderr, "behavior index disabled: %v\n", err)
 		}
@@ -199,12 +204,12 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 				s.memIndexer = memory.NewIndexer(mi)
 				// First indexing pass on boot, in the background so the
 				// HTTP listener comes up immediately.
-				go s.memIndexer.IndexAll(context.Background(), providers)
+				go s.memIndexer.IndexAll(s.ctx, providers)
 				// Re-index whenever a real rescan happens.
 				s.sessionCache.onRefresh = func(_ []provider.Session) {
-					_ = s.memIndexer.IndexAll(context.Background(), providers)
+					_ = s.memIndexer.IndexAll(s.ctx, providers)
 					if s.behavior != nil {
-						go s.behavior.Reindex(context.Background())
+						go s.behavior.Reindex(s.ctx)
 					}
 				}
 			} else {
@@ -710,7 +715,7 @@ func (s *server) findProvider(name string) provider.Provider {
 }
 
 func (s *server) findSession(prov provider.Provider, id string) (*provider.Session, error) {
-	sessions, err := prov.ScanSessions(context.Background())
+	sessions, err := prov.ScanSessions(s.ctx)
 	if err != nil {
 		return nil, err
 	}
