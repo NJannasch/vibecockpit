@@ -22,6 +22,11 @@ type Board struct {
 	Rules      []Rule `yaml:"rules,omitempty" json:"rules,omitempty"`
 	AutoReview bool   `yaml:"auto_review,omitempty" json:"autoReview,omitempty"`
 
+	// StatusComments posts a comment on the task's linked GitHub
+	// issue/PR (ExternalRef "github:owner/repo#123") when an agent run
+	// starts and finishes. Requires the gh CLI; best-effort.
+	StatusComments bool `yaml:"status_comments,omitempty" json:"statusComments,omitempty"`
+
 	// Setup is a shell script (path relative to the project root) that
 	// prepares each run's worktree — install deps, codegen, warm caches.
 	// Defaults to .vibecockpit/setup.sh when empty.

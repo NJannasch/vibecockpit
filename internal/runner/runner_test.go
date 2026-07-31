@@ -428,3 +428,65 @@ func TestTracker(t *testing.T) {
 	delete(activeRuns, "test-tracker-unique-42")
 	trackerMu.Unlock()
 }
+
+func TestParseExternalRef(t *testing.T) {
+	tests := []struct {
+		ref        string
+		wantRepo   string
+		wantNumber string
+		wantOK     bool
+	}{
+		{"github:acme/widgets#42", "acme/widgets", "42", true},
+		{"github:o/r#1", "o/r", "1", true},
+		{"", "", "", false},
+		{"gitlab:acme/widgets#42", "", "", false},
+		{"github:acme/widgets", "", "", false},
+		{"github:#42", "", "", false},
+		{"github:acme/widgets#", "", "", false},
+	}
+	for _, tt := range tests {
+		repo, number, ok := parseExternalRef(tt.ref)
+		if repo != tt.wantRepo || number != tt.wantNumber || ok != tt.wantOK {
+			t.Errorf("parseExternalRef(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tt.ref, repo, number, ok, tt.wantRepo, tt.wantNumber, tt.wantOK)
+		}
+	}
+}
+
+func TestCommentOnIssue(t *testing.T) {
+	var gotArgs []string
+	old := ghCommentExec
+	ghCommentExec = func(args ...string) error {
+		gotArgs = append(gotArgs, strings.Join(args, " "))
+		return nil
+	}
+	defer func() { ghCommentExec = old }()
+
+	// No external ref → no comment.
+	commentOnIssue(&board.Task{}, "hello")
+	// Non-github ref → no comment.
+	commentOnIssue(&board.Task{ExternalRef: "gitlab:acme/widgets#1"}, "hello")
+	if len(gotArgs) != 0 {
+		t.Fatalf("expected no gh calls, got %v", gotArgs)
+	}
+
+	commentOnIssue(&board.Task{ExternalRef: "github:acme/widgets#42"}, "agent started")
+	if len(gotArgs) != 1 {
+		t.Fatalf("expected 1 gh call, got %v", gotArgs)
+	}
+	want := "issue comment 42 --repo acme/widgets --body agent started"
+	if gotArgs[0] != want {
+		t.Errorf("gh args = %q, want %q", gotArgs[0], want)
+	}
+}
+
+func TestCommentOnIssueErrorSwallowed(t *testing.T) {
+	old := ghCommentExec
+	ghCommentExec = func(args ...string) error {
+		return os.ErrNotExist
+	}
+	defer func() { ghCommentExec = old }()
+
+	// Must not panic or propagate — failures are logged to stderr only.
+	commentOnIssue(&board.Task{ExternalRef: "github:acme/widgets#42"}, "x")
+}

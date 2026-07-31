@@ -121,6 +121,7 @@
   let defToolDraft = $state("");
   let defModelDraft = $state("");
   let autoReviewDraft = $state(false);
+  let statusCommentsDraft = $state(false);
   let settingsBusy = $state(false);
   let settingsMsg = $state("");
 
@@ -141,6 +142,7 @@
     defToolDraft = activeBoard?.defaults?.tool || "";
     defModelDraft = activeBoard?.defaults?.model || "";
     autoReviewDraft = !!activeBoard?.autoReview;
+    statusCommentsDraft = !!activeBoard?.statusComments;
     settingsMsg = "";
   }
 
@@ -175,6 +177,7 @@
         rules,
         defaults: { tool: defToolDraft, model: defModelDraft.trim() },
         autoReview: autoReviewDraft,
+        statusComments: statusCommentsDraft,
       });
       settingsMsg = "saved";
       await load();
@@ -930,6 +933,10 @@
           <input type="checkbox" bind:checked={autoReviewDraft} /> auto-review flag
         </label>
       </div>
+      <label style="display:flex;align-items:center;gap:.4rem;margin-top:.6rem;font-size:.78rem;color:var(--text-secondary)" title="Posts a comment via the gh CLI on the linked GitHub issue/PR when an agent run starts and finishes">
+        <input type="checkbox" bind:checked={statusCommentsDraft} />
+        comment on the linked GitHub issue/PR when an agent starts and finishes
+      </label>
     </div>
 
     <div class="board-modal-actions" style="justify-content:flex-start">

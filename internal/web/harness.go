@@ -318,16 +318,17 @@ func (s *server) handleDeleteGitHubRepo(w http.ResponseWriter, r *http.Request) 
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // handleBoardSettings updates a board's automation settings (setup
-// script, env passthrough, task defaults, auto-review flag, transition
-// rules) and persists the board.
+// script, env passthrough, task defaults, auto-review and status-comment
+// flags, transition rules) and persists the board.
 func (s *server) handleBoardSettings(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
-		Setup      string             `json:"setup"`
-		Env        []string           `json:"env"`
-		Rules      []board.Rule       `json:"rules"`
-		Defaults   board.TaskDefaults `json:"defaults"`
-		AutoReview bool               `json:"autoReview"`
+		Setup          string             `json:"setup"`
+		Env            []string           `json:"env"`
+		Rules          []board.Rule       `json:"rules"`
+		Defaults       board.TaskDefaults `json:"defaults"`
+		AutoReview     bool               `json:"autoReview"`
+		StatusComments bool               `json:"statusComments"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid request", 400)
@@ -361,6 +362,7 @@ func (s *server) handleBoardSettings(w http.ResponseWriter, r *http.Request) {
 	b.Rules = req.Rules
 	b.Defaults = req.Defaults
 	b.AutoReview = req.AutoReview
+	b.StatusComments = req.StatusComments
 	if err := b.Save(); err != nil {
 		jsonError(w, "save board: "+err.Error(), 500)
 		return
@@ -369,6 +371,7 @@ func (s *server) handleBoardSettings(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{
 		"setup": b.Setup, "env": b.Env, "rules": b.Rules,
 		"defaults": b.Defaults, "autoReview": b.AutoReview,
+		"statusComments": b.StatusComments,
 	})
 }
 

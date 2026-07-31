@@ -118,6 +118,7 @@ Boards drive behavior too:
 # board YAML (~/.config/vibecockpit/boards/my-project.yaml)
 setup: .vibecockpit/setup.sh    # default; runs in each fresh worktree (10 min cap)
 env: [GH_TOKEN, NPM_TOKEN]      # pass-through env var names for runs
+status_comments: true           # comment on the linked GitHub issue/PR when a run starts/finishes
 rules:                          # transition automation
   - on: task.review
     if: task.role == "implement"
@@ -134,6 +135,12 @@ Playbooks (templates) decide *how* an agent works a task — role, priority, pro
 
 - **Per repo**: set `playbook: <name>` on a `github_sync` entry (or pick one in the Harness page when adding the repo). Every new issue/PR from that repo gets the playbook — works with plain polling, no webhook needed.
 - **Per issue/PR**: comment `@vibecockpit /<name> <what to do>` (requires a webhook). Example: `@vibecockpit /ci-fixer the build is red`. Works on issue comments and PR review comments; mentioning a done task re-claims it. Unknown names still create the task, just without a playbook (noted in the task history).
+
+### Seeing agent progress
+
+**On GitHub**: enable `status_comments: true` on the board (or tick the checkbox in the board's automation modal). Every run then posts a start comment and a finish comment (with the agent's one-line summary) on the issue/PR the task came from, via `gh issue comment`. Best-effort — a missing `gh` or network failure never fails the run.
+
+**In VibeCockpit**: the task moves across the board columns (claimed → in-progress → review → done) with a summary on the card; the **Agents page** shows every live run (status, elapsed time, tool/model, cost, log tail, diff) with stop/merge controls; and finished runs fire a browser notification.
 
 ## Install
 

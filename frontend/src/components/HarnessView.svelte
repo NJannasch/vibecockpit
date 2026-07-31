@@ -562,10 +562,10 @@
     </div>
     {#if status}
       <div class="stat-row">
-        <div class="stat">
+        <a class="stat" href="/agents" title="Open the Agents page for live run details">
           <span class="stat-value">{status.dispatcher.activeRuns} / {status.dispatcher.maxConcurrent || "—"}</span>
-          <span class="stat-label">agents running</span>
-        </div>
+          <span class="stat-label">agents running →</span>
+        </a>
         <div class="stat">
           <span class="stat-value">${status.dispatcher.monthlySpend.toFixed(2)}</span>
           <span class="stat-label">spent this month{status.dispatcher.costCap > 0 ? ` of $${status.dispatcher.costCap.toFixed(0)}` : ""}</span>
@@ -938,6 +938,8 @@
   /* --- stats --- */
   .stat-row { display: flex; gap: .7rem; flex-wrap: wrap; }
   .stat { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .55rem .85rem; min-width: 8rem; display: flex; flex-direction: column; gap: .1rem; }
+  a.stat { color: inherit; text-decoration: none; }
+  a.stat:hover { border-color: var(--accent); }
   .stat-value { font-size: 1.05rem; font-weight: 700; }
   .stat-label { font-size: .68rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .4px; }
 

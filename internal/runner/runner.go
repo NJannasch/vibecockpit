@@ -161,6 +161,13 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	if err := b.Save(); err != nil {
 		return err
 	}
+	if b.StatusComments {
+		roleName := task.Role
+		if roleName == "" {
+			roleName = "default"
+		}
+		commentOnIssue(task, fmt.Sprintf("🤖 **VibeCockpit** agent started — role `%s`, tool `%s`.", roleName, tool))
+	}
 
 	if maxIter <= 0 {
 		maxIter = 1
@@ -247,7 +254,47 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	_ = b.MoveTaskBy(task.ID, "review", "vibecockpit")
 	_ = b.Save()
 
+	if b.StatusComments {
+		comment := "🤖 **VibeCockpit** agent finished — task moved to review."
+		if task.Summary != "" {
+			comment += "\n\n" + task.Summary
+		}
+		commentOnIssue(task, comment)
+	}
+
 	return nil
+}
+
+// ghCommentExec is a seam for tests — runs the gh CLI.
+var ghCommentExec = func(args ...string) error {
+	return exec.Command("gh", args...).Run()
+}
+
+// parseExternalRef extracts the repo and issue/PR number from a
+// "github:owner/repo#123" external reference.
+func parseExternalRef(ref string) (repo, number string, ok bool) {
+	rest, found := strings.CutPrefix(ref, "github:")
+	if !found {
+		return "", "", false
+	}
+	repo, number, found = strings.Cut(rest, "#")
+	if !found || repo == "" || number == "" {
+		return "", "", false
+	}
+	return repo, number, true
+}
+
+// commentOnIssue posts a status comment to the GitHub issue/PR the task
+// originated from (ExternalRef "github:owner/repo#123"). Best-effort:
+// failures are logged, never fatal. `gh issue comment` also works on PRs.
+func commentOnIssue(t *board.Task, text string) {
+	repo, number, ok := parseExternalRef(t.ExternalRef)
+	if !ok {
+		return
+	}
+	if err := ghCommentExec("issue", "comment", number, "--repo", repo, "--body", text); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: gh issue comment on %s#%s failed: %v\n", repo, number, err)
+	}
 }
 
 // DirectTask provides task-like data for scheduled jobs that don't have a board task.

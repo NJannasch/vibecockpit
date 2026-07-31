@@ -2105,6 +2105,9 @@ func (s *server) handleDemoBoard(w http.ResponseWriter, _ *http.Request) {
 		Then: board.RuleAction{SetRole: "critic", Move: "claimed"},
 	}}
 
+	// Showcase GitHub status comments on the mirrored demo issue.
+	b.StatusComments = true
+
 	if err := b.Save(); err != nil {
 		jsonError(w, "save demo board: "+err.Error(), 500)
 		return
