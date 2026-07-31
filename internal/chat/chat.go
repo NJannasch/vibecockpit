@@ -93,7 +93,16 @@ type Manager struct {
 	cfg          *config.Config
 	turnMu       sync.Mutex
 	turnCancels  map[string]context.CancelFunc
+	turnQueues   map[string][]queuedTurn
+	turnRunning  map[string]bool
 	turnObserver func(string, Message, Turn)
+}
+
+type queuedTurn struct {
+	ctx     context.Context
+	chatID  string
+	turn    Turn
+	message Message
 }
 
 func NewManager(cfg *config.Config) *Manager {
@@ -101,6 +110,8 @@ func NewManager(cfg *config.Config) *Manager {
 		chatsDir:    chatsDir(),
 		cfg:         cfg,
 		turnCancels: make(map[string]context.CancelFunc),
+		turnQueues:  make(map[string][]queuedTurn),
+		turnRunning: make(map[string]bool),
 	}
 }
 

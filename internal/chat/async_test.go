@@ -1,8 +1,15 @@
 package chat
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"vibecockpit/internal/config"
 )
 
 func TestBuildPromptIncludesAttachedContext(t *testing.T) {
@@ -25,5 +32,48 @@ func TestFormatContextBoundsSnapshots(t *testing.T) {
 	}
 	if !strings.HasSuffix(formatted, "...") {
 		t.Fatalf("bounded context should be marked as truncated")
+	}
+}
+
+func TestAsyncTurnsSerializePerAgent(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nsleep 0.08\nprintf 'reply'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ProviderPaths = map[string]string{"claude": fake}
+	m := NewManager(cfg)
+	chat, err := m.CreateChat("Queue", "claude", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan string, 16)
+	m.SetTurnObserver(func(_ string, _ Message, turn Turn) {
+		if turn.Status == "running" || turn.Status == "responded" {
+			events <- fmt.Sprintf("%s:%s", turn.Status, turn.ID)
+		}
+	})
+	first, err := m.SendMessageAsync(context.Background(), chat.ID, SendOpts{Content: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.SendMessageAsync(context.Background(), chat.ID, SendOpts{Content: "second"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, 4)
+	deadline := time.After(3 * time.Second)
+	for len(got) < 4 {
+		select {
+		case event := <-events:
+			got = append(got, event)
+		case <-deadline:
+			t.Fatalf("turns did not complete: %v", got)
+		}
+	}
+	want := []string{"running:" + first.Turn.ID, "responded:" + first.Turn.ID, "running:" + second.Turn.ID, "responded:" + second.Turn.ID}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("turn order=%v want=%v", got, want)
 	}
 }

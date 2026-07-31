@@ -82,15 +82,23 @@ func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts
 	m.mu.Unlock()
 	for _, turn := range turns {
 		m.notifyTurn(id, message, turn)
-		turnCtx, cancel := context.WithCancel(ctx)
-		m.registerTurn(turn.ID, cancel)
-		go m.executeTurn(turnCtx, id, turn, message, c)
+		m.enqueueTurn(ctx, id, turn, message)
 	}
 	return &AsyncResponse{Message: message, Turn: turns[0], Turns: turns}, nil
 }
 
-func (m *Manager) executeTurn(ctx context.Context, chatID string, turn Turn, trigger Message, snapshot *Chat) {
-	defer m.unregisterTurn(turn.ID)
+func (m *Manager) executeTurn(item queuedTurn) {
+	defer m.unregisterTurn(item.turn.ID)
+	defer m.startNext(item.chatID, item.turn.Tool)
+	ctx, chatID, turn, trigger := item.ctx, item.chatID, item.turn, item.message
+	m.mu.Lock()
+	snapshot, err := m.loadChat(chatID)
+	m.mu.Unlock()
+	if err != nil {
+		message := Message{ID: messageID(), Role: "assistant", Content: "Error: " + err.Error(), Timestamp: time.Now().UTC().Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "failed", AgentTurnID: turn.ID, ThreadID: trigger.ThreadID, ReplyToID: trigger.ReplyToID}
+		m.finishTurn(chatID, turn.ID, message, "failed", err.Error())
+		return
+	}
 	started := time.Now().UTC()
 	m.updateTurn(chatID, turn.ID, func(t *Turn) {
 		t.Status = "running"
@@ -100,15 +108,15 @@ func (m *Manager) executeTurn(ctx context.Context, chatID string, turn Turn, tri
 	completed := time.Now().UTC()
 	if err != nil {
 		if ctx.Err() != nil {
-			message := Message{ID: messageID(), Role: "assistant", Content: "Turn cancelled.", Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "cancelled", AgentTurnID: turn.ID}
+			message := Message{ID: messageID(), Role: "assistant", Content: "Turn cancelled.", Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "cancelled", AgentTurnID: turn.ID, ThreadID: trigger.ThreadID, ReplyToID: trigger.ReplyToID}
 			m.finishTurn(chatID, turn.ID, message, "cancelled", "cancelled")
 			return
 		}
-		message := Message{ID: messageID(), Role: "assistant", Content: "Error: " + err.Error(), Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "failed", AgentTurnID: turn.ID}
+		message := Message{ID: messageID(), Role: "assistant", Content: "Error: " + err.Error(), Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "failed", AgentTurnID: turn.ID, ThreadID: trigger.ThreadID, ReplyToID: trigger.ReplyToID}
 		m.finishTurn(chatID, turn.ID, message, "failed", err.Error())
 		return
 	}
-	message := Message{ID: messageID(), Role: "assistant", Content: response, Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "responded", AgentTurnID: turn.ID}
+	message := Message{ID: messageID(), Role: "assistant", Content: response, Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "responded", AgentTurnID: turn.ID, ThreadID: trigger.ThreadID, ReplyToID: trigger.ReplyToID}
 	m.finishTurn(chatID, turn.ID, message, "responded", "")
 }
 
@@ -116,6 +124,49 @@ func (m *Manager) registerTurn(id string, cancel context.CancelFunc) {
 	m.turnMu.Lock()
 	defer m.turnMu.Unlock()
 	m.turnCancels[id] = cancel
+}
+
+func turnQueueKey(chatID, tool string) string { return chatID + "\x00" + tool }
+
+func (m *Manager) enqueueTurn(parent context.Context, chatID string, turn Turn, message Message) {
+	ctx, cancel := context.WithCancel(parent)
+	m.registerTurn(turn.ID, cancel)
+	item := queuedTurn{ctx: ctx, chatID: chatID, turn: turn, message: message}
+	key := turnQueueKey(chatID, turn.Tool)
+	m.turnMu.Lock()
+	m.turnQueues[key] = append(m.turnQueues[key], item)
+	start := !m.turnRunning[key]
+	if start {
+		m.turnRunning[key] = true
+		// The item being launched is no longer waiting in the queue. Keeping
+		// only later submissions here prevents the completion handoff from
+		// executing the current turn a second time.
+		delete(m.turnQueues, key)
+	}
+	m.turnMu.Unlock()
+	if start {
+		go m.executeTurn(item)
+	}
+}
+
+func (m *Manager) startNext(chatID, tool string) {
+	key := turnQueueKey(chatID, tool)
+	m.turnMu.Lock()
+	queue := m.turnQueues[key]
+	if len(queue) == 0 {
+		delete(m.turnQueues, key)
+		m.turnRunning[key] = false
+		m.turnMu.Unlock()
+		return
+	}
+	item := queue[0]
+	if len(queue) == 1 {
+		delete(m.turnQueues, key)
+	} else {
+		m.turnQueues[key] = queue[1:]
+	}
+	m.turnMu.Unlock()
+	go m.executeTurn(item)
 }
 
 func (m *Manager) unregisterTurn(id string) {
