@@ -78,7 +78,7 @@ func TestActivitySupportsFuzzyResourceFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if activity.Matched != 1 || len(activity.Buckets) != 1 || len(activity.Buckets[0].Sessions) != 1 || activity.Buckets[0].Sessions[0].SessionID != "s1" || len(activity.Paths) != 1 || !activity.Paths[0].Sensitive {
+	if activity.Matched != 1 || len(activity.Buckets) != 1 || len(activity.Buckets[0].Sessions) != 1 || len(activity.Sessions) != 1 || activity.Sessions[0].SessionID != "s1" || activity.Buckets[0].Sessions[0].SessionID != "s1" || len(activity.Paths) != 1 || !activity.Paths[0].Sensitive {
 		t.Fatalf("activity = %+v", activity)
 	}
 }

@@ -75,6 +75,7 @@
 
   function chooseFacet(value) {
     query = value;
+    selectedBucket = null;
   }
 
   function chooseBucket(item) {
@@ -218,6 +219,19 @@
       {:else}<div class="facet-empty">No domains</div>{/if}
     </section>
   </div>
+
+  {#if activity.sessions?.length}
+    <section class="matching-traces">
+      <div class="resource-head"><strong>Matching traces</strong><span>{activity.sessions.length}</span></div>
+      <div class="facet-list">
+        {#each activity.sessions as session (session.provider + ":" + session.sessionId)}
+          <button onclick={() => ontrace?.(session)} title="Open matching trace">
+            <span>{session.provider}</span><strong>{session.sessionId}</strong>
+          </button>
+        {/each}
+      </div>
+    </section>
+  {/if}
 </div>
 
 <style>
@@ -227,6 +241,7 @@
   .activity-error{padding:.6rem .8rem;color:var(--danger);font-size:.72rem;border-bottom:1px solid var(--border)}.activity-empty{min-height:10rem;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:.75rem}
   .heatmap-scroll{overflow:auto;padding:.75rem}.heatmap{display:grid;gap:3px;min-width:680px;align-items:center}.time-label{height:34px;font-size:0;color:var(--text-muted);writing-mode:vertical-rl;transform:rotate(180deg);overflow:visible}.time-label.show-label{font-size:.55rem}.category-label{text-transform:capitalize;text-align:right;padding-right:.35rem;font-size:.63rem;color:var(--text-secondary)}.heat-cell{aspect-ratio:1;min-height:17px;border:1px solid color-mix(in srgb,var(--border) 50%,transparent);border-radius:2px;background:transparent;cursor:pointer}.heat-cell:disabled{cursor:default}.heat-cell:not(:disabled):hover{outline:2px solid var(--primary);outline-offset:1px}
   .bucket-traces{border-top:1px solid var(--border)}
+  .matching-traces{border-top:1px solid var(--border)}
   .resource-columns{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border)}.resource-columns>section+section{border-left:1px solid var(--border)}.resource-head{display:flex;justify-content:space-between;padding:.65rem .8rem;border-bottom:1px solid var(--border)}.resource-head strong{font-size:.72rem}.resource-head span{font-size:.65rem;color:var(--text-secondary)}
   .facet-list{max-height:18rem;overflow:auto}.facet-list button{display:flex;width:100%;align-items:center;gap:.5rem;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);padding:.52rem .8rem;text-align:left;cursor:pointer}.facet-list button:hover{background:var(--bg)}.facet-list span{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:10px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}.facet-list span.sensitive{color:var(--danger)}.facet-list em{font-style:normal;color:var(--danger);font-size:.58rem;text-transform:uppercase}.facet-list strong{font-size:.64rem;color:var(--text-secondary)}.facet-empty{min-height:6rem;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:.7rem}
   @media(max-width:850px){.activity-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.activity-search{grid-column:1/-1}.resource-columns{grid-template-columns:1fr}.resource-columns>section+section{border-left:0;border-top:1px solid var(--border)}}

@@ -39,13 +39,14 @@ type ResourceFacet struct {
 }
 
 type Activity struct {
-	Bucket     string           `json:"bucket"`
-	Buckets    []ActivityBucket `json:"buckets"`
-	Paths      []ResourceFacet  `json:"paths"`
-	Domains    []ResourceFacet  `json:"domains"`
-	Matched    int              `json:"matched"`
-	RangeStart time.Time        `json:"rangeStart,omitempty"`
-	RangeEnd   time.Time        `json:"rangeEnd,omitempty"`
+	Bucket     string            `json:"bucket"`
+	Buckets    []ActivityBucket  `json:"buckets"`
+	Sessions   []ActivitySession `json:"sessions,omitempty"`
+	Paths      []ResourceFacet   `json:"paths"`
+	Domains    []ResourceFacet   `json:"domains"`
+	Matched    int               `json:"matched"`
+	RangeStart time.Time         `json:"rangeStart,omitempty"`
+	RangeEnd   time.Time         `json:"rangeEnd,omitempty"`
 }
 
 func (s *Service) Activity(options ActivityOptions) (Activity, error) {
@@ -77,6 +78,7 @@ func (s *Service) Activity(options ActivityOptions) (Activity, error) {
 	bucketSessions := make(map[string]map[string]ActivitySession)
 	pathCounts := make(map[string]*ResourceFacet)
 	domainCounts := make(map[string]*ResourceFacet)
+	sessionRefs := make(map[string]ActivitySession)
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
@@ -106,6 +108,7 @@ func (s *Service) Activity(options ActivityOptions) (Activity, error) {
 		}
 		bucketSessions[key][event.Provider+"\x00"+event.SessionID] = ActivitySession{Provider: event.Provider, SessionID: event.SessionID}
 		result.Matched++
+		sessionRefs[event.Provider+"\x00"+event.SessionID] = ActivitySession{Provider: event.Provider, SessionID: event.SessionID}
 		if result.RangeStart.IsZero() || event.Timestamp.Before(result.RangeStart) {
 			result.RangeStart = event.Timestamp
 		}
@@ -143,6 +146,15 @@ func (s *Service) Activity(options ActivityOptions) (Activity, error) {
 	})
 	result.Paths = sortedFacets(pathCounts, 60)
 	result.Domains = sortedFacets(domainCounts, 60)
+	for _, session := range sessionRefs {
+		result.Sessions = append(result.Sessions, session)
+	}
+	sort.Slice(result.Sessions, func(i, j int) bool {
+		if result.Sessions[i].Provider == result.Sessions[j].Provider {
+			return result.Sessions[i].SessionID < result.Sessions[j].SessionID
+		}
+		return result.Sessions[i].Provider < result.Sessions[j].Provider
+	})
 	return result, nil
 }
 
