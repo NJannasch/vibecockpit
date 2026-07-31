@@ -1,6 +1,6 @@
 <script>
   import { onMount } from "svelte";
-  import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries, fetchTemplates, bulkAddTasks, saveBoardSettings } from "../lib/api.js";
+  import { requestJSON, fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries, fetchTemplates, bulkAddTasks, saveBoardSettings } from "../lib/api.js";
   import { relativeTime, providerColors } from "../lib/utils.js";
   import { createPoller } from "../lib/polling.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
@@ -434,9 +434,8 @@
 
   async function loadAgentRuns() {
     try {
-      const r = await fetch("/api/agents");
-      if (r.ok) {
-        const runs = await r.json();
+      const runs = await requestJSON("/api/agents", {}, "Agent data is unavailable");
+      {
         const map = {};
         for (const run of runs) {
           if (run.status === "running") map[run.taskId] = run;

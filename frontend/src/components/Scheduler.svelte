@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy } from "svelte";
-  import { fetchJobs, createJob, updateJob, deleteJob, triggerJob, pauseJob, resumeJob, cancelJob, fetchBoards, fetchSessions } from "../lib/api.js";
+  import { requestJSON, fetchJobs, createJob, updateJob, deleteJob, triggerJob, pauseJob, resumeJob, cancelJob, fetchBoards, fetchSessions } from "../lib/api.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
   import { createPoller } from "../lib/polling.js";
 
@@ -29,8 +29,7 @@
 
   async function loadTools() {
     try {
-      const r = await fetch("/api/tools");
-      if (r.ok) runnableTools = await r.json();
+      runnableTools = await requestJSON("/api/tools", {}, "Tool list is unavailable");
     } catch { /* ignored */ }
   }
 
