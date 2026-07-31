@@ -32,6 +32,11 @@
   let attachedContext = $state([]);
   let replyTo = $state(null);
   let contextSearching = $state(false);
+  let collaborationSocket = $state(null);
+  let collaborationReconnectTimer = $state(null);
+  let collaborationStreamID = $state("");
+  let collaborationLastSequence = $state(0);
+  let collaborationConnection = $state("offline");
 
   async function loadTools() {
     try {
@@ -215,6 +220,8 @@
 
   async function selectChat(id) {
     stopTurnWatch();
+    closeCollaborationStream();
+    collaborationLastSequence = 0;
     try {
       durableMode = isDurableChat(id);
       activeChat = await fetchChat(id);
@@ -225,8 +232,77 @@
     } else {
       loadFiles(id);
     }
+    if (durableMode && activeChat?.id === id) openCollaborationStream(id);
     if (hasActiveTurns(activeChat)) watchTurns(id);
     scrollToBottom();
+  }
+
+  function closeCollaborationStream() {
+    if (collaborationReconnectTimer) {
+      clearTimeout(collaborationReconnectTimer);
+      collaborationReconnectTimer = null;
+    }
+    collaborationStreamID = "";
+    collaborationConnection = "offline";
+    if (collaborationSocket) {
+      collaborationSocket.onclose = null;
+      collaborationSocket.close();
+      collaborationSocket = null;
+    }
+  }
+
+  function collaborationStreamURL(id) {
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const params = new URLSearchParams({ conversationId: id });
+    if (collaborationLastSequence > 0) params.set("after", String(collaborationLastSequence));
+    return `${protocol}//${location.host}/api/collaboration/stream?${params}`;
+  }
+
+  async function applyCollaborationEvent(event, id) {
+    if (!event || event.kind === "collaboration.error") return;
+    if (Number.isFinite(event.sequence)) {
+      if (event.sequence <= collaborationLastSequence) return;
+      collaborationLastSequence = event.sequence;
+    }
+    if (event.conversationId !== id || !isDurableChat(id)) return;
+    try {
+      const latest = await fetchChat(id);
+      if (activeChat?.id === id) {
+        activeChat = latest;
+        scrollToBottom();
+      }
+      await loadChats();
+    } catch { /* reconnect or polling will reconcile the snapshot */ }
+  }
+
+  function openCollaborationStream(id) {
+    if (!id || !durableMode || typeof WebSocket === "undefined") return;
+    collaborationStreamID = id;
+    collaborationConnection = "connecting";
+    const socket = new WebSocket(collaborationStreamURL(id));
+    collaborationSocket = socket;
+    socket.onopen = () => {
+      if (collaborationSocket === socket) collaborationConnection = "live";
+    };
+    socket.onmessage = (event) => {
+      try {
+        void applyCollaborationEvent(JSON.parse(event.data), id);
+      } catch { /* ignore malformed live frames; replay remains authoritative */ }
+    };
+    socket.onerror = () => {
+      if (collaborationSocket === socket) collaborationConnection = "offline";
+    };
+    socket.onclose = () => {
+      if (collaborationSocket !== socket || collaborationStreamID !== id) return;
+      collaborationSocket = null;
+      collaborationConnection = "reconnecting";
+      if (!collaborationReconnectTimer) {
+        collaborationReconnectTimer = setTimeout(() => {
+          collaborationReconnectTimer = null;
+          if (activeChat?.id === id && durableMode) openCollaborationStream(id);
+        }, 1000);
+      }
+    };
   }
 
   function hasActiveTurns(chat) {
@@ -402,7 +478,7 @@
     loadTools();
   });
 
-  onDestroy(() => stopTurnWatch());
+  onDestroy(() => { stopTurnWatch(); closeCollaborationStream(); });
 </script>
 
 <div class="chat-page">
@@ -506,6 +582,11 @@
         <div>
           <span class="chat-header-name">{activeChat.name}</span>
           {#if durableMode}<span class="chat-durable-badge">Durable</span>{/if}
+          {#if durableMode}
+            <span class="chat-live-status chat-live-{collaborationConnection}" title="Collaboration updates">
+              {collaborationConnection === "live" ? "Live" : collaborationConnection === "reconnecting" ? "Reconnecting" : "Offline"}
+            </span>
+          {/if}
           <span class="chat-header-meta">{activeChat.kind || "dm"}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
         </div>
         <div class="chat-header-actions">
@@ -737,6 +818,11 @@
     padding: .6rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface);
   }
   .chat-header-name { font-weight: 600; font-size: .9rem; }
+  .chat-live-status { display: inline-flex; align-items: center; gap: .22rem; margin-left: .4rem; font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--text-muted); }
+  .chat-live-status::before { content: ""; width: .38rem; height: .38rem; border-radius: 50%; background: currentColor; }
+  .chat-live-live { color: var(--success, #22c55e); }
+  .chat-live-connecting, .chat-live-reconnecting { color: var(--warning, #f59e0b); }
+  .chat-live-offline { color: var(--text-muted); }
   .chat-durable-badge { display: inline-flex; margin-left: .35rem; padding: .12rem .35rem; border: 1px solid var(--primary); border-radius: 999px; color: var(--primary); font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; vertical-align: middle; }
   .chat-header-meta { font-size: .75rem; color: var(--text-muted); margin-left: .5rem; }
   .chat-header-actions { display: flex; align-items: center; gap: .4rem; }

@@ -63,6 +63,7 @@ type server struct {
 	scheduler      *scheduler.Scheduler
 	chatMgr        *chat.Manager
 	collab         *collaboration.Store
+	collabHub      *collaborationHub
 	ghSync         *harness.GitHubSync
 	dispatcher     *harness.Dispatcher
 	webhooks       *harness.WebhookReceiver
@@ -114,6 +115,9 @@ func (s *server) Close() error {
 			if err := s.memIndex.Close(); err != nil && firstErr == nil {
 				firstErr = err
 			}
+		}
+		if s.collabHub != nil {
+			s.collabHub.close()
 		}
 		if s.collab != nil {
 			if err := s.collab.Close(); err != nil && firstErr == nil {

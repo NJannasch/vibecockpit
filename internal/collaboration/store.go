@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -128,8 +129,10 @@ type Event struct {
 }
 
 type Store struct {
-	db   *sql.DB
-	path string
+	db      *sql.DB
+	path    string
+	eventMu sync.RWMutex
+	onEvent func(Event)
 }
 
 func DefaultPath() (string, error) {
@@ -184,6 +187,28 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Path() string { return s.path }
+
+// SetEventHandler registers a best-effort notification hook for committed
+// events. SQLite remains the source of truth; consumers can use Replay after
+// reconnecting or when a live notification is missed.
+func (s *Store) SetEventHandler(handler func(Event)) {
+	s.eventMu.Lock()
+	s.onEvent = handler
+	s.eventMu.Unlock()
+}
+
+func (s *Store) emitEvent(event Event) {
+	if event.ID == "" {
+		return
+	}
+	s.eventMu.RLock()
+	handler := s.onEvent
+	s.eventMu.RUnlock()
+	if handler != nil {
+		handler(event)
+	}
+}
+
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
@@ -344,6 +369,7 @@ func (s *Store) createConversation(c Conversation, members []Membership, dmKey *
 	if err := tx.Commit(); err != nil {
 		return c, Event{}, err
 	}
+	s.emitEvent(event)
 	return c, event, nil
 }
 
@@ -409,13 +435,18 @@ func (s *Store) DeleteConversation(id, actorID string) error {
 	if role != "owner" && role != "admin" {
 		return errors.New("conversation deletion requires owner access")
 	}
-	if _, err := appendEventTx(tx, "conversation.deleted", id, "", actorID, map[string]string{"conversationId": id}); err != nil {
+	event, err := appendEventTx(tx, "conversation.deleted", id, "", actorID, map[string]string{"conversationId": id})
+	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM conversations WHERE id = ?`, id); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.emitEvent(event)
+	return nil
 }
 
 func (s *Store) AddMessage(message Message) (Message, Event, error) {
@@ -433,6 +464,7 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 		return message, Event{}, err
 	}
 	defer tx.Rollback()
+	var threadEvent Event
 	if message.ThreadID != "" {
 		rootID := message.ReplyToID
 		if rootID == "" {
@@ -467,7 +499,9 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 			return message, Event{}, err
 		}
 		if n, _ := result.RowsAffected(); n > 0 {
-			if _, err := appendEventTx(tx, "thread.created", message.ConversationID, message.ThreadID, message.ActorID, map[string]string{"threadId": message.ThreadID, "rootMessageId": rootID}); err != nil {
+			var err error
+			threadEvent, err = appendEventTx(tx, "thread.created", message.ConversationID, message.ThreadID, message.ActorID, map[string]string{"threadId": message.ThreadID, "rootMessageId": rootID})
+			if err != nil {
 				return message, Event{}, err
 			}
 		} else if _, err := tx.Exec(`UPDATE threads SET updated_at = ? WHERE id = ?`, message.CreatedAt, message.ThreadID); err != nil {
@@ -484,6 +518,10 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 	if err := tx.Commit(); err != nil {
 		return message, Event{}, err
 	}
+	if threadEvent.ID != "" {
+		s.emitEvent(threadEvent)
+	}
+	s.emitEvent(event)
 	return message, event, nil
 }
 
@@ -545,6 +583,7 @@ func (s *Store) RecoverInFlightTurns() (int, error) {
 		return 0, err
 	}
 	var turns []Turn
+	var interruptedEvents []Event
 	for rows.Next() {
 		var turn Turn
 		if err := rows.Scan(&turn.ID, &turn.ConversationID, &turn.MessageID, &turn.AgentID, &turn.Provider, &turn.Model, &turn.Status, &turn.Error, &turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt); err != nil {
@@ -565,12 +604,17 @@ func (s *Store) RecoverInFlightTurns() (int, error) {
 		if _, err := tx.Exec(`UPDATE agent_turns SET status = ?, error = ?, completed_at = ? WHERE id = ? AND status IN ('queued', 'running')`, turn.Status, turn.Error, turn.CompletedAt, turn.ID); err != nil {
 			return 0, err
 		}
-		if _, err := appendEventTx(tx, "agent_turn.interrupted", turn.ConversationID, "", turn.AgentID, turn); err != nil {
+		event, err := appendEventTx(tx, "agent_turn.interrupted", turn.ConversationID, "", turn.AgentID, turn)
+		if err != nil {
 			return 0, err
 		}
+		interruptedEvents = append(interruptedEvents, event)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	for _, event := range interruptedEvents {
+		s.emitEvent(event)
 	}
 	return len(turns), nil
 }
@@ -686,6 +730,7 @@ func (s *Store) SetReaction(messageID, actorID, kind string) (Reaction, Event, e
 	if err := tx.Commit(); err != nil {
 		return Reaction{}, Event{}, err
 	}
+	s.emitEvent(event)
 	return reaction, event, nil
 }
 
@@ -709,6 +754,7 @@ func (s *Store) RemoveReaction(messageID, actorID, kind string) (Event, error) {
 	if err := tx.Commit(); err != nil {
 		return Event{}, err
 	}
+	s.emitEvent(event)
 	return event, nil
 }
 
@@ -737,6 +783,7 @@ func (s *Store) CreateTurn(turn Turn) (Turn, Event, error) {
 	if err := tx.Commit(); err != nil {
 		return turn, Event{}, err
 	}
+	s.emitEvent(event)
 	return turn, event, nil
 }
 
@@ -763,6 +810,7 @@ func (s *Store) UpdateTurn(turn Turn) (Turn, Event, error) {
 	if err := tx.Commit(); err != nil {
 		return turn, Event{}, err
 	}
+	s.emitEvent(event)
 	return turn, event, nil
 }
 
