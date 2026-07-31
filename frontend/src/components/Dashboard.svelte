@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { providerColors, providerLabels, relativeTime, computeDashboardData } from "../lib/utils.js";
   import { fetchBoards } from "../lib/api.js";
+  import { createPoller } from "../lib/polling.js";
 
   let { sessions, onnavigate, onlaunch, onfilterby, mcpEnabled = false } = $props();
   let mcpHintDismissed = $state(localStorage.getItem("vc-mcp-hint-dismissed") === "1");
@@ -67,15 +68,14 @@
     } catch { /* ignore */ }
   }
 
-  let agentPollTimer;
+  let agentPoller;
   onMount(async () => {
     try { boards = await fetchBoards(); } catch { /* optional */ }
-    loadAgents();
-    agentPollTimer = setInterval(loadAgents, 5000);
+    agentPoller = createPoller(loadAgents, 5000);
   });
 
   import { onDestroy } from "svelte";
-  onDestroy(() => { clearInterval(agentPollTimer); });
+  onDestroy(() => { agentPoller?.stop(); });
 </script>
 
 <div class="dash">

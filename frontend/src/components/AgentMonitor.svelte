@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { relativeTime } from "../lib/utils.js";
   import { quickRun, fetchSessions, createJob } from "../lib/api.js";
+  import { createPoller } from "../lib/polling.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
 
   let { onnavigate } = $props();
@@ -25,7 +26,7 @@
   let modelsByProvider = $state({});
   let allModels = $state([]);
   let runnableTools = $state([]);
-  let pollTimer;
+  let poller;
   let logTimer;
 
   async function loadTools() {
@@ -228,19 +229,16 @@
   let failedCount = $derived(agents.filter(a => a.status === "failed").length);
 
   onMount(() => {
-    loadAgents();
     loadSessionData();
     loadTools();
-    pollTimer = setInterval(() => {
-      loadAgents();
-      if (selectedAgent?.status === "running") {
-        loadLog(selectedAgent.taskId);
-      }
+    poller = createPoller(async () => {
+      await loadAgents();
+      if (selectedAgent?.status === "running") loadLog(selectedAgent.taskId);
     }, 5000);
   });
 
   onDestroy(() => {
-    clearInterval(pollTimer);
+    poller?.stop();
     clearInterval(logTimer);
   });
 </script>

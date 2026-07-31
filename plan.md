@@ -42,7 +42,7 @@ Refactor by responsibility and user workflow, not by arbitrary file size.
   onboarding wizard also starts notification polling and all required services.
 - [x] Change behavior reindexing to poll `/api/behavior/status` until completion
   instead of assuming it finishes after 250 ms.
-- [ ] Prevent duplicate intervals and overlapping requests across Dashboard,
+- [x] Prevent duplicate intervals and overlapping requests across Dashboard,
   Agents, Planner, Harness, Scheduler, and global session refresh.
 
 Acceptance criteria:

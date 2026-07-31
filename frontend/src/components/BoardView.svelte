@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries, fetchTemplates, bulkAddTasks, saveBoardSettings } from "../lib/api.js";
   import { relativeTime, providerColors } from "../lib/utils.js";
+  import { createPoller } from "../lib/polling.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
 
   let { sessions = [] } = $props();
@@ -442,17 +443,16 @@
     } catch { /* ignore */ }
   }
 
-  let agentPoll;
+  let agentPoller;
   onMount(() => {
     load();
     loadConfig();
-    loadAgentRuns();
     loadTemplates();
-    agentPoll = setInterval(loadAgentRuns, 5000);
+    agentPoller = createPoller(loadAgentRuns, 5000);
   });
 
   import { onDestroy } from "svelte";
-  onDestroy(() => { clearInterval(agentPoll); });
+  onDestroy(() => { agentPoller?.stop(); });
 </script>
 
 {#if runToast}
