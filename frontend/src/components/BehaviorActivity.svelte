@@ -1,5 +1,5 @@
 <script>
-  let { providers = [], ontrace, initialQuery = "", initialProvider = "", initialCategory = "", initialRange = "30d" } = $props();
+  let { providers = [], ontrace, onfacet, initialQuery = "", initialProvider = "", initialCategory = "", initialRange = "30d" } = $props();
 
   let query = $state(initialQuery);
   let provider = $state(initialProvider);
@@ -76,6 +76,7 @@
   function chooseFacet(value) {
     query = value;
     selectedBucket = null;
+    onfacet?.(value, provider);
   }
 
   function chooseBucket(item) {
