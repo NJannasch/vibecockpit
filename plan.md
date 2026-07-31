@@ -103,7 +103,7 @@ frontend/src/
 ```
 
 - [x] Link a session to its transcript/memory results, behavior trace, and cost.
-- [ ] Link a finding to the exact trace event and preserve the originating filter.
+- [x] Link a finding to the exact trace event and preserve the originating filter.
 - [ ] Link an agent run to its board task, scheduled job, session, trace, and diff.
 - [x] Make heatmap cells open a filtered trace list for that time/category bucket.
 - [ ] Make domain and sensitive-path facets open all related sessions/findings.
