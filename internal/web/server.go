@@ -226,6 +226,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("GET /api/terminals", s.handleTerminalList)
 	mux.HandleFunc("POST /api/terminals", s.handleTerminalCreate)
 	mux.HandleFunc("GET /api/terminals/{id}", s.handleTerminalInfo)
+	mux.HandleFunc("PATCH /api/terminals/{id}", s.handleTerminalUpdate)
 	mux.HandleFunc("DELETE /api/terminals/{id}", s.handleTerminalClose)
 	mux.HandleFunc("GET /api/terminals/{id}/ws", s.handleTerminalWebSocket)
 	mux.HandleFunc("POST /api/new", s.handleNew)
@@ -360,6 +361,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	}
 
 	handler := bearerAuthMiddleware(opts.Token, mux)
+	defer s.terminals.CloseAll()
 	return http.Serve(listener, handler)
 }
 

@@ -30,6 +30,7 @@ const (
 
 type Info struct {
 	ID          string    `json:"id"`
+	Name        string    `json:"name,omitempty"`
 	Provider    string    `json:"provider"`
 	SessionID   string    `json:"sessionId"`
 	ProjectName string    `json:"projectName,omitempty"`
@@ -46,6 +47,7 @@ type Info struct {
 type Manager struct {
 	mu        sync.Mutex
 	terminals map[string]*session
+	order     []string
 	max       int
 }
 
@@ -123,6 +125,7 @@ func (m *Manager) Open(prov provider.Provider, sess provider.Session, cfg *confi
 	}
 	m.mu.Lock()
 	m.terminals[id] = t
+	m.order = append(m.order, id)
 	m.mu.Unlock()
 	go t.readLoop()
 	go t.wait()
@@ -131,9 +134,11 @@ func (m *Manager) Open(prov provider.Provider, sess provider.Session, cfg *confi
 
 func (m *Manager) List() []Info {
 	m.mu.Lock()
-	items := make([]*session, 0, len(m.terminals))
-	for _, t := range m.terminals {
-		items = append(items, t)
+	items := make([]*session, 0, len(m.order))
+	for _, id := range m.order {
+		if t := m.terminals[id]; t != nil {
+			items = append(items, t)
+		}
 	}
 	m.mu.Unlock()
 	out := make([]Info, 0, len(items))
@@ -158,6 +163,7 @@ func (m *Manager) Close(id string, terminate bool) bool {
 	t, ok := m.terminals[id]
 	if terminate && ok {
 		delete(m.terminals, id)
+		m.removeOrderLocked(id)
 	}
 	m.mu.Unlock()
 	if !ok {
@@ -167,6 +173,54 @@ func (m *Manager) Close(id string, terminate bool) bool {
 	return true
 }
 
+func (m *Manager) Rename(id, name string) (Info, bool) {
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) > 80 {
+		name = string([]rune(name)[:80])
+	}
+	m.mu.Lock()
+	t, ok := m.terminals[id]
+	m.mu.Unlock()
+	if !ok {
+		return Info{}, false
+	}
+	t.mu.Lock()
+	t.info.Name = name
+	info := t.info
+	t.mu.Unlock()
+	return info, true
+}
+
+func (m *Manager) Move(id string, delta int) bool {
+	if delta == 0 {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	idx := -1
+	for i, item := range m.order {
+		if item == id {
+			idx = i
+			break
+		}
+	}
+	next := idx + delta
+	if idx < 0 || next < 0 || next >= len(m.order) {
+		return false
+	}
+	m.order[idx], m.order[next] = m.order[next], m.order[idx]
+	return true
+}
+
+func (m *Manager) removeOrderLocked(id string) {
+	for i, item := range m.order {
+		if item == id {
+			m.order = append(m.order[:i], m.order[i+1:]...)
+			return
+		}
+	}
+}
+
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	items := make([]*session, 0, len(m.terminals))
@@ -174,6 +228,7 @@ func (m *Manager) CloseAll() {
 		delete(m.terminals, id)
 		items = append(items, t)
 	}
+	m.order = nil
 	m.mu.Unlock()
 	for _, t := range items {
 		t.stop(true)

@@ -2,7 +2,7 @@
   import { onMount, onDestroy, tick } from "svelte";
   import { Terminal } from "@xterm/xterm";
   import "@xterm/xterm/css/xterm.css";
-  import { createTerminal, fetchTerminals, closeTerminal } from "../lib/api.js";
+  import { createTerminal, fetchTerminals, closeTerminal, updateTerminal } from "../lib/api.js";
 
   let { sessions = [], target = null } = $props();
   let consumedTarget = "";
@@ -11,6 +11,7 @@
   let activeNode = $state(null);
   let loading = $state(true);
   let error = $state("");
+  let closingId = $state("");
   let terminalInstance = null;
   let socket = null;
 
@@ -123,9 +124,9 @@
     connectActive();
   }
 
-  async function close(id) {
+  async function close(id, terminate = true) {
     try {
-      await closeTerminal(id, true);
+      await closeTerminal(id, terminate);
       if (id === activeId) {
         disposeActive();
         activeId = "";
@@ -136,6 +137,22 @@
     } catch (err) {
       error = err?.message || "Could not close terminal";
     }
+  }
+
+  async function rename(id, current) {
+    const name = window.prompt("Terminal tab name", current || "");
+    if (name === null) return;
+    try {
+      await updateTerminal(id, { name });
+      await load();
+    } catch (err) { error = err?.message || "Could not rename terminal"; }
+  }
+
+  async function move(id, delta) {
+    try {
+      await updateTerminal(id, { move: delta });
+      await load();
+    } catch (err) { error = err?.message || "Could not reorder terminals"; }
   }
 
   onMount(async () => {
@@ -164,12 +181,21 @@
       <div class:active={item.id === activeId} class="terminal-tab">
         <button role="tab" aria-selected={item.id === activeId} onclick={() => selectTerminal(item.id)}>
           <span class="terminal-status" class:exited={item.state !== "running"}></span>
-          <span>{item.projectName || item.sessionId}</span>
+          <span>{item.name || item.projectName || item.sessionId}</span>
           <small>{item.host || "local"}</small>
           {#if item.unread}<b title="Unread output">●</b>{/if}
         </button>
-        <button class="terminal-tab-close" onclick={() => close(item.id)} aria-label="Close terminal" title="Terminate terminal">×</button>
+        <button class="terminal-tab-close" onclick={(event) => { event.stopPropagation(); closingId = closingId === item.id ? "" : item.id; }} aria-label="Terminal actions" title="Detach or terminate">⋯</button>
       </div>
+      {#if closingId === item.id}
+        <div class="terminal-actions" role="menu">
+          <button onclick={() => { rename(item.id, item.name || item.projectName || item.sessionId); closingId = ""; }}>Rename</button>
+          <button onclick={() => { move(item.id, -1); closingId = ""; }} title="Move tab left">←</button>
+          <button onclick={() => { move(item.id, 1); closingId = ""; }} title="Move tab right">→</button>
+          <button onclick={() => { close(item.id, false); closingId = ""; }}>Detach</button>
+          <button class="danger" onclick={() => { close(item.id, true); closingId = ""; }}>Terminate</button>
+        </div>
+      {/if}
     {/each}
     {#if terminals.length === 0}<span class="terminal-no-tabs">No open terminals</span>{/if}
   </div>
@@ -210,6 +236,10 @@
   .terminal-tab small{color:#94a3b8;white-space:nowrap;font-size:.63rem}
   .terminal-tab b{color:var(--warning);font-size:.6rem}
   .terminal-tab-close{border:0;background:none;color:inherit;opacity:.65;padding:.4rem .55rem;cursor:pointer;font-size:1rem}
+  .terminal-actions{display:flex;align-items:center;gap:.2rem;padding:.25rem;background:var(--surface);border:1px solid var(--border);border-bottom:0}
+  .terminal-actions button{border:0;background:transparent;color:var(--text-secondary);font-size:.68rem;padding:.3rem .4rem;cursor:pointer}
+  .terminal-actions button:hover{color:var(--text);background:var(--surface-hover)}
+  .terminal-actions .danger{color:var(--danger)}
   .terminal-status{width:.42rem;height:.42rem;border-radius:50%;background:var(--success);flex:none}
   .terminal-status.exited{background:var(--text-muted)}
   .terminal-no-tabs{padding:.6rem;color:var(--text-muted);font-size:.75rem}
@@ -223,4 +253,3 @@
   .terminal-session small{color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media(max-width:700px){.terminal-toolbar{flex-direction:column}.terminal-pane,.terminal-canvas,.terminal-empty{min-height:24rem}}
 </style>
-

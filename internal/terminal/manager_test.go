@@ -79,3 +79,26 @@ func TestTerminalTransitionsToExited(t *testing.T) {
 	current, _ := m.Get(info.ID)
 	t.Fatalf("terminal state = %q, want exited", current.State)
 }
+
+func TestManagerRenamesAndReordersTabs(t *testing.T) {
+	m := New(3)
+	first, err := m.Open(fakeProvider{}, provider.Session{ID: "first", ProjectPath: t.TempDir()}, config.Default())
+	if err != nil {
+		t.Fatalf("open first: %v", err)
+	}
+	second, err := m.Open(fakeProvider{}, provider.Session{ID: "second", ProjectPath: t.TempDir()}, config.Default())
+	if err != nil {
+		t.Fatalf("open second: %v", err)
+	}
+	defer m.CloseAll()
+	if updated, ok := m.Rename(first.ID, "Review shell"); !ok || updated.Name != "Review shell" {
+		t.Fatalf("Rename() = %+v, %v", updated, ok)
+	}
+	if !m.Move(second.ID, -1) {
+		t.Fatal("Move() returned false")
+	}
+	items := m.List()
+	if len(items) != 2 || items[0].ID != second.ID || items[1].Name != "Review shell" {
+		t.Fatalf("ordered tabs = %+v", items)
+	}
+}
