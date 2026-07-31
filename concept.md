@@ -893,6 +893,564 @@ Migration should be automatic and reversible:
 The UI may initially offer Legacy chats as an import preview. A failed migration
 must never prevent the server from starting.
 
+
+## Technical Design Closure
+
+The concept above defines the intended product. The items in this section close
+the remaining gap between that product direction and implementation-ready work.
+They distinguish decisions required for the first vertical slice from capabilities
+that may evolve after the core flow works.
+
+### Readiness categories
+
+- Blocking means implementation should not begin without the contract.
+- Early means the decision must be settled before the first agent turn ships.
+- Deferred means the initial schema should leave room for it, but implementation
+  is not required for the first release.
+
+### Decision register
+
+| ID | Area | Recommended decision | Readiness |
+| --- | --- | --- | --- |
+| TD-01 | Persistence | One local SQLite store with transactional events and projections | Blocking |
+| TD-02 | IDs and order | Random 128-bit IDs plus database event sequence ordering | Blocking |
+| TD-03 | Human identity | One local operator in v1; bearer token authenticates that operator remotely | Blocking |
+| TD-04 | Agent identity | Stable profiles derived from runnable tools and configured roles | Blocking |
+| TD-05 | Conversations | Explicit channel, DM, and group-DM records with membership | Blocking |
+| TD-06 | Threads | Explicit thread records with root messages and optional replies | Blocking |
+| TD-07 | Live updates | One authenticated WebSocket with replay from an event sequence | Blocking |
+| TD-08 | Execution | Extract an asynchronous direct-run handle from the current runner | Blocking |
+| TD-09 | Agent output | Return a structured run result while teeing bounded output to the existing log | Blocking |
+| TD-10 | Recovery | Persist queue state; mark uncertain in-flight turns interrupted after restart | Blocking |
+| TD-11 | Context | Registry of typed providers with Search and Resolve contracts | Early |
+| TD-12 | Activation | DM, mention, reply, and explicit Ask agent rules only | Early |
+| TD-13 | Approval | Preflight capability approval first; tool-level suspension requires a gateway spike | Early |
+| TD-14 | Migration | Idempotent import from current chat directories, originals retained | Early |
+| TD-15 | Attachments | Local metadata and bounded files with redaction and size limits | Early |
+| TD-16 | Search | Permission-aware SQLite FTS over messages and display snapshots | Early |
+| TD-17 | External adapters | Preserve external IDs now; implement adapters later | Deferred |
+| TD-18 | Multiple humans | Add real human identities only with a stronger authentication model | Deferred |
+| TD-19 | Signed events | No signing or Nostr requirement for the local release | Deferred |
+
+### Storage contract
+
+Use one database at:
+
+```text
+~/.config/vibecockpit/collaboration.db
+```
+
+Use the existing `modernc.org/sqlite` dependency with WAL mode, foreign keys, a
+busy timeout, and server-owned shutdown. Events and projections are written in
+the same transaction. This preserves a replayable history without forcing every
+read to rebuild state through full event sourcing.
+
+Required tables:
+
+| Table | Purpose |
+| --- | --- |
+| `actors` | Local operator, harness agents, system, and future integrations |
+| `agent_profiles` | Provider, model, role, scope, capability policy, and availability |
+| `conversations` | Channel, DM, or group DM metadata and inherited scope |
+| `memberships` | Conversation access and participant role |
+| `threads` | Root topic, state, and conversation relationship |
+| `messages` | Current message projection and reply relationship |
+| `message_revisions` | Edit and soft-delete history |
+| `reactions` | One reaction per actor, message, and reaction kind |
+| `context_refs` | Typed entity references and redacted display snapshots |
+| `context_manifests` | Exact resolved context supplied to an agent turn |
+| `agent_turns` | Durable queue, execution state, provider, project, and cost |
+| `approvals` | Requested capability, decision, scope, expiry, and actor |
+| `artifacts` | Diff, file, finding, terminal, task, or link produced by a turn |
+| `attachments` | File metadata, storage path, media type, hash, and sensitivity |
+| `read_state` | Last-read message or event sequence per actor and conversation |
+| `events` | Ordered versioned collaboration event envelope |
+| `external_mappings` | Future adapter message and conversation IDs |
+
+Required constraints and indexes:
+
+- Unique DM membership signature so opening the same DM reuses it.
+- Unique idempotency key per mutation scope.
+- Unique turn trigger for an agent unless retry is explicitly requested.
+- Foreign keys from replies, context references, turns, approvals, and artifacts.
+- Index messages by conversation, thread, and creation sequence.
+- Index turns by state, agent, conversation, and creation sequence.
+- Index events by global sequence and conversation sequence.
+- FTS tables for message content, channel metadata, and safe display snapshots.
+- No credential values, raw environment values, or terminal output in the store.
+
+Use a monotonically increasing SQLite integer as the authoritative replay order.
+Random IDs identify entities across exports. Timestamp alone is not an ordering
+mechanism.
+
+### Identity and membership contract
+
+The first release has one human actor representing the local VibeCockpit operator.
+Loopback access maps to that actor. Authenticated non-loopback access using the
+existing bearer token also maps to the same actor.
+
+This is not multi-user authentication. Channels and memberships still matter in
+v1 because they determine which agent and integration actors can see context and
+which policies apply. Adding several human identities is deferred until
+VibeCockpit has sessions or scoped tokens that can identify individual users.
+
+Agent profiles are stable records derived from:
+
+- Runnable Inventory tools such as Claude, Codex, and Kimi.
+- Existing provider defaults and binary paths.
+- Configured Harness roles and role prompts.
+- Default model, MCP servers, project scope, and capability policy.
+- Availability and last validation time.
+
+A provider is not automatically one agent. For example, Codex Implementer and
+Codex Reviewer may be separate profiles backed by the same executable. Direct
+messages target a profile, not only a provider name.
+
+### Conversation and thread semantics
+
+- A channel has a name, topic, optional project and host scope, and explicit
+  members.
+- A one-agent DM contains the local operator and one agent profile.
+- A group DM contains the local operator and selected agents; future human actors
+  can use the same model.
+- A channel timeline shows root messages and compact thread reply counts.
+- A thread belongs to one conversation and has one root message.
+- Replies stay in the thread; opening the thread does not replace channel scope.
+- A message may reply to another message inside the same thread.
+- A normal DM may remain a flat stream, but its messages can still open threads.
+
+The API should create the thread record automatically when the first threaded
+reply is posted. Explicit thread storage remains preferable to deriving all thread
+state repeatedly from reply chains.
+
+### Event and WebSocket contract
+
+Each persistent mutation produces one or more versioned events:
+
+```json
+{
+  "sequence": 1842,
+  "id": "random-128-bit-id",
+  "kind": "agent_turn.running",
+  "version": 1,
+  "conversationId": "conversation-id",
+  "threadId": "thread-id",
+  "actorId": "agent-codex-reviewer",
+  "createdAt": "RFC3339 timestamp",
+  "payload": {}
+}
+```
+
+WebSocket clients connect with their last applied sequence. The server:
+
+1. Authorizes the connection using the current web authentication rules.
+2. Replays accessible events after that sequence from SQLite.
+3. Switches to bounded live fan-out.
+4. Sends a resync-required event if the replay gap exceeds retention.
+5. Disconnects consistently slow clients instead of blocking publishers.
+
+Ephemeral typing and log-tail messages use the same envelope shape but do not
+receive a durable sequence. Durable state such as claimed, waiting approval,
+failed, cancelled, or responded is always persisted before fan-out.
+
+HTTP mutations use an `Idempotency-Key` header. Responses use one error envelope:
+
+```json
+{
+  "error": {
+    "code": "context_forbidden",
+    "message": "The selected session is outside this conversation scope",
+    "details": {}
+  }
+}
+```
+
+### Runner and Harness bridge
+
+The current `runner.RunDirect` is useful but insufficient as the final turn
+executor. It blocks until the subprocess exits, redirects output only to a log,
+returns no structured assistant response, and exposes no lifecycle handle.
+
+Extract a lower-level asynchronous runner while preserving `RunDirect` as a
+compatibility wrapper for Scheduler:
+
+```go
+type DirectRunRequest struct {
+    ID          string
+    Title       string
+    Prompt      string
+    Tool        string
+    Model       string
+    Project     string
+    MCP         []string
+    Environment []string
+}
+
+type DirectRunHandle interface {
+    RunID() string
+    Events() <-chan RunEvent
+    Stop(context.Context) error
+    Wait(context.Context) (RunResult, error)
+}
+
+type RunResult struct {
+    ExitCode   int
+    Response   string
+    SessionID  string
+    LogPath    string
+    Artifacts  []RunArtifact
+    Cost       float64
+}
+```
+
+The implementation should:
+
+- Reuse binary resolution, environment construction, MCP config, and tracker
+  persistence.
+- Tee output into the existing log and a bounded response collector.
+- Never hold the collaboration store lock while starting or waiting for a process.
+- Emit started, output summary, session discovered, stopped, and completed events.
+- Preserve cancellation through the server-owned context.
+- Attach a source of `chat` or `collaboration` in Agent Monitor.
+- Return provider output through a provider-aware result parser.
+- Fall back to trimmed process output when no structured parser exists.
+- Keep raw logs out of messages; publish only the final response and summaries.
+
+Token-by-token streaming is not required for the first slice. Typing, lifecycle,
+and summarized log activity provide useful feedback. Provider-native streaming can
+be added without changing the durable message contract.
+
+### Turn queue and recovery
+
+Store queue state in `agent_turns`; do not rely on an in-memory channel as the
+source of truth.
+
+- A worker claims a queued turn transactionally with a lease.
+- Only one turn per conversation and agent pair may be running.
+- Global concurrency respects the existing Harness limit.
+- Later messages for the same pair remain ordered.
+- Different agents or conversations may run concurrently.
+- Cancellation records intent before signalling the process.
+- A completed run persists its response message in the same transaction that marks
+  the turn responded.
+- A failed reply write leaves the turn recoverable, not falsely completed.
+
+On server restart:
+
+- Queued turns remain queued.
+- Waiting-approval turns remain waiting.
+- Running turns with no verifiable owned process become interrupted.
+- Interrupted turns are never automatically retried if side effects may have
+  occurred.
+- The UI offers Inspect, Retry as new turn, or Mark resolved.
+- Retry preserves the parent turn and causality chain.
+
+The current tracker uses PID liveness and accepts PID reuse risk. Before using it
+for collaboration recovery, add a process-start fingerprint or keep restart
+recovery conservative and mark the turn interrupted.
+
+### Agent response extraction
+
+A successful process exit does not guarantee a useful chat response. Define one
+result contract per runnable tool:
+
+1. Prefer provider-native structured output when available.
+2. Otherwise parse the final assistant text from stdout.
+3. Otherwise use a bounded STATUS summary generated by the Harness instructions.
+4. If no answer is recoverable, post a system failure message with links to the
+   run and log rather than inventing an assistant response.
+
+The response message records provider, model, run ID, session ID when discovered,
+and reply target. Artifacts are separate structured records rendered below the
+message.
+
+### Approval boundary
+
+The current CLI subprocess model cannot reliably pause every arbitrary provider
+tool call before it executes. This must be stated as a technical limitation rather
+than represented as a completed capability.
+
+Use two stages:
+
+#### Initial approval model
+
+Before launching a turn, derive a capability request from agent profile, channel
+policy, context, and requested run settings:
+
+- Read project.
+- Write project worktree.
+- Use configured MCP servers.
+- Access listed domains.
+- Use GitHub read or GitHub mutation.
+- Read sensitive context.
+- Create or attach a terminal.
+
+If policy does not allow the requested bundle, create a durable approval before
+starting the process. Approved capabilities are translated into the provider
+permission configuration and execution environment. Unexpected operations remain
+blocked and the run reports failure with evidence.
+
+#### Tool-level approval model
+
+Reliable mid-run suspension requires one or more of:
+
+- An approval-aware MCP proxy for all MCP calls.
+- Provider hooks or an ACP-compatible execution protocol.
+- A sandbox or command broker that mediates filesystem, process, and network
+  access.
+- Provider-specific permission events that can suspend and resume the process.
+
+Phase 0 must spike Claude, Codex, and Kimi to determine which actions can be
+intercepted. The UI and database may support `waiting_approval` early, but the
+product must not promise universal mid-tool suspension until enforcement exists.
+
+### Context provider contract
+
+Do not make the collaboration service understand every source domain. Register
+typed providers:
+
+```go
+type ContextProvider interface {
+    Kinds() []ContextKind
+    Search(context.Context, ContextSearch) ([]ContextCandidate, error)
+    Resolve(context.Context, Actor, ContextRef) (ResolvedContext, error)
+}
+
+type ResolvedContext struct {
+    Kind        ContextKind
+    EntityID    string
+    Title       string
+    SourceRoute string
+    Snapshot    any
+    PromptText  string
+    Scope       ContextScope
+    Sensitive   bool
+    Truncated   bool
+}
+```
+
+Initial providers and owners:
+
+| Provider | Existing owner | First-slice support |
+| --- | --- | --- |
+| Project and path | Sessions and filesystem scope | Yes |
+| Session and transcript excerpt | Provider registry and Memory | Yes |
+| Memory result | Memory FTS | Yes |
+| Inventory capability | Inventory | Yes |
+| Finding and trace | Behavior | Next |
+| Board task | Board | Next |
+| Agent run and artifact | Runner | Next |
+| Scheduled job | Scheduler | Later |
+| Terminal | Terminal manager | Later |
+| Cost slice | Costs | Later |
+
+Search returns safe metadata only. Resolve performs current authorization and
+builds prompt text at turn start. Display snapshots are redacted and size-bounded.
+A context reference is not an authorization grant.
+
+### Context budget contract
+
+Define deterministic context assembly order:
+
+1. System and agent profile.
+2. Triggering message.
+3. Inherited project and host scope.
+4. Explicitly attached context in user-selected order.
+5. Recent thread history.
+6. Saved thread context.
+7. Optional Memory results.
+
+Each source receives a token or byte budget and reports truncation. The manifest
+records included and excluded items. When the budget is exceeded, preserve the
+trigger and explicit attachments before automatic history. The user may inspect
+and reorder context before retrying.
+
+### Attachments and excerpts
+
+Recommended first limits:
+
+- 20 MiB maximum per uploaded file.
+- Configurable per-conversation total quota.
+- Content hash and media type stored with metadata.
+- Files stored under a collaboration data directory, not inside the source
+  project unless an approved run copies them.
+- Filename normalization and traversal protection.
+- Text preview and excerpt size limits.
+- Secret scan before an attachment is included in a prompt or sent externally.
+- No raw terminal recording; only explicit bounded excerpts may be attached.
+- Deleting a message soft-deletes its attachment reference; retention cleanup is
+  a separate audited operation.
+
+The exact limits should be constants with configuration only if real use requires
+it.
+
+### Configuration additions
+
+Keep configuration small. Recommended shape:
+
+```yaml
+collaboration:
+  enabled: true
+  max_running_turns: 2
+  message_retention_days: 0
+  attachment_max_mb: 20
+  default_project_read: true
+  require_approval:
+    write: true
+    network: true
+    github_mutation: true
+    sensitive_read: true
+```
+
+Agent profiles should initially derive from existing `roles`, Inventory, provider
+paths, and Harness defaults. Add a dedicated profile configuration only when users
+need names or policies that cannot be expressed through those sources.
+
+The feature should be enabled for local development but isolated behind one
+server capability check during migration. Demo mode must use deterministic
+read-only sample data and must never launch agents.
+
+### Existing Chat migration and rollback
+
+Migration is import, not destructive conversion:
+
+1. Open or create the collaboration database.
+2. Record schema and importer versions.
+3. Discover current chat directories.
+4. Import each chat under a stable source key.
+5. Map the configured tool and model to an agent profile.
+6. Convert user and assistant entries to authored messages.
+7. Register files as attachments without moving them.
+8. Mark the source key imported in the same transaction.
+9. Leave the old JSON and working directory untouched.
+
+During one compatibility release, the UI may show imported chats only through the
+new surface while the old API remains read-only. Rollback disables Collaboration
+and leaves the original chat files usable. Removing the old package and endpoints
+is a separate later change with an explicit migration check.
+
+### First vertical slice: one-agent DM
+
+Build one complete path before channels and multi-agent orchestration.
+
+Scope:
+
+1. Create the collaboration database and seed the local operator.
+2. Derive one profile each for available Claude, Codex, and Kimi tools.
+3. Create or reopen a DM with one selected profile.
+4. Persist a human message and return immediately.
+5. Create and transactionally claim one agent turn.
+6. Assemble the trigger, project, and bounded DM history.
+7. Execute it through the asynchronous runner handle.
+8. Publish claimed, running, failed, or responded state over WebSocket.
+9. Persist the final agent-authored reply and link to Agent Monitor.
+10. Reload the page and recover the complete conversation and status.
+
+Include project, Session, Memory result, and Inventory capability context in this
+slice. Defer threads, teams, external adapters, broad automation, and tool-level
+approval until the DM path is dependable.
+
+Acceptance criteria:
+
+- Sending returns without waiting for the agent process.
+- A second DM can run concurrently.
+- A second message to the same agent and DM queues in order.
+- Navigation and refresh do not lose progress or the final answer.
+- Stop records a cancelled turn and terminates the owned process.
+- Failure creates an inspectable system event with run and log links.
+- The response shows the correct stable agent identity, provider, and model.
+- Attached context is visible before send and in What the agent received.
+- No credential or raw environment value is persisted.
+- Restart never reports an uncertain run as completed.
+
+### Dependency-ordered ticket outline
+
+| Ticket | Work | Depends on |
+| --- | --- | --- |
+| COL-001 | SQLite schema, migrations, event append, projections | None |
+| COL-002 | Actor, profile, conversation, membership, thread, and message service | COL-001 |
+| COL-003 | HTTP contracts, idempotency, errors, and authorization | COL-002 |
+| COL-004 | Replayable WebSocket hub and event reducer | COL-001, COL-003 |
+| COL-005 | Static Chat shell, conversation rail, message list, and composer | Contract prototype |
+| COL-006 | Agent-profile derivation from Inventory, roles, and provider config | COL-002 |
+| COL-007 | Extract asynchronous direct-run handle and structured result | Runner tests |
+| COL-008 | Durable turn worker, leases, serialization, stop, and recovery | COL-001, COL-006, COL-007 |
+| COL-009 | DM activation, progress, durable agent reply, and Agent Monitor link | COL-004, COL-005, COL-008 |
+| COL-010 | Context provider registry and manifest assembly | COL-002 |
+| COL-011 | Project, Session, Memory, and Inventory context providers | COL-010 |
+| COL-012 | Fuzzy context picker, chips, What the agent received | COL-005, COL-011 |
+| COL-013 | Attach to chat actions in initial existing views | COL-012 |
+| COL-014 | Existing Chat importer and compatibility mode | COL-002, COL-006 |
+| COL-015 | Channels, group DMs, threads, mentions, and reactions | COL-003, COL-005, COL-009 |
+| COL-016 | Multi-agent activation, per-agent queues, teams, and loop prevention | COL-015 |
+| COL-017 | Preflight capability policy and durable approvals | COL-008, policy spike |
+| COL-018 | Behavior, Board, Harness, and Terminal context and backlinks | COL-010, COL-013 |
+| COL-019 | Causality chain and influence findings | COL-008, COL-018 |
+| COL-020 | Playwright DM, group, reconnect, approval, and mobile suite | Incremental |
+| COL-021 | Retention, backup, export, integrity, and performance tests | Core stable |
+| COL-022 | Telegram adapter using external mappings | Local release stable |
+
+The first reviewable milestone is COL-001 through COL-009. The first useful
+product milestone adds COL-010 through COL-014. Channels and multi-agent rooms
+follow after the one-agent path is stable, but their schema and UI contracts are
+defined from the start.
+
+### Required technical spikes
+
+Run these during Phase 0 and record the results in the repository:
+
+1. Claude, Codex, and Kimi output modes: final-response extraction, session ID,
+   cancellation, and permission events.
+2. Approval enforcement: determine what each provider exposes and which actions
+   require an MCP proxy or sandbox broker.
+3. Runner ownership: process handles, tracker integration, PID fingerprint, and
+   restart behavior.
+4. WebSocket replay: validate ordering and reconnect with two browser tabs.
+5. SQLite concurrency: simultaneous message append, turn claim, and FTS search.
+6. Context sizing: representative Session, Memory, Inventory, trace, and diff
+   attachments against model limits.
+7. Current Chat import: real fixture with messages, files, model overrides, and
+   missing binaries.
+
+A spike is complete only when it produces a small test or fixture and a recorded
+decision. Prototype code that will not ship should remain isolated.
+
+### Definition of ready for implementation
+
+The first vertical slice is ready when all of the following are settled:
+
+- [ ] TD-01 through TD-10 have an accepted contract.
+- [ ] Database schema v1 and migration test are reviewed.
+- [ ] HTTP and WebSocket examples cover success, replay, and errors.
+- [ ] Direct-run extraction has a passing provider fixture for at least Claude,
+  Codex, and Kimi, or an explicit unsupported result.
+- [ ] The final-response extraction rule is known for each supported tool.
+- [ ] Restart and cancellation semantics are documented and tested.
+- [ ] Context provider and manifest interfaces are accepted.
+- [ ] Preflight approval policy is separated from future mid-run interception.
+- [ ] DM desktop and mobile prototype passes layout review.
+- [ ] Legacy Chat migration fixture imports idempotently.
+- [ ] Feature flag and rollback behavior are defined.
+- [ ] COL-001 through COL-009 are small enough for independent review.
+
+### Decisions safe to defer
+
+The following do not block the local collaboration release:
+
+- Nostr event compatibility or cryptographic signing.
+- Redis, Postgres, or multi-node fan-out.
+- Multiple communities or hosted tenant isolation.
+- Multiple human accounts.
+- Voice and video.
+- Telegram, Signal, or other external delivery.
+- Agent-to-agent delegation beyond explicit local teams.
+- Token-by-token assistant streaming.
+- Long-term analytics materialization.
+- End-to-end encryption.
+
+These should not shape the first implementation beyond stable IDs, versioned
+events, explicit membership, and adapter-friendly external mapping fields.
+
 ## Implementation Plan
 
 Each phase should be independently testable and committed without broad unrelated
