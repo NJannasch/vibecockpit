@@ -1,3 +1,11 @@
+export async function requestJSON(url, options = {}, failMessage = "Request failed") {
+  const response = await fetch(url, options);
+  let body = null;
+  try { body = await response.json(); } catch { /* empty response */ }
+  if (!response.ok) throw new Error(body?.error || failMessage + ": " + response.statusText);
+  return body;
+}
+
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 /**
@@ -6,9 +14,7 @@ const JSON_HEADERS = { "Content-Type": "application/json" };
  */
 export async function fetchSessions(forceRefresh = false) {
   const url = forceRefresh ? "/api/sessions?refresh=true" : "/api/sessions";
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch sessions: ${res.statusText}`);
-  return res.json();
+  return requestJSON(url, {}, "Failed to fetch sessions");
 }
 
 /**
@@ -16,9 +22,7 @@ export async function fetchSessions(forceRefresh = false) {
  * @returns {Promise<Object>} Config object.
  */
 export async function fetchConfig() {
-  const res = await fetch("/api/config");
-  if (!res.ok) throw new Error(`Failed to fetch config: ${res.statusText}`);
-  return res.json();
+  return requestJSON("/api/config", {}, "Failed to fetch config");
 }
 
 /**
@@ -125,9 +129,7 @@ export async function fetchInventoryFile(path) {
 }
 
 export async function fetchBoards() {
-  const res = await fetch("/api/boards");
-  if (!res.ok) throw new Error(`Failed to fetch boards: ${res.statusText}`);
-  return res.json();
+  return requestJSON("/api/boards", {}, "Failed to fetch boards");
 }
 
 export async function fetchBoard(name) {
@@ -423,9 +425,7 @@ export async function cancelJob(id) {
 
 
 export async function fetchTerminals() {
-  const res = await fetch("/api/terminals");
-  if (!res.ok) throw new Error(`Failed to fetch terminals: ${res.statusText}`);
-  return res.json();
+  return requestJSON("/api/terminals", {}, "Failed to fetch terminals");
 }
 
 export async function createTerminal(sessionId, provider, model) {
