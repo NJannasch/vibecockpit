@@ -80,3 +80,34 @@ func TestStoreDeduplicatesDMByMembership(t *testing.T) {
 		t.Fatal("expected access denial for unknown actor")
 	}
 }
+
+func TestStoreRecoversInFlightTurns(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.UpsertAgentProfile(AgentProfile{ID: "codex", Provider: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := s.CreateConversation(Conversation{Kind: "dm", Name: "Recovery"}, []Membership{{ActorID: "local-user", Role: "owner"}, {ActorID: "agent-codex", Role: "bot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "continue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, _, err := s.CreateTurn(Turn{ConversationID: c.ID, MessageID: m.ID, AgentID: "agent-codex", Provider: "codex", Status: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := s.RecoverInFlightTurns()
+	if err != nil || count != 1 {
+		t.Fatalf("recovery count=%d err=%v", count, err)
+	}
+	turns, err := s.ListTurns(c.ID, "local-user")
+	if err != nil || len(turns) != 1 || turns[0].Status != "interrupted" || turns[0].ID != turn.ID {
+		t.Fatalf("recovered turns=%+v err=%v", turns, err)
+	}
+}

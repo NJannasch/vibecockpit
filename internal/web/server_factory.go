@@ -44,6 +44,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 	} else {
 		fmt.Fprintf(os.Stderr, "collaboration store disabled: %v\n", err)
 	}
+	s.migrateLegacyChats()
 	if s.collab != nil {
 		s.chatMgr.SetTurnObserver(func(chatID string, message chat.Message, turn chat.Turn) {
 			if !s.collab.HasConversation(chatID) {

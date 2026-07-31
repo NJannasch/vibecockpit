@@ -156,6 +156,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if _, err := s.RecoverInFlightTurns(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -471,6 +475,50 @@ func (s *Store) ListMessages(conversationID, actorID string, limit int) ([]Messa
 		result[i], result[j] = result[j], result[i]
 	}
 	return result, nil
+}
+
+// RecoverInFlightTurns makes a restart visible. A local process cannot safely
+// claim a subprocess that no longer exists, so queued/running work is marked
+// interrupted and can be retried explicitly by a future runner.
+func (s *Store) RecoverInFlightTurns() (int, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT id, conversation_id, message_id, agent_id, provider, model, status, error, created_at, started_at, completed_at FROM agent_turns WHERE status IN ('queued', 'running') ORDER BY created_at, id`)
+	if err != nil {
+		return 0, err
+	}
+	var turns []Turn
+	for rows.Next() {
+		var turn Turn
+		if err := rows.Scan(&turn.ID, &turn.ConversationID, &turn.MessageID, &turn.AgentID, &turn.Provider, &turn.Model, &turn.Status, &turn.Error, &turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		turns = append(turns, turn)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	for _, turn := range turns {
+		turn.Status = "interrupted"
+		turn.Error = "server restarted before completion"
+		turn.CompletedAt = now()
+		if _, err := tx.Exec(`UPDATE agent_turns SET status = ?, error = ?, completed_at = ? WHERE id = ? AND status IN ('queued', 'running')`, turn.Status, turn.Error, turn.CompletedAt, turn.ID); err != nil {
+			return 0, err
+		}
+		if _, err := appendEventTx(tx, "agent_turn.interrupted", turn.ConversationID, "", turn.AgentID, turn); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(turns), nil
 }
 
 func (s *Store) ListTurns(conversationID, actorID string) ([]Turn, error) {
