@@ -8,7 +8,7 @@
   import { onMount } from "svelte";
   import { providerLabels, providerColors, relativeTime } from "../lib/utils.js";
 
-  let { onlaunch } = $props();
+  let { onlaunch, onwebterminal } = $props();
 
   let query = $state("");
   let providerFilter = $state(""); // comma-separated, "" = all
@@ -488,6 +488,7 @@
       <button class="btn btn-primary" onclick={() => launchInTerminal(drawer.result)}>
         Open in terminal
       </button>
+      <button class="btn" onclick={() => onwebterminal?.(drawer.result.sessionId, drawer.result.provider)}>Web terminal</button>
     </footer>
   </div>
 {/if}

@@ -36,6 +36,7 @@ import (
 	"vibecockpit/internal/scanner"
 	"vibecockpit/internal/scheduler"
 	"vibecockpit/internal/stats"
+	"vibecockpit/internal/terminal"
 )
 
 //go:embed all:static
@@ -63,6 +64,7 @@ type server struct {
 	ghSync         *harness.GitHubSync
 	dispatcher     *harness.Dispatcher
 	webhooks       *harness.WebhookReceiver
+	terminals      *terminal.Manager
 	lastSeenAgents map[string]string
 
 	memIndex   *memory.Index // nil if init failed; search endpoints will return empty
@@ -158,6 +160,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 		ghSync:         harness.NewGitHubSync(cfg),
 		dispatcher:     harness.NewDispatcher(cfg),
 		webhooks:       harness.NewWebhookReceiver(cfg),
+		terminals:      terminal.New(8),
 		lastSeenAgents: make(map[string]string),
 		secretScanner: func() *scanner.Scanner {
 			if cfg.EnableScanner {
@@ -220,6 +223,11 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
 	mux.HandleFunc("POST /api/launch", s.handleLaunch)
 	mux.HandleFunc("DELETE /api/sessions", s.handleDelete)
+	mux.HandleFunc("GET /api/terminals", s.handleTerminalList)
+	mux.HandleFunc("POST /api/terminals", s.handleTerminalCreate)
+	mux.HandleFunc("GET /api/terminals/{id}", s.handleTerminalInfo)
+	mux.HandleFunc("DELETE /api/terminals/{id}", s.handleTerminalClose)
+	mux.HandleFunc("GET /api/terminals/{id}/ws", s.handleTerminalWebSocket)
 	mux.HandleFunc("POST /api/new", s.handleNew)
 	mux.HandleFunc("POST /api/test-ssh", s.handleTestSSH)
 	mux.HandleFunc("GET /api/config", s.handleGetConfig)

@@ -27,10 +27,11 @@
   import BehaviorMonitor from "./components/BehaviorMonitor.svelte";
   import Scheduler from "./components/Scheduler.svelte";
   import ChatView from "./components/ChatView.svelte";
+  import TerminalWorkspace from "./components/TerminalWorkspace.svelte";
 
   // ─── Reactive State (Svelte 5 runes) ───
 
-  const validPages = ["dashboard", "planner", "agents", "behavior", "harness", "scheduler", "chat", "sessions", "costs", "inventory", "settings"];
+  const validPages = ["dashboard", "planner", "agents", "behavior", "harness", "scheduler", "chat", "sessions", "memory", "costs", "inventory", "settings", "terminal"];
   const redirects = { stats: "dashboard", security: "inventory", mcp: "settings", boards: "planner" };
   function pageFromPath() {
     const p = window.location.pathname.replace(/^\/+/, "").split("/")[0];
@@ -49,6 +50,7 @@
   let scanPollTimer = $state(null);
   let pendingDelete = $state(null);
   let pendingResume = $state(null);
+  let terminalTarget = $state(null);
   let resumeModel = $state("");
   let collapsedGroups = $state(new Set());
   let collapsedTreeNodes = $state(new Set());
@@ -171,6 +173,7 @@
   let notifTimer;
 
   function startNotificationPolling() {
+    if (notifTimer) return;
     notifTimer = setInterval(async () => {
       try {
         const r = await fetch("/api/notifications");
@@ -217,6 +220,8 @@
     showWizard = false;
     await refresh(false);
     startAutoRefresh();
+    if (Notification.permission === "default") Notification.requestPermission();
+    startNotificationPolling();
   }
 
   async function wizardScanAll() {
@@ -227,6 +232,8 @@
     showWizard = false;
     await refresh(false);
     startAutoRefresh();
+    if (Notification.permission === "default") Notification.requestPermission();
+    startNotificationPolling();
   }
 
   // ─── Keyboard Shortcuts ───
@@ -268,9 +275,14 @@
     }
   }
 
+  function openWebTerminal(sessionId, provider, model) {
+    terminalTarget = { id: sessionId, provider, model };
+    navigateTo("terminal");
+  }
+
   function filterByProvider(providerName) {
     activeFilters.set({ provider: providerName });
-    page = "sessions";
+    navigateTo("sessions");
   }
 
   // ─── Search ───
@@ -369,7 +381,7 @@
             "error"
           );
           highlightProvider = provider;
-          page = "settings";
+          navigateTo("settings");
           // Scroll to provider paths after render
           setTimeout(() => {
             const el = document.getElementById("provider-path-" + provider);
@@ -768,6 +780,11 @@
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
       <span class="sidebar-label">Chat</span>
     </button>
+    <button class="sidebar-btn" class:active={page === "terminal"} onclick={() => navigateTo("terminal")} title="Persistent local and SSH web terminals">
+      <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+      <span class="sidebar-label">Terminal</span>
+    </button>
+
     <button class="sidebar-btn" class:active={page === "sessions"} onclick={() => navigateTo("sessions")}>
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
       <span class="sidebar-label">Sessions</span>
@@ -1064,7 +1081,7 @@
               </div>
               <div class="card-time">{relativeTime(s.modified)}</div>
               <div class="card-actions">
-                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button>
+                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button>
                 <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
                 {#if !s.isActive}
                   <button
@@ -1115,7 +1132,7 @@
           </div>
           <div class="card-time">{relativeTime(s.modified)}</div>
           <div class="card-actions">
-            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button>
+            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button>
             <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
             {#if !s.isActive}
               <button
@@ -1183,7 +1200,15 @@
     <ChatView />
   </main>
 {:else if page === "memory"}
-  <Memory onlaunch={(id, prov) => launch(id, prov)} />
+  <Memory onlaunch={(id, prov) => launch(id, prov)} onwebterminal={(id, prov) => openWebTerminal(id, prov)} />
+{:else if page === "terminal"}
+  <div class="page-bar">
+    <h1 class="page-bar-title">Terminal</h1>
+    <span class="page-bar-subtitle">Persistent local and SSH sessions</span>
+  </div>
+  <main>
+    <TerminalWorkspace sessions={sessionList} target={terminalTarget} />
+  </main>
 {:else if page === "costs"}
   <div class="page-bar">
     <h1 class="page-bar-title">Costs</h1>

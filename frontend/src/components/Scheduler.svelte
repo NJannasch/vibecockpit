@@ -1,4 +1,5 @@
 <script>
+  import { onMount, onDestroy } from "svelte";
   import { fetchJobs, createJob, updateJob, deleteJob, triggerJob, pauseJob, resumeJob, cancelJob, fetchBoards, fetchSessions } from "../lib/api.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
 
@@ -100,11 +101,19 @@
     try { boards = await fetchBoards(); } catch { boards = []; }
   }
 
-  load();
-  loadSessionData();
-  loadTools();
-  loadBoards();
-  let pollInterval = setInterval(load, 10000);
+  let pollInterval;
+
+  onMount(() => {
+    load();
+    loadSessionData();
+    loadTools();
+    loadBoards();
+    pollInterval = setInterval(load, 10000);
+  });
+
+  onDestroy(() => {
+    if (pollInterval) clearInterval(pollInterval);
+  });
 
   function openCreate() {
     editingJob = null;

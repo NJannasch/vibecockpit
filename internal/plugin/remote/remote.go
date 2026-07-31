@@ -42,10 +42,10 @@ func New(id, name string) *RemotePlugin {
 	}
 }
 
-func (p *RemotePlugin) Metadata() plugin.Metadata  { return p.meta }
+func (p *RemotePlugin) Metadata() plugin.Metadata   { return p.meta }
 func (p *RemotePlugin) Enabled() bool               { return p.enabled }
-func (p *RemotePlugin) SetEnabled(e bool)            { p.enabled = e }
-func (p *RemotePlugin) Provider() provider.Provider  { return &remoteProvider{plugin: p} }
+func (p *RemotePlugin) SetEnabled(e bool)           { p.enabled = e }
+func (p *RemotePlugin) Provider() provider.Provider { return &remoteProvider{plugin: p} }
 
 func (p *RemotePlugin) Init(cfg map[string]any) error {
 	data, _ := json.Marshal(cfg)
@@ -90,9 +90,9 @@ func (r *remoteProvider) ScanSessions(ctx context.Context) ([]provider.Session, 
 }
 
 var resumeCommands = map[string]func(s provider.Session) string{
-	"claude":  func(s provider.Session) string { return fmt.Sprintf("claude --resume %s", s.ID) },
-	"codex":   func(s provider.Session) string { return fmt.Sprintf("codex resume %s", s.ID) },
-	"copilot": func(s provider.Session) string { return fmt.Sprintf("copilot --resume=%s", s.ID) },
+	"claude":  func(s provider.Session) string { return fmt.Sprintf("claude --resume %s", shellQuote(s.ID)) },
+	"codex":   func(s provider.Session) string { return fmt.Sprintf("codex resume %s", shellQuote(s.ID)) },
+	"copilot": func(s provider.Session) string { return fmt.Sprintf("copilot --resume=%s", shellQuote(s.ID)) },
 	"hermes":  func(s provider.Session) string { return "hermes" },
 }
 
@@ -109,10 +109,10 @@ func (r *remoteProvider) ResumeCommand(s provider.Session) (string, []string) {
 	if ok {
 		remoteCmd = resumeFn(s)
 	} else {
-		remoteCmd = tool
+		remoteCmd = resumeCommands["claude"](s)
 	}
 	if s.ProjectPath != "" && s.ProjectPath != "~/.hermes" {
-		remoteCmd = fmt.Sprintf("cd %s && %s", s.ProjectPath, remoteCmd)
+		remoteCmd = fmt.Sprintf("cd %s && %s", shellQuote(s.ProjectPath), remoteCmd)
 	}
 
 	return "ssh", []string{
@@ -123,13 +123,21 @@ func (r *remoteProvider) ResumeCommand(s provider.Session) (string, []string) {
 	}
 }
 
+func shellQuote(value string) string {
+	if value == "" {
+		return "''"
+	}
+	const quote = string(rune(39))
+	return quote + strings.ReplaceAll(value, quote, quote+string(rune(34))+quote+string(rune(34))+quote) + quote
+}
+
 func (r *remoteProvider) NewCommand(dir string) (string, []string) {
 	cfg := r.plugin.cfg
 	return "ssh", []string{
 		"-t",
 		fmt.Sprintf("%s@%s", cfg.User, cfg.Host),
 		"-p", fmt.Sprintf("%d", cfg.Port),
-		fmt.Sprintf("cd %s && claude", dir),
+		fmt.Sprintf("cd %s && claude", shellQuote(dir)),
 	}
 }
 
@@ -234,7 +242,7 @@ func (r *remoteProvider) scanClaudeSSH(ctx context.Context, cfg RemoteConfig, so
 			sessions = append(sessions, provider.Session{
 				ID:           e.SessionID,
 				Provider:     source,
-				DataPath:  "claude",
+				DataPath:     "claude",
 				ProjectName:  baseName(path),
 				ProjectPath:  path,
 				Summary:      e.Summary,

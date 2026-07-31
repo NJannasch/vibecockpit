@@ -59,8 +59,16 @@
     error = "";
     try {
       await request("/api/behavior/reindex", { method: "POST" });
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      await loadData();
+      const deadline = Date.now() + 120000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const status = await request("/api/behavior/status");
+        if (!status.running) {
+          await loadData();
+          return;
+        }
+      }
+      throw new Error("Behavior indexing is still running; refresh later to see the result");
     } catch (err) {
       error = err?.message || "Could not start behavior indexing";
     } finally {
