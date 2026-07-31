@@ -43,14 +43,16 @@ type AgentProfile struct {
 }
 
 type Conversation struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	Topic     string `json:"topic,omitempty"`
-	Project   string `json:"project,omitempty"`
-	Host      string `json:"host,omitempty"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	Topic        string `json:"topic,omitempty"`
+	Project      string `json:"project,omitempty"`
+	Host         string `json:"host,omitempty"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
+	AgentCount   int    `json:"agentCount"`
+	MessageCount int    `json:"messageCount"`
 }
 
 type Membership struct {
@@ -325,7 +327,7 @@ func (s *Store) createConversation(c Conversation, members []Membership, dmKey *
 }
 
 func (s *Store) ListConversations(actorID string) ([]Conversation, error) {
-	rows, err := s.db.Query(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at FROM conversations c JOIN memberships m ON m.conversation_id = c.id WHERE m.actor_id = ? ORDER BY c.updated_at DESC`, actorID)
+	rows, err := s.db.Query(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id) FROM conversations c JOIN memberships m ON m.conversation_id = c.id WHERE m.actor_id = ? ORDER BY c.updated_at DESC`, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +335,7 @@ func (s *Store) ListConversations(actorID string) ([]Conversation, error) {
 	var result []Conversation
 	for rows.Next() {
 		var c Conversation
-		if err := scanConversation(rows, &c); err != nil {
+		if err := scanConversationMeta(rows, &c); err != nil {
 			return nil, err
 		}
 		result = append(result, c)
@@ -353,8 +355,8 @@ func (s *Store) HasConversation(id string) bool {
 
 func (s *Store) GetConversation(id, actorID string) (Conversation, []Membership, error) {
 	var c Conversation
-	row := s.db.QueryRow(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at FROM conversations c JOIN memberships own ON own.conversation_id = c.id AND own.actor_id = ? WHERE c.id = ?`, actorID, id)
-	if err := scanConversation(row, &c); err != nil {
+	row := s.db.QueryRow(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id) FROM conversations c JOIN memberships own ON own.conversation_id = c.id AND own.actor_id = ? WHERE c.id = ?`, actorID, id)
+	if err := scanConversationMeta(row, &c); err != nil {
 		return c, nil, err
 	}
 	rows, err := s.db.Query(`SELECT conversation_id, actor_id, role FROM memberships WHERE conversation_id = ? ORDER BY actor_id`, id)
@@ -647,6 +649,10 @@ func (s *Store) Replay(after int64, conversationID, actorID string, limit int) (
 		events = append(events, event)
 	}
 	return events, rows.Err()
+}
+
+func scanConversationMeta(scanner interface{ Scan(...any) error }, c *Conversation) error {
+	return scanner.Scan(&c.ID, &c.Kind, &c.Name, &c.Topic, &c.Project, &c.Host, &c.CreatedAt, &c.UpdatedAt, &c.AgentCount, &c.MessageCount)
 }
 
 func NewMessageID() string { return newID("msg") }

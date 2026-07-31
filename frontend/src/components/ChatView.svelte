@@ -50,6 +50,14 @@
     return runnableTools.filter(t => t.installed).map(t => ({ id: t.id, name: t.name, installed: true }));
   }
 
+  function agentCount(chat) {
+    return chat.agentCount ?? chat.agentTools?.length ?? 1;
+  }
+
+  function messageCount(chat) {
+    return chat.messageCount ?? chat.messages?.length ?? 0;
+  }
+
   function normalizeDurable(data) {
     const conversation = data.conversation || {};
     const turns = data.turns || [];
@@ -398,7 +406,7 @@
         onclick={() => selectChat(c.id)}
       >
         <div class="chat-item-name">{c.name}</div>
-        <div class="chat-item-meta">{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {c.agentTools?.length || 1} agent{(c.agentTools?.length || 1) !== 1 ? "s" : ""}{c.messages?.length ? ` · ${c.messages.length} msgs` : ""}</div>
+        <div class="chat-item-meta">{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</div>
       </button>
     {/each}
   </div>
