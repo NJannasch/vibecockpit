@@ -1163,7 +1163,7 @@
 {:else if page === "agents"}
   <PageHeader title="Agents" subtitle="Monitor spawned agents" />
   <main>
-    <AgentMonitor initialTask={agentTaskFromPath()} sessions={sessionList} onnavigate={navigateTo} onwebterminal={(id, prov, model) => openWebTerminal(id, prov, model)} onlaunch={(id, prov) => launch(id, prov)} />
+    <AgentMonitor initialTask={agentTaskFromPath()} sessions={sessionList} onnavigate={navigateTo} onwebterminal={(id, prov, model) => openWebTerminal(id, prov, model)} onlaunch={(id, prov) => launch(id, prov)} onbehavior={(id, prov) => openBehaviorTrace(id, prov)} />
   </main>
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />
