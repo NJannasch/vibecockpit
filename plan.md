@@ -137,7 +137,7 @@ not replace it.
   orphan-cleanup behavior explicitly.
 - [x] Support multiple simultaneous local and remote sessions with configurable
   per-user and global limits.
-- [ ] Audit terminal ID, session ID, provider, host, start/end time, initiator,
+- [x] Audit terminal ID, session ID, provider, host, start/end time, initiator,
   and exit status. Do not persist keystrokes or raw output by default.
 
 Security requirements:

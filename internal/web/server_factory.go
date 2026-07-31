@@ -29,7 +29,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 		return nil
 	}()}
 	s.terminals.SetEventHandler(func(event terminal.AuditEvent) {
-		s.auditLog.Log("terminal."+event.Kind, event.Info, nil, 1)
+		s.auditLog.Log("terminal."+event.Kind, map[string]any{"initiator": "web", "terminal": event.Info}, nil, 1)
 	})
 	return s
 }

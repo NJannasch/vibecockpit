@@ -258,6 +258,7 @@ func (m *Manager) CloseAll() {
 	m.mu.Unlock()
 	for _, t := range items {
 		t.stop(true)
+		m.emit("close", t.snapshot())
 	}
 }
 
