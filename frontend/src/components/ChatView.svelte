@@ -161,6 +161,23 @@
     } catch { /* keep the picker open */ }
   }
 
+  async function searchHistory() {
+    const query = contextQuery.trim();
+    if (!query) return;
+    contextSearching = true;
+    try {
+      const hits = await requestJSON(`/api/collaboration/search?q=${encodeURIComponent(query)}&limit=12`, {}, "Conversation history is unavailable");
+      contextCandidates = hits.map(hit => ({
+        kind: "conversation", id: hit.id, label: `Conversation · ${hit.conversationId?.slice(0, 12) || "room"}`,
+        route: `/chat?conversation=${encodeURIComponent(hit.conversationId || "")}`, snapshot: hit.content || "",
+      }));
+    } catch {
+      contextCandidates = [];
+    } finally {
+      contextSearching = false;
+    }
+  }
+
   async function loadChats() {
     try {
       const legacyChats = await requestJSON("/api/chats", {}, "Chat list is unavailable");
@@ -572,6 +589,7 @@
               <input class="chat-context-search" bind:value={contextQuery} oninput={searchContext} onkeydown={(e) => e.key === "Enter" && searchContext()} placeholder="Search memory or sessions..." aria-label="Search context" />
               <button class="chat-context-inventory" onclick={attachInventory}>Inventory</button>
               <button class="chat-context-inventory" onclick={attachBehavior}>Behavior</button>
+              <button class="chat-context-inventory" onclick={searchHistory} disabled={!contextQuery.trim()}>History</button>
             </div>
             {#if contextSearching}
               <div class="chat-context-empty">Searching memory...</div>
