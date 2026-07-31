@@ -9,6 +9,11 @@ test("parseRoute handles redirects and nested behavior views", () => {
   assert.deepEqual(parseRoute({ pathname: "/unknown" }), { page: "dashboard", behaviorTab: "overview", behaviorTrace: null });
 });
 
+test("agent routes preserve task identity", () => {
+  assert.deepEqual(parseRoute({ pathname: "/agents/task-42" }), { page: "agents", behaviorTab: "overview", behaviorTrace: null, agentTask: "task-42" });
+});
+
+
 test("session route state decodes query-backed filters", () => {
   assert.deepEqual(sessionRouteState("?provider=codex&project=demo&q=github.com"), {
     filters: { provider: "codex", project: "demo" },
