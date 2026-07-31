@@ -44,6 +44,9 @@
   function behaviorTraceFromPath() {
     return parseRoute(window.location).behaviorTrace;
   }
+  function agentTaskFromPath() {
+    return parseRoute(window.location).agentTask;
+  }
   function behaviorActivityFromPath() {
     const p = new URLSearchParams(window.location.search);
     return { query: p.get("q") || "", provider: p.get("provider") || "", category: p.get("category") || "", range: p.get("range") || "30d" };
@@ -1147,7 +1150,7 @@
 {:else if page === "agents"}
   <PageHeader title="Agents" subtitle="Monitor spawned agents" />
   <main>
-    <AgentMonitor onnavigate={navigateTo} />
+    <AgentMonitor initialTask={agentTaskFromPath()} sessions={sessionList} onnavigate={navigateTo} onwebterminal={(id, prov, model) => openWebTerminal(id, prov, model)} onlaunch={(id, prov) => launch(id, prov)} />
   </main>
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />

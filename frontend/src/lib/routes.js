@@ -11,7 +11,8 @@ export function parseRoute(locationLike) {
   const behaviorTrace = page === "behavior" && parts[1] === "traces" && parts[2] && parts[3]
     ? { provider: decodeURIComponent(parts[2]), sessionId: decodeURIComponent(parts[3]) }
     : null;
-  return { page, behaviorTab: behaviorTrace ? "traces" : behaviorTab, behaviorTrace };
+  const agentTask = page === "agents" && parts[1] ? decodeURIComponent(parts[1]) : "";
+  return { page, behaviorTab: behaviorTrace ? "traces" : behaviorTab, behaviorTrace, ...(agentTask ? { agentTask } : {}) };
 }
 
 export function sessionRouteState(search = "") {

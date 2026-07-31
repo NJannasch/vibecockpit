@@ -5,7 +5,7 @@
   import { createPoller } from "../lib/polling.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
 
-  let { onnavigate } = $props();
+  let { onnavigate, initialTask = "", sessions = [], onwebterminal, onlaunch } = $props();
   let diffContent = $state("");
   let showDiff = $state(false);
   let deleteConfirm = $state({ open: false, taskId: "", cleanBranch: false });
@@ -121,6 +121,10 @@
       const r = await fetch("/api/agents");
       if (r.ok) {
         agents = await r.json();
+        if (!selectedAgent && initialTask) {
+          const initial = agents.find((run) => run.taskId === initialTask);
+          if (initial) selectAgent(initial);
+        }
         if (selectedAgent) {
           const updated = agents.find(a => a.taskId === selectedAgent.taskId);
           if (updated) selectedAgent = updated;
@@ -165,6 +169,10 @@
         parentJob = null;
       }
     } catch { parentJob = null; }
+  }
+
+  function matchingSession(run) {
+    return sessions.find((session) => session.provider === run.tool && (!run.project || session.projectPath === run.project || session.projectName === run.project));
   }
 
   function selectAgent(run) {
@@ -357,7 +365,7 @@
                 {/if}
               </span>
             </div>
-            <div class="agent-detail-actions">
+            <div class="agent-detail-actions">{#if matchingSession(selectedAgent)}<button class="btn btn-sm btn-ghost" onclick={() => onwebterminal?.(matchingSession(selectedAgent).id, matchingSession(selectedAgent).provider, matchingSession(selectedAgent).model)} title="Open linked session in web terminal">Terminal</button><button class="btn btn-sm btn-ghost" onclick={() => onlaunch?.(matchingSession(selectedAgent).id, matchingSession(selectedAgent).provider)} title="Resume linked session externally">Resume</button>{/if}
               {#if selectedAgent.status !== "running"}
                 <button class="btn btn-sm" onclick={() => viewDiff(selectedAgent.taskId)}>View diff</button>
                 <button class="btn btn-sm btn-primary" onclick={() => mergeAgent(selectedAgent.taskId)}>Merge</button>
