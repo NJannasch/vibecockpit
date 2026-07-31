@@ -1,6 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import { modelsForTool as pickModels } from "../lib/models.js";
+  import { requestJSON, JSON_HEADERS } from "../lib/api/request.js";
 
   let chats = $state([]);
   let activeChat = $state(null);
@@ -21,16 +22,13 @@
 
   async function loadTools() {
     try {
-      const r = await fetch("/api/tools");
-      if (r.ok) runnableTools = await r.json();
+      runnableTools = await requestJSON("/api/tools", {}, "Tool list is unavailable");
     } catch { /* ignored */ }
   }
 
   async function loadSessionData() {
     try {
-      const r = await fetch("/api/sessions");
-      if (!r.ok) return;
-      const sessions = await r.json();
+      const sessions = await requestJSON("/api/sessions", {}, "Session list is unavailable");
       const seen = new Map();
       const provModels = {};
       const allM = new Set();
@@ -54,15 +52,13 @@
 
   async function loadChats() {
     try {
-      const r = await fetch("/api/chats");
-      if (r.ok) chats = await r.json();
+      chats = await requestJSON("/api/chats", {}, "Chat list is unavailable");
     } catch { /* ignore */ }
   }
 
   async function selectChat(id) {
     try {
-      const r = await fetch(`/api/chats/${encodeURIComponent(id)}`);
-      if (r.ok) activeChat = await r.json();
+      activeChat = await requestJSON(`/api/chats/${encodeURIComponent(id)}`, {}, "Chat is unavailable");
     } catch { /* ignore */ }
     viewingFile = null;
     loadFiles(id);
@@ -71,17 +67,14 @@
 
   async function loadFiles(id) {
     try {
-      const r = await fetch(`/api/chats/${encodeURIComponent(id)}/files`);
-      if (r.ok) chatFiles = await r.json();
-      else chatFiles = [];
+      chatFiles = await requestJSON(`/api/chats/${encodeURIComponent(id)}/files`, {}, "Chat files are unavailable");
     } catch { chatFiles = []; }
   }
 
   async function openFile(name) {
     if (!activeChat) return;
     try {
-      const r = await fetch(`/api/chats/${encodeURIComponent(activeChat.id)}/files/${encodeURIComponent(name)}`);
-      if (r.ok) viewingFile = await r.json();
+      viewingFile = await requestJSON(`/api/chats/${encodeURIComponent(activeChat.id)}/files/${encodeURIComponent(name)}`, {}, "Chat file is unavailable");
     } catch { /* ignore */ }
   }
 
@@ -101,24 +94,17 @@
         project: newChatForm.project,
         mcpServers: newChatForm.mcpServers.split(',').map(s => s.trim()).filter(Boolean),
       };
-      const r = await fetch("/api/chats", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (r.ok) {
-        const c = await r.json();
-        showNewChat = false;
-        newChatForm = { name: "", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" };
-        await loadChats();
-        await selectChat(c.id);
-      }
+      const c = await requestJSON("/api/chats", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Could not create chat");
+      showNewChat = false;
+      newChatForm = { name: "", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" };
+      await loadChats();
+      await selectChat(c.id);
     } catch { /* ignore */ }
   }
 
   async function deleteChat(id) {
     try {
-      await fetch(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await requestJSON(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" }, "Could not delete chat");
       if (activeChat?.id === id) activeChat = null;
       await loadChats();
     } catch { /* ignore */ }
@@ -131,26 +117,14 @@
     const model = msgModel || activeChat.model;
     messageInput = "";
     sending = true;
-
     activeChat.messages = [...activeChat.messages, { role: "user", content, timestamp: new Date().toISOString(), tool, model }];
     scrollToBottom();
-
     try {
       const body = { content };
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
-      const r = await fetch(`/api/chats/${encodeURIComponent(activeChat.id)}/message`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (r.ok) {
-        const msg = await r.json();
-        activeChat.messages = [...activeChat.messages, msg];
-      } else {
-        const err = await r.json();
-        activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + (err.error || "unknown"), timestamp: new Date().toISOString() }];
-      }
+      const msg = await requestJSON(`/api/chats/${encodeURIComponent(activeChat.id)}/message`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
+      activeChat.messages = [...activeChat.messages, msg];
     } catch (e) {
       activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + e.message, timestamp: new Date().toISOString() }];
     }
