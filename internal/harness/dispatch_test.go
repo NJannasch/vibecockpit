@@ -161,8 +161,11 @@ func TestDispatchCostCap(t *testing.T) {
 }
 
 func TestMonthlySpend(t *testing.T) {
-	thisMonth := time.Now().UTC().Format(time.RFC3339)
-	lastMonth := time.Now().AddDate(0, -1, 0).UTC().Format(time.RFC3339)
+	now := time.Now().UTC()
+	thisMonth := now.Format(time.RFC3339)
+	// An hour before the 1st of this month — always in the previous
+	// month (AddDate(0, -1, 0) overflows on the 29th–31st).
+	lastMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Add(-time.Hour).Format(time.RFC3339)
 
 	b := &board.Board{Tasks: []board.Task{
 		{ID: "a", Cost: 3.0, Completed: thisMonth},
