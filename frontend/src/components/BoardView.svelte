@@ -736,7 +736,7 @@
       </div>
       <div class="field" style="flex:1">
         <label for="edit-model">Model</label>
-        <select id="edit-model" value={selectedTask.model || ""} onchange={(e) => updateField(selectedTask.id, "model", e.target.value)}>
+        <select id="edit-model" value={selectedTask.model || ""} onchange={(e) => updateField(selectedTask.id, "model", e.target.value)} title="Suggestions come from your session history — not every model works with every tool/account. When in doubt use the default.">
           <option value="">Board default</option>
           {#each modelsForTool(selectedTask.tool || activeBoard?.defaults?.tool) as m (m)}
             <option value={m}>{m}</option>
@@ -1097,7 +1097,7 @@
       </div>
       <div class="field" style="flex:1">
         <label for="task-model">Model</label>
-        <select id="task-model" bind:value={newTaskModel}>
+        <select id="task-model" bind:value={newTaskModel} title="Suggestions come from your session history — not every model works with every tool/account. When in doubt use the default.">
           <option value="">Board default</option>
           {#each modelsForTool(newTaskTool || activeBoard?.defaults?.tool) as m (m)}
             <option value={m}>{m}</option>
