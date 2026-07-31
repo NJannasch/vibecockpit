@@ -56,7 +56,7 @@ Acceptance criteria:
 
 - [ ] Reduce `App.svelte` to the application shell: sidebar, route outlet,
   global modal host, toast host, theme, and startup lifecycle.
-- [ ] Extract `SessionsPage.svelte`, including search, grouping, tree/list
+- [x] Extract `SessionsPage.svelte`, including search, grouping, tree/list
   display, resume, model selection, and deletion.
 - [ ] Extract `SettingsPage.svelte`, including General, Agent, and MCP tabs.
 - [x] Extract reusable `Sidebar.svelte` and `PageHeader.svelte` components.
