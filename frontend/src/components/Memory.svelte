@@ -7,6 +7,7 @@
 
   import { onMount } from "svelte";
   import { providerLabels, providerColors, relativeTime } from "../lib/utils.js";
+  import { requestJSON } from "../lib/api.js";
 
   let { onlaunch, onwebterminal, initialQuery = "", initialProvider = "", initialProject = "" } = $props();
 
@@ -36,8 +37,7 @@
 
   async function loadStats() {
     try {
-      const r = await fetch("/api/memory/stats");
-      if (r.ok) stats = await r.json();
+      stats = await requestJSON("/api/memory/stats", {}, "Memory statistics are unavailable");
     } catch { /* ignore */ }
   }
 
@@ -54,13 +54,10 @@
       const params = new URLSearchParams({ q, limit: String(limit) });
       if (providerFilter) params.set("provider", providerFilter);
       if (projectFilter) params.set("project", projectFilter);
-      const r = await fetch("/api/memory/search?" + params.toString());
-      if (r.ok) {
-        const data = await r.json();
-        results = data.results || [];
-        available = data.available !== false;
-        lastQuery = q;
-      }
+      const data = await requestJSON("/api/memory/search?" + params.toString(), {}, "Memory search is unavailable");
+      results = data?.results || [];
+      available = data?.available !== false;
+      lastQuery = q;
     } catch {
       results = [];
     } finally {
@@ -83,13 +80,8 @@
         center: String(drawer.result.messageIdx ?? 0),
         window: String(window),
       });
-      const r = await fetch("/api/memory/context?" + params.toString());
-      if (r.ok) {
-        const data = await r.json();
-        drawer = { ...drawer, messages: data.messages || [], loading: false };
-      } else {
-        drawer = { ...drawer, messages: [], loading: false };
-      }
+      const data = await requestJSON("/api/memory/context?" + params.toString(), {}, "Memory context is unavailable");
+      drawer = { ...drawer, messages: data?.messages || [], loading: false };
     } catch {
       drawer = { ...drawer, messages: [], loading: false };
     }

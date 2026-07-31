@@ -1,4 +1,5 @@
 <script>
+  import { requestJSON } from "../lib/api.js";
   let { providers = [], ontrace, onfacet, initialQuery = "", initialProvider = "", initialCategory = "", initialRange = "30d" } = $props();
 
   let query = $state("");
@@ -33,9 +34,7 @@
     const since = sinceFor(next.range);
     if (since) params.set("since", since);
     try {
-      const response = await fetch("/api/behavior/activity?" + params.toString());
-      if (!response.ok) throw new Error(await response.text() || response.statusText);
-      activity = await response.json();
+      activity = await requestJSON("/api/behavior/activity?" + params.toString(), {}, "Activity data is unavailable");
       error = "";
     } catch (err) {
       error = err?.message || "Activity data is unavailable";

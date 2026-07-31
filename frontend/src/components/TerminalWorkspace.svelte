@@ -209,7 +209,11 @@
   </div>
 
   {#if showPicker || !activeId}
-    <div class="terminal-picker-bar"><input aria-label="Filter sessions" placeholder="Filter sessions by provider, project, path, or id" bind:value={sessionFilter} />{#if activeId}<button class="btn btn-sm" onclick={() => { showPicker = false; }}>Close</button>{/if}</div>
+    <div class="terminal-picker-bar">
+      <div class="terminal-picker-title"><strong>Open another session</strong><span>Choose a session to add as a tab.</span></div>
+      <input aria-label="Filter sessions" placeholder="Filter sessions by provider, project, path, or id" bind:value={sessionFilter} />
+      {#if activeId}<button class="btn btn-sm" onclick={() => { showPicker = false; }}>Close</button>{/if}
+    </div>
     {#if showPicker}
       <div class="terminal-session-picker terminal-picker-list">
         {#each visibleSessions as session (session.provider + ":" + session.id)}
@@ -247,7 +251,8 @@
 <style>
   .terminal-workspace{min-height:calc(100vh - 8rem);display:flex;flex-direction:column;gap:.8rem}
   .terminal-toolbar-actions{display:flex;gap:.4rem;align-items:center}
-  .terminal-picker-bar{display:flex;gap:.5rem;align-items:center;padding:.45rem;background:var(--surface);border:1px solid var(--border)}
+  .terminal-picker-bar{display:flex;gap:.7rem;align-items:center;padding:.6rem .7rem;background:var(--surface);border:1px solid var(--border);border-bottom:0}
+  .terminal-picker-title{display:flex;flex-direction:column;gap:.12rem;min-width:13rem;font-size:.76rem}.terminal-picker-title span{color:var(--text-muted);font-size:.68rem}
   .terminal-picker-bar input{flex:1;min-width:12rem;padding:.45rem .6rem;background:var(--surface-active);border:1px solid var(--border);color:var(--text);font-size:.78rem}
   .terminal-toolbar{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}
   .terminal-kicker{font-size:.65rem;letter-spacing:.12em;color:var(--primary);font-weight:700}
@@ -272,9 +277,10 @@
   .terminal-canvas{height:100%;min-height:32rem;padding:.65rem}
   .terminal-empty{min-height:32rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.4rem;color:#94a3b8;font-size:.8rem}
   .terminal-empty strong{color:#d7dee8;font-size:1rem}
+  .terminal-picker-list{width:auto;max-height:15rem;overflow:auto;margin:0;padding:.7rem;background:var(--surface);border:1px solid var(--border);border-top:0}
   .terminal-session-picker{width:min(48rem,90%);display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.4rem;margin-top:.8rem}
   .terminal-session{display:flex;flex-direction:column;gap:.18rem;text-align:left;padding:.65rem;background:#1e293b;border:1px solid #334155;color:#d7dee8;cursor:pointer}
   .terminal-session:hover{border-color:#62d8a5}
   .terminal-session small{color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  @media(max-width:700px){.terminal-toolbar{flex-direction:column}.terminal-toolbar-actions{width:100%}.terminal-pane,.terminal-canvas,.terminal-empty{min-height:24rem}}
+  @media(max-width:700px){.terminal-toolbar{flex-direction:column}.terminal-toolbar-actions{width:100%}.terminal-picker-bar{align-items:stretch;flex-direction:column}.terminal-picker-title{min-width:0}.terminal-picker-bar input{min-width:0}.terminal-pane,.terminal-canvas,.terminal-empty{min-height:24rem}}
 </style>

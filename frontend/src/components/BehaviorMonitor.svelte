@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import BehaviorVisualizations from "./BehaviorVisualizations.svelte";
   import BehaviorActivity from "./BehaviorActivity.svelte";
+  import { requestJSON } from "../lib/api.js";
 
   let { initialTab = "overview", initialTrace = null, initialActivity = {}, initialFinding = "", onwebterminal, onlaunch, onfacet, ontab, onfinding } = $props();
   let loading = $state(true);
@@ -19,20 +20,14 @@
   $effect(() => { selectedFindingEventId = initialFinding || ""; });
   let initialTraceLoaded = false;
 
-  async function request(url, options) {
-    const response = await fetch(url, options);
-    if (!response.ok) throw new Error(await response.text() || response.statusText);
-    return response.json();
-  }
-
   async function loadData() {
     error = "";
     try {
       const [nextSummary, nextTraces, nextFindings, nextTransitions] = await Promise.all([
-        request("/api/behavior/summary"),
-        request("/api/behavior/traces?limit=80"),
-        request("/api/behavior/findings?limit=80"),
-        request("/api/behavior/transitions?limit=160"),
+        requestJSON("/api/behavior/summary"),
+        requestJSON("/api/behavior/traces?limit=80"),
+        requestJSON("/api/behavior/findings?limit=80"),
+        requestJSON("/api/behavior/transitions?limit=160"),
       ]);
       summary = nextSummary;
       traces = nextTraces.traces || [];
@@ -56,7 +51,7 @@
   async function selectTrace(trace) {
     selectedTraceKey = trace.provider + ":" + trace.sessionId;
     try {
-      selectedTrace = await request(
+      selectedTrace = await requestJSON(
         "/api/behavior/traces/" + encodeURIComponent(trace.provider) + "/" + encodeURIComponent(trace.sessionId),
       );
     } catch (err) {
@@ -68,11 +63,11 @@
     refreshing = true;
     error = "";
     try {
-      await request("/api/behavior/reindex", { method: "POST" });
+      await requestJSON("/api/behavior/reindex", { method: "POST" });
       const deadline = Date.now() + 120000;
       while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 500));
-        const status = await request("/api/behavior/status");
+        const status = await requestJSON("/api/behavior/status");
         if (!status.running) {
           await loadData();
           return;
