@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -82,15 +83,18 @@ type SendOpts struct {
 }
 
 type Manager struct {
-	mu       sync.Mutex
-	chatsDir string
-	cfg      *config.Config
+	mu          sync.Mutex
+	chatsDir    string
+	cfg         *config.Config
+	turnMu      sync.Mutex
+	turnCancels map[string]context.CancelFunc
 }
 
 func NewManager(cfg *config.Config) *Manager {
 	return &Manager{
-		chatsDir: chatsDir(),
-		cfg:      cfg,
+		chatsDir:    chatsDir(),
+		cfg:         cfg,
+		turnCancels: make(map[string]context.CancelFunc),
 	}
 }
 
@@ -323,6 +327,10 @@ func formatContext(refs []ContextRef) string {
 }
 
 func (m *Manager) runAgent(chatDir, tool, model, prompt string) (string, error) {
+	return m.runAgentContext(context.Background(), chatDir, tool, model, prompt)
+}
+
+func (m *Manager) runAgentContext(ctx context.Context, chatDir, tool, model, prompt string) (string, error) {
 	tc := runner.ToolConfigFor(tool)
 	binPath := runner.ResolveBin(m.cfg, tool, tc.Bin)
 	if binPath == "" {
@@ -331,7 +339,7 @@ func (m *Manager) runAgent(chatDir, tool, model, prompt string) (string, error) 
 
 	args := runner.BuildArgs(tc, model, prompt)
 
-	cmd := exec.Command(binPath, args...)
+	cmd := exec.CommandContext(ctx, binPath, args...)
 	cmd.Dir = chatDir
 	cmd.Env = runner.BuildEnvForChat(m.cfg, binPath)
 

@@ -165,6 +165,13 @@
     }, 800);
   }
 
+  async function cancelTurn(turn) {
+    try {
+      await requestJSON(`/api/chats/${encodeURIComponent(activeChat.id)}/turns/${encodeURIComponent(turn.id)}/cancel`, { method: "POST" }, "Could not cancel turn");
+      watchTurns(activeChat.id);
+    } catch { /* keep polling so the terminal status is visible */ }
+  }
+
   async function loadFiles(id) {
     try {
       chatFiles = await requestJSON(`/api/chats/${encodeURIComponent(id)}/files`, {}, "Chat files are unavailable");
@@ -401,7 +408,8 @@
             <strong>Agent work in progress</strong>
             <span class="chat-turn-detail">
               {#each activeChat.activeTurns.filter(t => t.status === "queued" || t.status === "running") as turn (turn.id)}
-                {turn.status === "queued" ? "Queued" : "Working"} · {turn.tool}{turn.model ? " / " + turn.model : ""}
+                <span>{turn.status === "queued" ? "Queued" : "Working"} · {turn.tool}{turn.model ? " / " + turn.model : ""}</span>
+                <button class="chat-turn-cancel" onclick={() => cancelTurn(turn)} title={`Stop ${turn.tool}`}>Stop</button>
               {/each}
             </span>
           </div>
@@ -603,6 +611,8 @@
   }
   .chat-turn-detail { margin-left: .45rem; color: var(--text-muted); }
   .chat-turn-hint { margin-left: auto; color: var(--text-muted); font-size: .7rem; }
+  .chat-turn-cancel { margin-left: .3rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .12rem .3rem; font: inherit; font-size: .62rem; cursor: pointer; }
+  .chat-turn-cancel:hover { border-color: var(--danger, #ef4444); color: var(--danger, #ef4444); }
   .chat-msg-status { margin-left: .4rem; color: var(--primary); text-transform: none; font-weight: 500; }
   @keyframes chat-pulse {
     50% { opacity: .35; transform: scale(.85); }

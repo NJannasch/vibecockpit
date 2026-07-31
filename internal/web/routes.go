@@ -84,6 +84,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats/{id}", s.handleGetChat)
 	mux.HandleFunc("DELETE /api/chats/{id}", s.handleDeleteChat)
 	mux.HandleFunc("POST /api/chats/{id}/message", s.handleChatMessage)
+	mux.HandleFunc("POST /api/chats/{id}/turns/{turnID}/cancel", s.handleCancelChatTurn)
 	mux.HandleFunc("GET /api/chats/{id}/files", s.handleChatFiles)
 	mux.HandleFunc("GET /api/chats/{id}/files/{name}", s.handleChatFileContent)
 	mux.HandleFunc("GET /api/jobs", s.handleGetJobs)

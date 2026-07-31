@@ -1867,6 +1867,17 @@ func (s *server) handleChatMessage(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(result)
 }
 
+func (s *server) handleCancelChatTurn(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	turnID := r.PathValue("turnID")
+	if err := s.chatMgr.CancelTurn(id, turnID); err != nil {
+		jsonError(w, err.Error(), 409)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "turnId": turnID, "status": "cancelling"})
+}
+
 func (s *server) handleChatFiles(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	files, err := s.chatMgr.ListFiles(id)

@@ -76,37 +76,73 @@ func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts
 	}
 	m.mu.Unlock()
 	for _, turn := range turns {
-		go m.executeTurn(ctx, id, turn, message, c)
+		turnCtx, cancel := context.WithCancel(ctx)
+		m.registerTurn(turn.ID, cancel)
+		go m.executeTurn(turnCtx, id, turn, message, c)
 	}
 	return &AsyncResponse{Message: message, Turn: turns[0], Turns: turns}, nil
 }
 
-func (m *Manager) executeTurn(parent context.Context, chatID string, turn Turn, trigger Message, snapshot *Chat) {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	_ = ctx
+func (m *Manager) executeTurn(ctx context.Context, chatID string, turn Turn, trigger Message, snapshot *Chat) {
+	defer m.unregisterTurn(turn.ID)
 	started := time.Now().UTC()
 	m.updateTurn(chatID, turn.ID, func(t *Turn) {
 		t.Status = "running"
 		t.StartedAt = started.Format(time.RFC3339)
 	})
-	response, err := m.runAgent(m.chatDir(chatID), turn.Tool, turn.Model, m.buildAsyncPrompt(snapshot))
+	response, err := m.runAgentContext(ctx, m.chatDir(chatID), turn.Tool, turn.Model, m.buildAsyncPrompt(snapshot))
 	completed := time.Now().UTC()
 	if err != nil {
-		message := Message{
-			ID: messageID(), Role: "assistant", Content: "Error: " + err.Error(),
-			Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model,
-			AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "failed", AgentTurnID: turn.ID,
+		if ctx.Err() != nil {
+			message := Message{ID: messageID(), Role: "assistant", Content: "Turn cancelled.", Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "cancelled", AgentTurnID: turn.ID}
+			m.finishTurn(chatID, turn.ID, message, "cancelled", "cancelled")
+			return
 		}
+		message := Message{ID: messageID(), Role: "assistant", Content: "Error: " + err.Error(), Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "failed", AgentTurnID: turn.ID}
 		m.finishTurn(chatID, turn.ID, message, "failed", err.Error())
 		return
 	}
-	message := Message{
-		ID: messageID(), Role: "assistant", Content: response,
-		Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model,
-		AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "responded", AgentTurnID: turn.ID,
-	}
+	message := Message{ID: messageID(), Role: "assistant", Content: response, Timestamp: completed.Format(time.RFC3339), Tool: turn.Tool, Model: turn.Model, AuthorID: "agent:" + turn.Tool, AuthorKind: "agent", Status: "responded", AgentTurnID: turn.ID}
 	m.finishTurn(chatID, turn.ID, message, "responded", "")
+}
+
+func (m *Manager) registerTurn(id string, cancel context.CancelFunc) {
+	m.turnMu.Lock()
+	defer m.turnMu.Unlock()
+	m.turnCancels[id] = cancel
+}
+
+func (m *Manager) unregisterTurn(id string) {
+	m.turnMu.Lock()
+	defer m.turnMu.Unlock()
+	delete(m.turnCancels, id)
+}
+
+func (m *Manager) CancelTurn(chatID, turnID string) error {
+	m.mu.Lock()
+	c, err := m.loadChat(chatID)
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, turn := range c.ActiveTurns {
+		if turn.ID == turnID && (turn.Status == "queued" || turn.Status == "running") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("active turn %q not found", turnID)
+	}
+	m.turnMu.Lock()
+	cancel := m.turnCancels[turnID]
+	m.turnMu.Unlock()
+	if cancel == nil {
+		return fmt.Errorf("turn %q is no longer cancellable", turnID)
+	}
+	cancel()
+	return nil
 }
 
 func (m *Manager) buildAsyncPrompt(c *Chat) string {
