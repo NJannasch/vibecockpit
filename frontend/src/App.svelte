@@ -302,6 +302,20 @@
     navigateTo("terminal");
   }
 
+  function memoryRouteState() {
+    const p = new URLSearchParams(window.location.search);
+    return { query: p.get("q") || "", provider: p.get("provider") || "", project: p.get("project") || "" };
+  }
+  function costFocusFromPath() {
+    return new URLSearchParams(window.location.search).get("session") || "";
+  }
+  function openMemorySearch(session) {
+    navigateTo("memory", { q: session.projectName || session.summary || session.id, provider: session.provider || "", project: session.projectName || "" });
+  }
+  function openSessionCosts(session) {
+    navigateTo("costs", { session: session.id });
+  }
+
   function openBehaviorTrace(sessionId, provider) {
     navigateToPath("/behavior/traces/" + encodeURIComponent(provider) + "/" + encodeURIComponent(sessionId));
   }
@@ -1051,7 +1065,7 @@
               </div>
               <div class="card-time">{relativeTime(s.modified)}</div>
               <div class="card-actions">
-                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button>
+                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openMemorySearch(s); }} title="Search this project in memory">Memory</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openSessionCosts(s); }} title="Show costs for this session">Costs</button>
                 <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
                 {#if !s.isActive}
                   <button
@@ -1102,7 +1116,7 @@
           </div>
           <div class="card-time">{relativeTime(s.modified)}</div>
           <div class="card-actions">
-            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button>
+            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openMemorySearch(s); }} title="Search this project in memory">Memory</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openSessionCosts(s); }} title="Show costs for this session">Costs</button>
             <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
             {#if !s.isActive}
               <button
@@ -1152,7 +1166,7 @@
     <ChatView />
   </main>
 {:else if page === "memory"}
-  <Memory onlaunch={(id, prov) => launch(id, prov)} onwebterminal={(id, prov) => openWebTerminal(id, prov)} />
+  <Memory initialQuery={memoryRouteState().query} initialProvider={memoryRouteState().provider} initialProject={memoryRouteState().project} onlaunch={(id, prov) => launch(id, prov)} onwebterminal={(id, prov) => openWebTerminal(id, prov)} />
 {:else if page === "terminal"}
   <PageHeader title="Terminal" subtitle="Persistent local and SSH sessions" />
   <main>
@@ -1161,7 +1175,7 @@
 {:else if page === "costs"}
   <PageHeader title="Costs" subtitle={"~$" + (totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)) + " estimated across all sessions"} />
   <main>
-    <CostsDashboard sessions={sessionList} />
+    <CostsDashboard sessions={sessionList} focusSessionId={costFocusFromPath()} />
   </main>
 {:else if page === "inventory"}
   <PageHeader title="Inventory" subtitle="Tools, extensions, MCP servers, configs" />

@@ -176,34 +176,9 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	if !isLoopbackBind(opts.Bind) && opts.Token == "" {
 		return fmt.Errorf("--bind=%s requires --token (or VIBECOCKPIT_TOKEN env) — refusing to expose the web UI without auth", opts.Bind)
 	}
-	isDemo := len(providers) == 1 && providers[0].Name() == "demo"
-	sched := scheduler.New(cfg)
-	s := &server{
-		cfg: cfg, providers: providers, version: opts.Version,
-		cacheTTL:       10 * time.Second,
-		inventoryTTL:   60 * time.Second,
-		demoMode:       isDemo,
-		bindAddr:       opts.Bind,
-		authToken:      opts.Token,
-		auditLog:       audit.NewLogger(),
-		sessionCache:   newScanCache(providers),
-		scheduler:      sched,
-		chatMgr:        chat.NewManager(cfg),
-		ghSync:         harness.NewGitHubSync(cfg),
-		dispatcher:     harness.NewDispatcher(cfg),
-		webhooks:       harness.NewWebhookReceiver(cfg),
-		terminals:      terminal.New(8),
-		lastSeenAgents: make(map[string]string),
-		secretScanner: func() *scanner.Scanner {
-			if cfg.EnableScanner {
-				return scanner.New(providers, scanner.Config{
-					SkipRules:  cfg.ScanSkipRules,
-					ExtraHints: cfg.ScanExtraHints,
-				})
-			}
-			return nil
-		}(),
-	}
+	s := newServerState(cfg, providers, opts)
+	isDemo := s.demoMode
+	sched := s.scheduler
 
 	if !isDemo {
 		if behaviorSvc, err := behavior.Open("", providers); err == nil {

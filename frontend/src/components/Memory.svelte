@@ -8,7 +8,7 @@
   import { onMount } from "svelte";
   import { providerLabels, providerColors, relativeTime } from "../lib/utils.js";
 
-  let { onlaunch, onwebterminal } = $props();
+  let { onlaunch, onwebterminal, initialQuery = "", initialProvider = "", initialProject = "" } = $props();
 
   let query = $state("");
   let providerFilter = $state(""); // comma-separated, "" = all
@@ -199,8 +199,13 @@
   }
 
   onMount(() => {
+    const params = new URLSearchParams(window.location.search);
+    query = initialQuery || params.get("q") || "";
+    providerFilter = initialProvider || params.get("provider") || "";
+    projectFilter = initialProject || params.get("project") || "";
     loadStats();
-    loadTombstones(); // populate the count chip on the Excluded toggle
+    loadTombstones();
+    if (query.trim()) search();
   });
 
   let bytesHuman = $derived(() => {

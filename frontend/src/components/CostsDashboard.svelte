@@ -2,7 +2,7 @@
   import { providerColors, providerLabels } from "../lib/utils.js";
   import { onMount } from "svelte";
 
-  let { sessions } = $props();
+  let { sessions, focusSessionId = "" } = $props();
 
   let agentCosts = $state({ task: 0, scheduled: 0, quick: 0, total: 0, count: 0 });
 
@@ -64,9 +64,7 @@
     }
   }
 
-  let filtered = $derived(
-    filterProvider === "all" ? sessions : sessions.filter(s => s.provider === filterProvider)
-  );
+  let filtered = $derived((filterProvider === "all" ? sessions : sessions.filter(s => s.provider === filterProvider)).filter(s => !focusSessionId || s.id === focusSessionId));
 
   let providers = $derived([...new Set(sessions.map(s => s.provider))]);
   let hasRemote = $derived(sessions.some(s => s.provider?.startsWith("remote-")));

@@ -11,9 +11,17 @@
   let activeNode = $state(null);
   let loading = $state(true);
   let error = $state("");
+  let showPicker = $state(false);
+  let sessionFilter = $state("");
   let closingId = $state("");
   let terminalInstance = null;
   let socket = null;
+
+  let visibleSessions = $derived.by(() => {
+    const q = sessionFilter.trim().toLowerCase();
+    if (!q) return sessions.slice(0, 24);
+    return sessions.filter((session) => [session.projectName, session.provider, session.projectPath, session.id].some((value) => String(value || "").toLowerCase().includes(q))).slice(0, 24);
+  });
 
   const theme = {
     background: "#111827",
@@ -171,7 +179,7 @@
       <h2>Web terminals</h2>
       <p>Resume local and SSH sessions in persistent browser tabs.</p>
     </div>
-    <button class="btn btn-sm" onclick={load} disabled={loading} title="Refresh terminal list">↻ Refresh</button>
+    <div class="terminal-toolbar-actions"><button class="btn btn-sm btn-primary" onclick={() => { showPicker = !showPicker; }}>＋ New tab</button><button class="btn btn-sm" onclick={load} disabled={loading} title="Refresh terminal list">↻ Refresh</button></div>
   </div>
 
   {#if error}<div class="terminal-error">{error}</div>{/if}
@@ -200,6 +208,10 @@
     {#if terminals.length === 0}<span class="terminal-no-tabs">No open terminals</span>{/if}
   </div>
 
+  {#if showPicker || !activeId}
+    <div class="terminal-picker-bar"><input aria-label="Filter sessions" placeholder="Filter sessions by provider, project, path, or id" bind:value={sessionFilter} />{#if activeId}<button class="btn btn-sm" onclick={() => { showPicker = false; }}>Close</button>{/if}</div>
+  {/if}
+
   <div class="terminal-pane">
     {#if activeId}
       <div class="terminal-canvas" bind:this={activeNode}></div>
@@ -208,13 +220,13 @@
         <strong>Open a session in the web terminal</strong>
         <span>Choose a local or SSH session below.</span>
         <div class="terminal-session-picker">
-          {#each sessions.slice(0, 12) as session (session.provider + ":" + session.id)}
-            <button class="terminal-session" onclick={() => openSession(session)}>
+          {#each visibleSessions as session (session.provider + ":" + session.id)}
+            <button class="terminal-session" onclick={() => { openSession(session); showPicker = false; }}>
               <span>{session.projectName || session.id}</span>
               <small>{session.provider} · {session.projectPath || "project unavailable"}</small>
             </button>
           {:else}
-            <span>No indexed sessions available.</span>
+            <span>No matching indexed sessions.</span>
           {/each}
         </div>
       </div>
@@ -224,6 +236,9 @@
 
 <style>
   .terminal-workspace{min-height:calc(100vh - 8rem);display:flex;flex-direction:column;gap:.8rem}
+  .terminal-toolbar-actions{display:flex;gap:.4rem;align-items:center}
+  .terminal-picker-bar{display:flex;gap:.5rem;align-items:center;padding:.45rem;background:var(--surface);border:1px solid var(--border)}
+  .terminal-picker-bar input{flex:1;min-width:12rem;padding:.45rem .6rem;background:var(--surface-active);border:1px solid var(--border);color:var(--text);font-size:.78rem}
   .terminal-toolbar{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem}
   .terminal-kicker{font-size:.65rem;letter-spacing:.12em;color:var(--primary);font-weight:700}
   .terminal-toolbar h2{margin:.15rem 0;font-size:1.2rem}
@@ -251,5 +266,5 @@
   .terminal-session{display:flex;flex-direction:column;gap:.18rem;text-align:left;padding:.65rem;background:#1e293b;border:1px solid #334155;color:#d7dee8;cursor:pointer}
   .terminal-session:hover{border-color:#62d8a5}
   .terminal-session small{color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  @media(max-width:700px){.terminal-toolbar{flex-direction:column}.terminal-pane,.terminal-canvas,.terminal-empty{min-height:24rem}}
+  @media(max-width:700px){.terminal-toolbar{flex-direction:column}.terminal-toolbar-actions{width:100%}.terminal-pane,.terminal-canvas,.terminal-empty{min-height:24rem}}
 </style>
