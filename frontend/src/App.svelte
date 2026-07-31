@@ -291,9 +291,19 @@
     }
   }
 
+  function navigateToPath(path) {
+    history.pushState({}, "", path);
+    page = pageFromPath();
+    syncRouteState();
+  }
+
   function openWebTerminal(sessionId, provider, model) {
     terminalTarget = { id: sessionId, provider, model };
     navigateTo("terminal");
+  }
+
+  function openBehaviorTrace(sessionId, provider) {
+    navigateToPath("/behavior/traces/" + encodeURIComponent(provider) + "/" + encodeURIComponent(sessionId));
   }
 
   function filterByProvider(providerName) {
@@ -1041,7 +1051,7 @@
               </div>
               <div class="card-time">{relativeTime(s.modified)}</div>
               <div class="card-actions">
-                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button>
+                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button>
                 <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
                 {#if !s.isActive}
                   <button
@@ -1092,7 +1102,7 @@
           </div>
           <div class="card-time">{relativeTime(s.modified)}</div>
           <div class="card-actions">
-            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button>
+            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button>
             <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
             {#if !s.isActive}
               <button
