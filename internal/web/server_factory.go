@@ -60,6 +60,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				if _, _, err := s.collab.CreateTurn(durableTurn); err != nil {
 					fmt.Fprintf(os.Stderr, "collaboration turn projection failed: %v\n", err)
 				}
+				_, _, _ = s.collab.SetReaction(turn.MessageID, "agent-"+turn.Tool, "claimed")
 				return
 			}
 			if turn.Status != "running" && message.Role == "assistant" {
@@ -74,6 +75,13 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				})
 			}
 			_, _, _ = s.collab.UpdateTurn(durableTurn)
+			reactionKind := "completed"
+			if turn.Status == "failed" {
+				reactionKind = "failed"
+			} else if turn.Status == "cancelled" || turn.Status == "interrupted" {
+				reactionKind = "cancelled"
+			}
+			_, _, _ = s.collab.SetReaction(turn.MessageID, "agent-"+turn.Tool, reactionKind)
 		})
 	}
 	s.terminals.SetEventHandler(func(event terminal.AuditEvent) {

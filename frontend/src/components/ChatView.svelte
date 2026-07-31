@@ -316,6 +316,20 @@
     } catch { /* ignore */ }
   }
 
+  async function toggleReaction(message, kind = "like") {
+    if (!durableMode || !message?.id) return;
+    const mine = (message.reactions || []).some(reaction => reaction.actorId === "local-user" && reaction.kind === kind);
+    try {
+      const base = `/api/collaboration/messages/${encodeURIComponent(message.id)}/reactions`;
+      if (mine) {
+        await requestJSON(`${base}?kind=${encodeURIComponent(kind)}`, { method: "DELETE" }, "Could not remove reaction");
+      } else {
+        await requestJSON(base, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ kind }) }, "Could not add reaction");
+      }
+      activeChat = await fetchChat(activeChat.id);
+    } catch { /* keep the message view usable */ }
+  }
+
   async function sendMessage() {
     if (!messageInput.trim() || !activeChat || sending) return;
     const content = messageInput.trim();
@@ -580,6 +594,16 @@
                 {#each msg.context as ref (contextKey(ref))}<span>{ref.kind} · {ref.label}</span>{/each}
               </div>
             {/if}
+            {#if msg.reactions?.length}
+              <div class="chat-msg-reactions" aria-label="Message reactions">
+                {#each msg.reactions as reaction (reaction.actorId + reaction.kind)}
+                  <span class="chat-reaction" title={reaction.actorId}>{reaction.kind}</span>
+                {/each}
+              </div>
+            {/if}
+            {#if durableMode}
+              <button class="chat-reaction-add" onclick={() => toggleReaction(msg)} aria-label="React to message" title="React to message">+</button>
+            {/if}
             <div class="chat-msg-actions">
               <button class="chat-msg-reply" onclick={() => setReplyTo(msg)} aria-label="Reply to message" title="Reply to message">↩</button>
             </div>
@@ -820,6 +844,10 @@
   .chat-msg-role { font-size: .65rem; font-weight: 600; opacity: .7; margin-bottom: .2rem; text-transform: uppercase; letter-spacing: .3px; }
   .chat-msg-content { white-space: pre-wrap; word-break: break-word; }
   .chat-msg-thread-ref { font-size: .65rem; color: var(--text-muted); margin-bottom: .25rem; }
+  .chat-msg-reactions { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .3rem; }
+  .chat-reaction { border: 1px solid var(--border); border-radius: 999px; padding: .08rem .3rem; color: var(--text-muted); font-size: .62rem; }
+  .chat-reaction-add { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: .75rem; padding: 0; }
+  .chat-reaction-add:hover { color: var(--primary); }
   .chat-msg-actions { display: flex; justify-content: flex-end; margin-top: .25rem; }
   .chat-msg-reply { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .85rem; opacity: .7; }
   .chat-msg-reply:hover { color: var(--primary); opacity: 1; }

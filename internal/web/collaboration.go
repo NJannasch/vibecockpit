@@ -18,6 +18,7 @@ type collaborationConversationResponse struct {
 	Members      []collaboration.Membership `json:"members"`
 	Messages     []collaboration.Message    `json:"messages"`
 	Turns        []collaboration.Turn       `json:"turns"`
+	Threads      []collaboration.Thread     `json:"threads"`
 }
 
 func (s *server) collaborationReady(w http.ResponseWriter) bool {
@@ -137,8 +138,13 @@ func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *ht
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	threads, err := s.collab.ListThreads(id, localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns})
+	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads})
 }
 
 func (s *server) handleDeleteCollaborationConversation(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +159,39 @@ func (s *server) handleDeleteCollaborationConversation(w http.ResponseWriter, r 
 	_ = s.chatMgr.DeleteChat(id)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+}
+
+func (s *server) handleSetCollaborationReaction(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var req struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Kind) == "" {
+		jsonError(w, "reaction kind is required", http.StatusBadRequest)
+		return
+	}
+	reaction, event, err := s.collab.SetReaction(r.PathValue("messageId"), localActorID, req.Kind)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"reaction": reaction, "event": event})
+}
+
+func (s *server) handleRemoveCollaborationReaction(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	event, err := s.collab.RemoveReaction(r.PathValue("messageId"), localActorID, r.URL.Query().Get("kind"))
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusConflict)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "event": event})
 }
 
 func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Request) {

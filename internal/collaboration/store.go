@@ -55,6 +55,23 @@ type Conversation struct {
 	MessageCount int    `json:"messageCount"`
 }
 
+type Thread struct {
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	RootMessageID  string `json:"rootMessageId"`
+	State          string `json:"state"`
+	ReplyCount     int    `json:"replyCount"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+}
+
+type Reaction struct {
+	MessageID string `json:"messageId"`
+	ActorID   string `json:"actorId"`
+	Kind      string `json:"kind"`
+	CreatedAt string `json:"createdAt"`
+}
+
 type Membership struct {
 	ConversationID string `json:"conversationId"`
 	ActorID        string `json:"actorId"`
@@ -81,6 +98,7 @@ type Message struct {
 	AgentTurnID    string       `json:"agentTurnId,omitempty"`
 	CreatedAt      string       `json:"createdAt"`
 	Context        []ContextRef `json:"context,omitempty"`
+	Reactions      []Reaction   `json:"reactions,omitempty"`
 }
 
 type Turn struct {
@@ -182,12 +200,15 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS memberships (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), role TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS context_refs (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, entity_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, route TEXT NOT NULL DEFAULT '', snapshot TEXT NOT NULL DEFAULT '', PRIMARY KEY (message_id, ordinal))`,
+		`CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, root_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, state TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(conversation_id, root_message_id))`,
+		`CREATE TABLE IF NOT EXISTS reactions (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), kind TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, actor_id, kind))`,
 		`CREATE TABLE IF NOT EXISTS agent_turns (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id), agent_id TEXT NOT NULL REFERENCES actors(id), provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT '', completed_at TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS idempotency (scope TEXT NOT NULL, key TEXT NOT NULL, event_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (scope, key))`,
 		`CREATE INDEX IF NOT EXISTS idx_memberships_actor ON memberships(actor_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_turns_state ON agent_turns(status, conversation_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_threads_conversation ON threads(conversation_id, updated_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_conversation ON events(conversation_id, sequence)`,
 		`CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(message_id UNINDEXED, conversation_id UNINDEXED, content)`,
 	}
@@ -412,6 +433,16 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 		return message, Event{}, err
 	}
 	defer tx.Rollback()
+	if message.ThreadID != "" {
+		rootID := message.ReplyToID
+		if rootID == "" {
+			rootID = message.ThreadID
+		}
+		var rootConversation string
+		if err := tx.QueryRow(`SELECT conversation_id FROM messages WHERE id = ?`, rootID).Scan(&rootConversation); err != nil || rootConversation != message.ConversationID {
+			return message, Event{}, fmt.Errorf("thread root is not in conversation")
+		}
+	}
 	if _, err := tx.Exec(`INSERT INTO messages(id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, message.ID, message.ConversationID, message.ThreadID, message.ReplyToID, message.ActorID, message.ActorKind, message.Content, message.Status, message.AgentTurnID, message.CreatedAt); err != nil {
 		return message, Event{}, err
 	}
@@ -425,6 +456,23 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 	}
 	if _, err := tx.Exec(`INSERT INTO message_fts(message_id, conversation_id, content) VALUES (?, ?, ?)`, message.ID, message.ConversationID, message.Content); err != nil {
 		return message, Event{}, err
+	}
+	if message.ThreadID != "" {
+		rootID := message.ReplyToID
+		if rootID == "" {
+			rootID = message.ThreadID
+		}
+		result, err := tx.Exec(`INSERT OR IGNORE INTO threads(id, conversation_id, root_message_id, state, created_at, updated_at) VALUES (?, ?, ?, 'open', ?, ?)`, message.ThreadID, message.ConversationID, rootID, message.CreatedAt, message.CreatedAt)
+		if err != nil {
+			return message, Event{}, err
+		}
+		if n, _ := result.RowsAffected(); n > 0 {
+			if _, err := appendEventTx(tx, "thread.created", message.ConversationID, message.ThreadID, message.ActorID, map[string]string{"threadId": message.ThreadID, "rootMessageId": rootID}); err != nil {
+				return message, Event{}, err
+			}
+		} else if _, err := tx.Exec(`UPDATE threads SET updated_at = ? WHERE id = ?`, message.CreatedAt, message.ThreadID); err != nil {
+			return message, Event{}, err
+		}
 	}
 	event, err := appendEventTx(tx, "message.created", message.ConversationID, message.ThreadID, message.ActorID, message)
 	if err != nil {
@@ -469,6 +517,10 @@ func (s *Store) ListMessages(conversationID, actorID string, limit int) ([]Messa
 	rows.Close()
 	for i := range result {
 		result[i].Context, err = s.loadContext(result[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		result[i].Reactions, err = s.loadReactions(result[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -562,6 +614,102 @@ func (s *Store) loadContext(messageID string) ([]ContextRef, error) {
 		result = append(result, ref)
 	}
 	return result, rows.Err()
+}
+
+func (s *Store) loadReactions(messageID string) ([]Reaction, error) {
+	rows, err := s.db.Query(`SELECT message_id, actor_id, kind, created_at FROM reactions WHERE message_id = ? ORDER BY created_at, actor_id, kind`, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Reaction
+	for rows.Next() {
+		var reaction Reaction
+		if err := rows.Scan(&reaction.MessageID, &reaction.ActorID, &reaction.Kind, &reaction.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, reaction)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) ListThreads(conversationID, actorID string) ([]Thread, error) {
+	var allowed int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&allowed); err != nil {
+		return nil, err
+	}
+	if allowed == 0 {
+		return nil, fmt.Errorf("conversation access denied")
+	}
+	rows, err := s.db.Query(`SELECT t.id, t.conversation_id, t.root_message_id, t.state, COUNT(m.id), t.created_at, t.updated_at FROM threads t LEFT JOIN messages m ON m.thread_id = t.id WHERE t.conversation_id = ? GROUP BY t.id, t.conversation_id, t.root_message_id, t.state, t.created_at, t.updated_at ORDER BY t.updated_at, t.id`, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Thread
+	for rows.Next() {
+		var thread Thread
+		if err := rows.Scan(&thread.ID, &thread.ConversationID, &thread.RootMessageID, &thread.State, &thread.ReplyCount, &thread.CreatedAt, &thread.UpdatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, thread)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) SetReaction(messageID, actorID, kind string) (Reaction, Event, error) {
+	if strings.TrimSpace(kind) == "" {
+		return Reaction{}, Event{}, errors.New("reaction kind is required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Reaction{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var conversationID string
+	if err := tx.QueryRow(`SELECT conversation_id FROM messages WHERE id = ?`, messageID).Scan(&conversationID); err != nil {
+		return Reaction{}, Event{}, err
+	}
+	var allowed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&allowed); err != nil || allowed == 0 {
+		return Reaction{}, Event{}, fmt.Errorf("conversation access denied")
+	}
+	created := now()
+	if _, err := tx.Exec(`INSERT INTO reactions(message_id, actor_id, kind, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(message_id, actor_id, kind) DO UPDATE SET created_at = excluded.created_at`, messageID, actorID, kind, created); err != nil {
+		return Reaction{}, Event{}, err
+	}
+	reaction := Reaction{MessageID: messageID, ActorID: actorID, Kind: kind, CreatedAt: created}
+	event, err := appendEventTx(tx, "reaction.set", conversationID, "", actorID, reaction)
+	if err != nil {
+		return Reaction{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Reaction{}, Event{}, err
+	}
+	return reaction, event, nil
+}
+
+func (s *Store) RemoveReaction(messageID, actorID, kind string) (Event, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Event{}, err
+	}
+	defer tx.Rollback()
+	var conversationID string
+	if err := tx.QueryRow(`SELECT conversation_id FROM messages WHERE id = ?`, messageID).Scan(&conversationID); err != nil {
+		return Event{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM reactions WHERE message_id = ? AND actor_id = ? AND kind = ?`, messageID, actorID, kind); err != nil {
+		return Event{}, err
+	}
+	event, err := appendEventTx(tx, "reaction.removed", conversationID, "", actorID, Reaction{MessageID: messageID, ActorID: actorID, Kind: kind})
+	if err != nil {
+		return Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Event{}, err
+	}
+	return event, nil
 }
 
 func (s *Store) CreateTurn(turn Turn) (Turn, Event, error) {

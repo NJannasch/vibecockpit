@@ -111,3 +111,36 @@ func TestStoreRecoversInFlightTurns(t *testing.T) {
 		t.Fatalf("recovered turns=%+v err=%v", turns, err)
 	}
 }
+
+func TestStoreThreadsAndReactions(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Threads"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "reply", ThreadID: root.ID, ReplyToID: root.ID}); err != nil {
+		t.Fatal(err)
+	}
+	threads, err := s.ListThreads(c.ID, "local-user")
+	if err != nil || len(threads) != 1 || threads[0].RootMessageID != root.ID || threads[0].ReplyCount != 1 {
+		t.Fatalf("threads=%+v err=%v", threads, err)
+	}
+	if _, _, err := s.SetReaction(root.ID, "local-user", "like"); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := s.ListMessages(c.ID, "local-user", 20)
+	if err != nil || len(messages) != 2 || len(messages[0].Reactions) != 1 {
+		t.Fatalf("messages=%+v err=%v", messages, err)
+	}
+	if _, err := s.RemoveReaction(root.ID, "local-user", "like"); err != nil {
+		t.Fatal(err)
+	}
+}
