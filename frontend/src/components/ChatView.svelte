@@ -4,6 +4,10 @@
   import { requestJSON, JSON_HEADERS } from "../lib/api/request.js";
 
   let chats = $state([]);
+  let durableConversations = $state([]);
+  let collaborationProfiles = $state([]);
+  let durableConversationIDs = $state(new Set());
+  let durableMode = $state(false);
   let activeChat = $state(null);
   let sending = $state(false);
   let messageInput = $state("");
@@ -13,7 +17,7 @@
   let showFiles = $state(false);
   let viewingFile = $state(null);
   let showNewChat = $state(false);
-  let newChatForm = $state({ name: "", kind: "dm", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" });
+  let newChatForm = $state({ name: "", kind: "dm", tool: "claude", model: "", project: "", topic: "", mcpServers: "vibecockpit" });
   let linkedAgentTools = $state([]);
   let knownProjects = $state([]);
   let modelsByProvider = $state({});
@@ -32,6 +36,43 @@
     try {
       runnableTools = await requestJSON("/api/tools", {}, "Tool list is unavailable");
     } catch { /* ignored */ }
+  }
+
+  function isDurableChat(id) {
+    return durableConversationIDs.has(id);
+  }
+
+  function availableAgents() {
+    if (collaborationProfiles.length) {
+      return collaborationProfiles.filter(p => p.available !== false).map(p => ({ id: p.id, name: p.id, installed: p.available !== false }));
+    }
+    return runnableTools.filter(t => t.installed).map(t => ({ id: t.id, name: t.name, installed: true }));
+  }
+
+  function normalizeDurable(data) {
+    const conversation = data.conversation || {};
+    const turns = data.turns || [];
+    const turnByMessage = new Map(turns.map(turn => [turn.messageId, turn]));
+    const turnByID = new Map(turns.map(turn => [turn.id, turn]));
+    const agentTools = [...new Set((data.members || []).filter(member => member.actorId?.startsWith("agent-")).map(member => member.actorId.slice(6)))];
+    const messages = (data.messages || []).map(message => {
+      const turn = turnByID.get(message.agentTurnId) || turnByMessage.get(message.id);
+      const isAgent = message.actorKind === "agent";
+      return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "" };
+    });
+    return { ...conversation, source: "collaboration", messages, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
+  }
+
+  async function loadDurable() {
+    try {
+      collaborationProfiles = await requestJSON("/api/collaboration/profiles", {}, "Agent profiles are unavailable");
+      durableConversations = await requestJSON("/api/collaboration/conversations", {}, "Conversation list is unavailable");
+      durableConversationIDs = new Set(durableConversations.map(c => c.id));
+    } catch {
+      collaborationProfiles = [];
+      durableConversations = [];
+      durableConversationIDs = new Set();
+    }
   }
 
   async function loadSessionData() {
@@ -122,17 +163,33 @@
 
   async function loadChats() {
     try {
-      chats = await requestJSON("/api/chats", {}, "Chat list is unavailable");
+      const legacyChats = await requestJSON("/api/chats", {}, "Chat list is unavailable");
+      await loadDurable();
+      const durableChats = durableConversations.map(c => ({ ...c, source: "collaboration", messages: [], agentTools: [] }));
+      chats = [...durableChats, ...legacyChats.filter(c => !isDurableChat(c.id))];
     } catch { /* ignore */ }
+  }
+
+  async function fetchChat(id) {
+    if (isDurableChat(id)) {
+      const data = await requestJSON(`/api/collaboration/conversations/${encodeURIComponent(id)}`, {}, "Conversation is unavailable");
+      return normalizeDurable(data);
+    }
+    return requestJSON(`/api/chats/${encodeURIComponent(id)}`, {}, "Chat is unavailable");
   }
 
   async function selectChat(id) {
     stopTurnWatch();
     try {
-      activeChat = await requestJSON(`/api/chats/${encodeURIComponent(id)}`, {}, "Chat is unavailable");
+      durableMode = isDurableChat(id);
+      activeChat = await fetchChat(id);
     } catch { /* ignore */ }
     viewingFile = null;
-    loadFiles(id);
+    if (durableMode) {
+      chatFiles = [];
+    } else {
+      loadFiles(id);
+    }
     if (hasActiveTurns(activeChat)) watchTurns(id);
     scrollToBottom();
   }
@@ -152,7 +209,7 @@
     stopTurnWatch();
     turnPollTimer = setInterval(async () => {
       try {
-        const latest = await requestJSON("/api/chats/" + encodeURIComponent(id), {}, "Chat is unavailable");
+        const latest = await fetchChat(id);
         if (activeChat?.id === id) {
           activeChat = latest;
           scrollToBottom();
@@ -173,6 +230,7 @@
   }
 
   async function loadFiles(id) {
+    if (isDurableChat(id)) { chatFiles = []; return; }
     try {
       chatFiles = await requestJSON(`/api/chats/${encodeURIComponent(id)}/files`, {}, "Chat files are unavailable");
     } catch { chatFiles = []; }
@@ -197,15 +255,17 @@
       const body = {
         name: newChatForm.name,
         kind: newChatForm.kind,
+        topic: newChatForm.topic,
         tool: newChatForm.tool,
         model: newChatForm.model,
         project: newChatForm.project,
         mcpServers: newChatForm.mcpServers.split(',').map(s => s.trim()).filter(Boolean),
-        agentTools: linkedAgentTools.length ? linkedAgentTools : [newChatForm.tool],
+        agentIds: linkedAgentTools.length ? linkedAgentTools : [newChatForm.tool],
       };
-      const c = await requestJSON("/api/chats", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Could not create chat");
+      const created = await requestJSON("/api/collaboration/conversations", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Could not create conversation");
+      const c = created.conversation || created;
       showNewChat = false;
-      newChatForm = { name: "", kind: "dm", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" };
+      newChatForm = { name: "", kind: "dm", tool: "claude", model: "", project: "", topic: "", mcpServers: "vibecockpit" };
       linkedAgentTools = [];
       await loadChats();
       await selectChat(c.id);
@@ -214,7 +274,8 @@
 
   async function deleteChat(id) {
     try {
-      await requestJSON(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" }, "Could not delete chat");
+      const endpoint = isDurableChat(id) ? `/api/collaboration/conversations/${encodeURIComponent(id)}` : `/api/chats/${encodeURIComponent(id)}`;
+      await requestJSON(endpoint, { method: "DELETE" }, "Could not delete conversation");
       if (activeChat?.id === id) activeChat = null;
       await loadChats();
     } catch { /* ignore */ }
@@ -235,10 +296,15 @@
       const body = { content };
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
-      if (context.length) body.context = context;
-      const result = await requestJSON("/api/chats/" + encodeURIComponent(activeChat.id) + "/message", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
-      const queued = result.message || result;
-      activeChat.messages = activeChat.messages.map((m, index) => index === activeChat.messages.length - 1 ? queued : m);
+      if (context.length) body.context = durableMode ? context.map(ref => ({ ...ref, entityId: ref.entityId || ref.id })) : context;
+      const endpoint = durableMode ? `/api/collaboration/conversations/${encodeURIComponent(activeChat.id)}/messages` : `/api/chats/${encodeURIComponent(activeChat.id)}/message`;
+      const result = await requestJSON(endpoint, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
+      if (durableMode) {
+        activeChat = await fetchChat(activeChat.id);
+      } else {
+        const queued = result.message || result;
+        activeChat.messages = activeChat.messages.map((m, index) => index === activeChat.messages.length - 1 ? queued : m);
+      }
       if (result.turn) watchTurns(activeChat.id);
       attachedContext = [];
     } catch (e) {
@@ -246,7 +312,7 @@
     }
     sending = false;
     scrollToBottom();
-    if (activeChat) loadFiles(activeChat.id);
+    if (activeChat && !durableMode) loadFiles(activeChat.id);
   }
 
   function scrollToBottom() {
@@ -300,7 +366,7 @@
         onclick={() => selectChat(c.id)}
       >
         <div class="chat-item-name">{c.name}</div>
-        <div class="chat-item-meta">{c.kind || "dm"} · {c.agentTools?.length || 1} agent{(c.agentTools?.length || 1) !== 1 ? "s" : ""} · {c.messages?.length || 0} msgs</div>
+        <div class="chat-item-meta">{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {c.agentTools?.length || 1} agent{(c.agentTools?.length || 1) !== 1 ? "s" : ""}{c.messages?.length ? ` · ${c.messages.length} msgs` : ""}</div>
       </button>
     {/each}
   </div>
@@ -314,6 +380,10 @@
           <input id="chat-name" type="text" bind:value={newChatForm.name} placeholder="e.g. Project planning" />
         </div>
         <div class="chat-form-field">
+          <label for="chat-topic">Topic (optional)</label>
+          <input id="chat-topic" type="text" bind:value={newChatForm.topic} placeholder="e.g. Release readiness" />
+        </div>
+        <div class="chat-form-field">
           <label for="chat-kind">Conversation type</label>
           <select id="chat-kind" bind:value={newChatForm.kind}>
             <option value="dm">Direct chat</option>
@@ -325,10 +395,10 @@
           <div class="chat-form-field">
             <label for="chat-tool">Tool</label>
             <select id="chat-tool" bind:value={newChatForm.tool} onchange={() => { newChatForm.model = ''; }}>
-              {#each runnableTools.filter(t => t.installed) as t (t.id)}
+              {#each availableAgents() as t (t.id)}
                 <option value={t.id}>{t.name}</option>
               {/each}
-              {#if !runnableTools.length}
+              {#if !availableAgents().length}
                 <option value="claude">Claude</option>
               {/if}
             </select>
@@ -346,13 +416,13 @@
         <div class="chat-form-field">
           <span class="chat-form-label">Linked agents</span>
           <div class="chat-agent-options">
-            {#each runnableTools.filter(t => t.installed) as t (t.id)}
+            {#each availableAgents() as t (t.id)}
               <label class="chat-agent-option">
                 <input type="checkbox" checked={linkedAgentTools.includes(t.id)} onchange={() => { linkedAgentTools = linkedAgentTools.includes(t.id) ? linkedAgentTools.filter(id => id !== t.id) : [...linkedAgentTools, t.id]; }} />
                 <span>{t.name}</span>
               </label>
             {/each}
-            {#if !runnableTools.filter(t => t.installed).length}
+            {#if !availableAgents().length}
               <span class="chat-form-hint">No installed harness tools detected yet.</span>
             {/if}
           </div>
@@ -381,6 +451,7 @@
       <div class="chat-header">
         <div>
           <span class="chat-header-name">{activeChat.name}</span>
+          {#if durableMode}<span class="chat-durable-badge">Durable</span>{/if}
           <span class="chat-header-meta">{activeChat.kind || "dm"}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
         </div>
         <div class="chat-header-actions">
@@ -589,6 +660,7 @@
     padding: .6rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface);
   }
   .chat-header-name { font-weight: 600; font-size: .9rem; }
+  .chat-durable-badge { display: inline-flex; margin-left: .35rem; padding: .12rem .35rem; border: 1px solid var(--primary); border-radius: 999px; color: var(--primary); font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; vertical-align: middle; }
   .chat-header-meta { font-size: .75rem; color: var(--text-muted); margin-left: .5rem; }
   .chat-header-actions { display: flex; align-items: center; gap: .4rem; }
   .chat-files-toggle {

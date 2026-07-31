@@ -24,6 +24,7 @@ import (
 	"vibecockpit/internal/behavior"
 	"vibecockpit/internal/board"
 	"vibecockpit/internal/chat"
+	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/config"
 	"vibecockpit/internal/costs"
 	"vibecockpit/internal/harness"
@@ -61,6 +62,7 @@ type server struct {
 	behavior       *behavior.Service
 	scheduler      *scheduler.Scheduler
 	chatMgr        *chat.Manager
+	collab         *collaboration.Store
 	ghSync         *harness.GitHubSync
 	dispatcher     *harness.Dispatcher
 	webhooks       *harness.WebhookReceiver
@@ -110,6 +112,11 @@ func (s *server) Close() error {
 		}
 		if s.memIndex != nil {
 			if err := s.memIndex.Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if s.collab != nil {
+			if err := s.collab.Close(); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}

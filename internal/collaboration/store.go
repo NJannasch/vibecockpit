@@ -1,0 +1,662 @@
+package collaboration
+
+// Package collaboration is the durable local collaboration layer. It keeps
+// the event log and the read projections in one SQLite transaction so the UI
+// can recover conversations and turn state after a restart.
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const schemaVersion = 1
+
+type Actor struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Provider  string `json:"provider,omitempty"`
+	Model     string `json:"model,omitempty"`
+	CreatedAt string `json:"createdAt"`
+}
+
+type AgentProfile struct {
+	ID           string   `json:"id"`
+	ActorID      string   `json:"actorId"`
+	Provider     string   `json:"provider"`
+	Model        string   `json:"model,omitempty"`
+	Role         string   `json:"role,omitempty"`
+	Available    bool     `json:"available"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	CreatedAt    string   `json:"createdAt"`
+}
+
+type Conversation struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Topic     string `json:"topic,omitempty"`
+	Project   string `json:"project,omitempty"`
+	Host      string `json:"host,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+type Membership struct {
+	ConversationID string `json:"conversationId"`
+	ActorID        string `json:"actorId"`
+	Role           string `json:"role"`
+}
+
+type ContextRef struct {
+	Kind     string `json:"kind"`
+	EntityID string `json:"entityId,omitempty"`
+	Label    string `json:"label"`
+	Route    string `json:"route,omitempty"`
+	Snapshot string `json:"snapshot,omitempty"`
+}
+
+type Message struct {
+	ID             string       `json:"id"`
+	ConversationID string       `json:"conversationId"`
+	ThreadID       string       `json:"threadId,omitempty"`
+	ReplyToID      string       `json:"replyToId,omitempty"`
+	ActorID        string       `json:"actorId"`
+	ActorKind      string       `json:"actorKind"`
+	Content        string       `json:"content"`
+	Status         string       `json:"status"`
+	AgentTurnID    string       `json:"agentTurnId,omitempty"`
+	CreatedAt      string       `json:"createdAt"`
+	Context        []ContextRef `json:"context,omitempty"`
+}
+
+type Turn struct {
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	MessageID      string `json:"messageId"`
+	AgentID        string `json:"agentId"`
+	Provider       string `json:"provider"`
+	Model          string `json:"model,omitempty"`
+	Status         string `json:"status"`
+	Error          string `json:"error,omitempty"`
+	CreatedAt      string `json:"createdAt"`
+	StartedAt      string `json:"startedAt,omitempty"`
+	CompletedAt    string `json:"completedAt,omitempty"`
+}
+
+type Event struct {
+	Sequence       int64           `json:"sequence"`
+	ID             string          `json:"id"`
+	Kind           string          `json:"kind"`
+	Version        int             `json:"version"`
+	ConversationID string          `json:"conversationId,omitempty"`
+	ThreadID       string          `json:"threadId,omitempty"`
+	ActorID        string          `json:"actorId"`
+	CreatedAt      string          `json:"createdAt"`
+	Payload        json.RawMessage `json:"payload"`
+}
+
+type Store struct {
+	db   *sql.DB
+	path string
+}
+
+func DefaultPath() (string, error) {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "vibecockpit", "collaboration.db"), nil
+}
+
+func Open(path string) (*Store, error) {
+	if path == "" {
+		var err error
+		path, err = DefaultPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	s := &Store{db: db, path: path}
+	for _, pragma := range []string{"PRAGMA busy_timeout = 5000", "PRAGMA foreign_keys = ON", "PRAGMA journal_mode = WAL"} {
+		if _, err := db.Exec(pragma); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.EnsureActor(Actor{ID: "local-user", Kind: "human", Name: "You"}); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Path() string { return s.path }
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	statements := []string{
+		`CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS actors (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS agent_profiles (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES actors(id), provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', available INTEGER NOT NULL DEFAULT 0, capabilities_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '', dm_key TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS memberships (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), role TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
+		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS context_refs (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, entity_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, route TEXT NOT NULL DEFAULT '', snapshot TEXT NOT NULL DEFAULT '', PRIMARY KEY (message_id, ordinal))`,
+		`CREATE TABLE IF NOT EXISTS agent_turns (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id), agent_id TEXT NOT NULL REFERENCES actors(id), provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT '', completed_at TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS idempotency (scope TEXT NOT NULL, key TEXT NOT NULL, event_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (scope, key))`,
+		`CREATE INDEX IF NOT EXISTS idx_memberships_actor ON memberships(actor_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at, id)`,
+		`CREATE INDEX IF NOT EXISTS idx_turns_state ON agent_turns(status, conversation_id, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_events_conversation ON events(conversation_id, sequence)`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(message_id UNINDEXED, conversation_id UNINDEXED, content)`,
+	}
+	for _, statement := range statements {
+		if _, err := s.db.Exec(statement); err != nil {
+			return fmt.Errorf("collaboration migration: %w", err)
+		}
+	}
+	_, err := s.db.Exec(`INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, schemaVersion)
+	return err
+}
+
+func (s *Store) EnsureActor(actor Actor) error {
+	if actor.ID == "" {
+		return errors.New("actor id is required")
+	}
+	if actor.Kind == "" {
+		actor.Kind = "system"
+	}
+	if actor.Name == "" {
+		actor.Name = actor.ID
+	}
+	if actor.CreatedAt == "" {
+		actor.CreatedAt = now()
+	}
+	_, err := s.db.Exec(`INSERT INTO actors(id, kind, name, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, name=excluded.name, provider=excluded.provider, model=excluded.model`, actor.ID, actor.Kind, actor.Name, actor.Provider, actor.Model, actor.CreatedAt)
+	return err
+}
+
+func (s *Store) UpsertAgentProfile(profile AgentProfile) error {
+	if profile.ID == "" || profile.Provider == "" {
+		return errors.New("agent profile id and provider are required")
+	}
+	if profile.ActorID == "" {
+		profile.ActorID = "agent-" + profile.ID
+	}
+	if profile.CreatedAt == "" {
+		profile.CreatedAt = now()
+	}
+	if err := s.EnsureActor(Actor{ID: profile.ActorID, Kind: "agent", Name: profile.ID, Provider: profile.Provider, Model: profile.Model}); err != nil {
+		return err
+	}
+	caps, _ := json.Marshal(profile.Capabilities)
+	_, err := s.db.Exec(`INSERT INTO agent_profiles(id, actor_id, provider, model, role, available, capabilities_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET actor_id=excluded.actor_id, provider=excluded.provider, model=excluded.model, role=excluded.role, available=excluded.available, capabilities_json=excluded.capabilities_json`, profile.ID, profile.ActorID, profile.Provider, profile.Model, profile.Role, boolInt(profile.Available), string(caps), profile.CreatedAt)
+	return err
+}
+
+func (s *Store) ListAgentProfiles() ([]AgentProfile, error) {
+	rows, err := s.db.Query(`SELECT id, actor_id, provider, model, role, available, capabilities_json, created_at FROM agent_profiles ORDER BY provider, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []AgentProfile
+	for rows.Next() {
+		var p AgentProfile
+		var available int
+		var caps string
+		if err := rows.Scan(&p.ID, &p.ActorID, &p.Provider, &p.Model, &p.Role, &available, &caps, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		p.Available = available != 0
+		_ = json.Unmarshal([]byte(caps), &p.Capabilities)
+		result = append(result, p)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) CreateConversation(c Conversation, members []Membership) (Conversation, Event, error) {
+	if c.ID == "" {
+		c.ID = newID("conv")
+	}
+	if c.Kind == "" {
+		c.Kind = "channel"
+	}
+	if c.Name == "" {
+		c.Name = "Conversation"
+	}
+	if c.CreatedAt == "" {
+		c.CreatedAt = now()
+	}
+	if c.UpdatedAt == "" {
+		c.UpdatedAt = c.CreatedAt
+	}
+	if c.Kind == "dm" {
+		ids := make([]string, 0, len(members))
+		for _, member := range members {
+			ids = append(ids, member.ActorID)
+		}
+		sort.Strings(ids)
+		cKey := strings.Join(ids, ",")
+		if cKey == "" {
+			return c, Event{}, errors.New("a DM needs at least one member")
+		}
+		cKey = "dm:" + cKey
+		cKeyValue := cKey
+		var existing Conversation
+		row := s.db.QueryRow(`SELECT id, kind, name, topic, project, host, created_at, updated_at FROM conversations WHERE dm_key = ?`, cKeyValue)
+		if err := scanConversation(row, &existing); err == nil {
+			return existing, Event{}, nil
+		}
+		cKey = cKeyValue
+		return s.createConversation(c, members, &cKey)
+	}
+	return s.createConversation(c, members, nil)
+}
+
+func (s *Store) createConversation(c Conversation, members []Membership, dmKey *string) (Conversation, Event, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return c, Event{}, err
+	}
+	defer tx.Rollback()
+	var key any
+	if dmKey != nil {
+		key = *dmKey
+	}
+	if _, err := tx.Exec(`INSERT INTO conversations(id, kind, name, topic, project, host, dm_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.Kind, c.Name, c.Topic, c.Project, c.Host, key, c.CreatedAt, c.UpdatedAt); err != nil {
+		return c, Event{}, err
+	}
+	for _, member := range members {
+		if member.Role == "" {
+			member.Role = "member"
+		}
+		if _, err := tx.Exec(`INSERT INTO memberships(conversation_id, actor_id, role) VALUES (?, ?, ?)`, c.ID, member.ActorID, member.Role); err != nil {
+			return c, Event{}, err
+		}
+	}
+	event, err := appendEventTx(tx, "conversation.created", c.ID, "", "local-user", map[string]any{"conversation": c, "members": members})
+	if err != nil {
+		return c, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return c, Event{}, err
+	}
+	return c, event, nil
+}
+
+func (s *Store) ListConversations(actorID string) ([]Conversation, error) {
+	rows, err := s.db.Query(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at FROM conversations c JOIN memberships m ON m.conversation_id = c.id WHERE m.actor_id = ? ORDER BY c.updated_at DESC`, actorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Conversation
+	for rows.Next() {
+		var c Conversation
+		if err := scanConversation(rows, &c); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+// HasConversation is used by the event bridge to ignore legacy chats that do
+// not have a durable collaboration projection yet.
+func (s *Store) HasConversation(id string) bool {
+	if s == nil || id == "" {
+		return false
+	}
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM conversations WHERE id = ?`, id).Scan(&one) == nil
+}
+
+func (s *Store) GetConversation(id, actorID string) (Conversation, []Membership, error) {
+	var c Conversation
+	row := s.db.QueryRow(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at FROM conversations c JOIN memberships own ON own.conversation_id = c.id AND own.actor_id = ? WHERE c.id = ?`, actorID, id)
+	if err := scanConversation(row, &c); err != nil {
+		return c, nil, err
+	}
+	rows, err := s.db.Query(`SELECT conversation_id, actor_id, role FROM memberships WHERE conversation_id = ? ORDER BY actor_id`, id)
+	if err != nil {
+		return c, nil, err
+	}
+	defer rows.Close()
+	var members []Membership
+	for rows.Next() {
+		var member Membership
+		if err := rows.Scan(&member.ConversationID, &member.ActorID, &member.Role); err != nil {
+			return c, nil, err
+		}
+		members = append(members, member)
+	}
+	return c, members, rows.Err()
+}
+
+func (s *Store) DeleteConversation(id, actorID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var role string
+	if err := tx.QueryRow(`SELECT role FROM memberships WHERE conversation_id = ? AND actor_id = ?`, id, actorID).Scan(&role); err != nil {
+		return err
+	}
+	if role != "owner" && role != "admin" {
+		return errors.New("conversation deletion requires owner access")
+	}
+	if _, err := appendEventTx(tx, "conversation.deleted", id, "", actorID, map[string]string{"conversationId": id}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM conversations WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) AddMessage(message Message) (Message, Event, error) {
+	if message.ID == "" {
+		message.ID = newID("msg")
+	}
+	if message.CreatedAt == "" {
+		message.CreatedAt = now()
+	}
+	if message.Status == "" {
+		message.Status = "sent"
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return message, Event{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO messages(id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, message.ID, message.ConversationID, message.ThreadID, message.ReplyToID, message.ActorID, message.ActorKind, message.Content, message.Status, message.AgentTurnID, message.CreatedAt); err != nil {
+		return message, Event{}, err
+	}
+	for i, ref := range message.Context {
+		if len(ref.Snapshot) > 4096 {
+			ref.Snapshot = ref.Snapshot[:4096] + "..."
+		}
+		if _, err := tx.Exec(`INSERT INTO context_refs(message_id, ordinal, kind, entity_id, label, route, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)`, message.ID, i, ref.Kind, ref.EntityID, ref.Label, ref.Route, ref.Snapshot); err != nil {
+			return message, Event{}, err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO message_fts(message_id, conversation_id, content) VALUES (?, ?, ?)`, message.ID, message.ConversationID, message.Content); err != nil {
+		return message, Event{}, err
+	}
+	event, err := appendEventTx(tx, "message.created", message.ConversationID, message.ThreadID, message.ActorID, message)
+	if err != nil {
+		return message, Event{}, err
+	}
+	if _, err := tx.Exec(`UPDATE conversations SET updated_at = ? WHERE id = ?`, message.CreatedAt, message.ConversationID); err != nil {
+		return message, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return message, Event{}, err
+	}
+	return message, event, nil
+}
+
+func (s *Store) ListMessages(conversationID, actorID string, limit int) ([]Message, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var allowed int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&allowed); err != nil {
+		return nil, err
+	}
+	if allowed == 0 {
+		return nil, fmt.Errorf("conversation access denied")
+	}
+	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, conversationID, limit)
+	if err != nil {
+		return nil, err
+	}
+	var result []Message
+	for rows.Next() {
+		var message Message
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, message)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for i := range result {
+		result[i].Context, err = s.loadContext(result[i].ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for i, j := 0, len(result)-1; i < j; i, j = i+1, j-1 {
+		result[i], result[j] = result[j], result[i]
+	}
+	return result, nil
+}
+
+func (s *Store) ListTurns(conversationID, actorID string) ([]Turn, error) {
+	var allowed int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&allowed); err != nil {
+		return nil, err
+	}
+	if allowed == 0 {
+		return nil, fmt.Errorf("conversation access denied")
+	}
+	rows, err := s.db.Query(`SELECT id, conversation_id, message_id, agent_id, provider, model, status, error, created_at, started_at, completed_at FROM agent_turns WHERE conversation_id = ? ORDER BY created_at, id`, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Turn
+	for rows.Next() {
+		var turn Turn
+		if err := rows.Scan(&turn.ID, &turn.ConversationID, &turn.MessageID, &turn.AgentID, &turn.Provider, &turn.Model, &turn.Status, &turn.Error, &turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, turn)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) loadContext(messageID string) ([]ContextRef, error) {
+	rows, err := s.db.Query(`SELECT kind, entity_id, label, route, snapshot FROM context_refs WHERE message_id = ? ORDER BY ordinal`, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []ContextRef
+	for rows.Next() {
+		var ref ContextRef
+		if err := rows.Scan(&ref.Kind, &ref.EntityID, &ref.Label, &ref.Route, &ref.Snapshot); err != nil {
+			return nil, err
+		}
+		result = append(result, ref)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) CreateTurn(turn Turn) (Turn, Event, error) {
+	if turn.ID == "" {
+		turn.ID = newID("turn")
+	}
+	if turn.CreatedAt == "" {
+		turn.CreatedAt = now()
+	}
+	if turn.Status == "" {
+		turn.Status = "queued"
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return turn, Event{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO agent_turns(id, conversation_id, message_id, agent_id, provider, model, status, error, created_at, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, turn.ID, turn.ConversationID, turn.MessageID, turn.AgentID, turn.Provider, turn.Model, turn.Status, turn.Error, turn.CreatedAt, turn.StartedAt, turn.CompletedAt); err != nil {
+		return turn, Event{}, err
+	}
+	event, err := appendEventTx(tx, "agent_turn.queued", turn.ConversationID, "", turn.AgentID, turn)
+	if err != nil {
+		return turn, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return turn, Event{}, err
+	}
+	return turn, event, nil
+}
+
+func (s *Store) UpdateTurn(turn Turn) (Turn, Event, error) {
+	if turn.ID == "" {
+		return turn, Event{}, errors.New("turn id is required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return turn, Event{}, err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE agent_turns SET status = ?, error = ?, started_at = ?, completed_at = ? WHERE id = ?`, turn.Status, turn.Error, turn.StartedAt, turn.CompletedAt, turn.ID)
+	if err != nil {
+		return turn, Event{}, err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return turn, Event{}, sql.ErrNoRows
+	}
+	event, err := appendEventTx(tx, "agent_turn."+turn.Status, turn.ConversationID, "", turn.AgentID, turn)
+	if err != nil {
+		return turn, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return turn, Event{}, err
+	}
+	return turn, event, nil
+}
+
+func (s *Store) Replay(after int64, conversationID, actorID string, limit int) ([]Event, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	query := `SELECT e.sequence, e.id, e.kind, e.version, e.conversation_id, e.thread_id, e.actor_id, e.created_at, e.payload_json FROM events e`
+	args := []any{after}
+	if conversationID != "" {
+		query += ` JOIN memberships m ON m.conversation_id = e.conversation_id AND m.actor_id = ? WHERE e.sequence > ? AND e.conversation_id = ?`
+		args = []any{actorID, after, conversationID}
+	} else {
+		query += ` WHERE e.sequence > ? AND (e.conversation_id = '' OR EXISTS (SELECT 1 FROM memberships m WHERE m.conversation_id = e.conversation_id AND m.actor_id = ?))`
+		args = []any{after, actorID}
+	}
+	query += ` ORDER BY e.sequence LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []Event
+	for rows.Next() {
+		var event Event
+		var payload string
+		if err := rows.Scan(&event.Sequence, &event.ID, &event.Kind, &event.Version, &event.ConversationID, &event.ThreadID, &event.ActorID, &event.CreatedAt, &payload); err != nil {
+			return nil, err
+		}
+		event.Payload = json.RawMessage(payload)
+		events = append(events, event)
+	}
+	return events, rows.Err()
+}
+
+func NewMessageID() string { return newID("msg") }
+
+func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
+	if strings.TrimSpace(query) == "" {
+		return []Message{}, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.db.Query(`SELECT m.id, m.conversation_id, m.thread_id, m.reply_to_id, m.actor_id, m.actor_kind, m.content, m.status, m.agent_turn_id, m.created_at FROM message_fts f JOIN messages m ON m.id = f.message_id JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE f.content MATCH ? ORDER BY m.created_at DESC LIMIT ?`, actorID, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Message
+	for rows.Next() {
+		var message Message
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, message)
+	}
+	return result, rows.Err()
+}
+
+func appendEventTx(tx *sql.Tx, kind, conversationID, threadID, actorID string, payload any) (Event, error) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return Event{}, err
+	}
+	event := Event{ID: newID("event"), Kind: kind, Version: 1, ConversationID: conversationID, ThreadID: threadID, ActorID: actorID, CreatedAt: now(), Payload: data}
+	result, err := tx.Exec(`INSERT INTO events(id, kind, version, conversation_id, thread_id, actor_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, event.ID, event.Kind, event.Version, event.ConversationID, event.ThreadID, event.ActorID, event.CreatedAt, string(event.Payload))
+	if err != nil {
+		return Event{}, err
+	}
+	event.Sequence, err = result.LastInsertId()
+	return event, err
+}
+
+func scanConversation(scanner interface{ Scan(...any) error }, c *Conversation) error {
+	return scanner.Scan(&c.ID, &c.Kind, &c.Name, &c.Topic, &c.Project, &c.Host, &c.CreatedAt, &c.UpdatedAt)
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+func newID(prefix string) string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
+	}
+	return prefix + "-" + hex.EncodeToString(b)
+}

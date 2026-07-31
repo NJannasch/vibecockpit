@@ -43,11 +43,16 @@ func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts
 	}
 	now := time.Now().UTC()
 	message := Message{
-		ID: messageID(), Role: "user", Content: strings.TrimSpace(opts.Content),
+		ID: opts.MessageID, Role: "user", Content: strings.TrimSpace(opts.Content),
 		Timestamp: now.Format(time.RFC3339), Tool: tool, Model: model,
 		AuthorID: "local-user", AuthorKind: "human", Status: "sent",
 		Context: append([]ContextRef(nil), opts.Context...),
 	}
+	if message.ID == "" {
+		message.ID = messageID()
+	}
+	message.ThreadID = opts.ThreadID
+	message.ReplyToID = opts.ReplyToID
 	turns := make([]Turn, 0, len(agentTools))
 	for _, agentTool := range agentTools {
 		if agentTool == "" {
@@ -76,6 +81,7 @@ func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts
 	}
 	m.mu.Unlock()
 	for _, turn := range turns {
+		m.notifyTurn(id, message, turn)
 		turnCtx, cancel := context.WithCancel(ctx)
 		m.registerTurn(turn.ID, cancel)
 		go m.executeTurn(turnCtx, id, turn, message, c)
@@ -155,40 +161,67 @@ func (m *Manager) chatDir(id string) string { return filepath.Join(m.chatsDir, i
 
 func (m *Manager) updateTurn(chatID, turnID string, update func(*Turn)) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	c, err := m.loadChat(chatID)
 	if err != nil {
+		m.mu.Unlock()
 		return
 	}
+	var updated Turn
+	var found bool
 	for i := range c.ActiveTurns {
 		if c.ActiveTurns[i].ID == turnID {
 			update(&c.ActiveTurns[i])
+			updated = c.ActiveTurns[i]
+			found = true
 			c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 			_ = m.saveChat(c)
-			return
+			break
 		}
+	}
+	observer := m.turnObserver
+	m.mu.Unlock()
+	if found && observer != nil {
+		observer(chatID, Message{ID: updated.MessageID, Role: "user", AuthorID: "local-user", AuthorKind: "human", Status: "sent"}, updated)
 	}
 }
 
 func (m *Manager) finishTurn(chatID, turnID string, message Message, status, turnError string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	c, err := m.loadChat(chatID)
 	if err != nil {
+		m.mu.Unlock()
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	var completed Turn
+	var found bool
 	for i := range c.ActiveTurns {
 		if c.ActiveTurns[i].ID == turnID {
 			c.ActiveTurns[i].Status = status
 			c.ActiveTurns[i].CompletedAt = now
 			c.ActiveTurns[i].Error = turnError
+			completed = c.ActiveTurns[i]
+			found = true
 			break
 		}
 	}
 	c.Messages = append(c.Messages, message)
 	c.UpdatedAt = now
 	_ = m.saveChat(c)
+	observer := m.turnObserver
+	m.mu.Unlock()
+	if found && observer != nil {
+		observer(chatID, message, completed)
+	}
+}
+
+func (m *Manager) notifyTurn(chatID string, message Message, turn Turn) {
+	m.mu.Lock()
+	observer := m.turnObserver
+	m.mu.Unlock()
+	if observer != nil {
+		observer(chatID, message, turn)
+	}
 }
 
 var idMu sync.Mutex

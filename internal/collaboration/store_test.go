@@ -1,0 +1,82 @@
+package collaboration
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+)
+
+func TestStorePersistsConversationMessagesEventsAndSearch(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.UpsertAgentProfile(AgentProfile{ID: "claude-reviewer", Provider: "claude", Model: "sonnet", Available: true}); err != nil {
+		t.Fatal(err)
+	}
+	c, created, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Incident room"}, []Membership{{ActorID: "local-user", Role: "owner"}, {ActorID: "agent-claude-reviewer", Role: "agent"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Sequence == 0 || created.Kind != "conversation.created" {
+		t.Fatalf("unexpected creation event: %+v", created)
+	}
+	message, event, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "Investigate the expired access key", Context: []ContextRef{{Kind: "inventory", EntityID: "current", Label: "Current inventory", Snapshot: "2 sensitive files"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Sequence <= created.Sequence || message.ID == "" {
+		t.Fatalf("message event did not advance sequence: %+v", event)
+	}
+	messages, err := s.ListMessages(c.ID, "local-user", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 || len(messages[0].Context) != 1 || messages[0].Context[0].Snapshot != "2 sensitive files" {
+		t.Fatalf("message projection lost context: %+v", messages)
+	}
+	hits, err := s.Search("local-user", "access", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].ID != message.ID {
+		t.Fatalf("unexpected search hits: %+v", hits)
+	}
+	events, err := s.Replay(0, c.ID, "local-user", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 || events[1].Kind != "message.created" {
+		t.Fatalf("unexpected replay: %+v", events)
+	}
+	if _, err := s.ListMessages(c.ID, "someone-else", 20); err == nil {
+		t.Fatal("expected membership check")
+	}
+}
+
+func TestStoreDeduplicatesDMByMembership(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.UpsertAgentProfile(AgentProfile{ID: "codex", Provider: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	members := []Membership{{ActorID: "local-user", Role: "owner"}, {ActorID: "agent-codex", Role: "agent"}}
+	first, _, err := s.CreateConversation(Conversation{Kind: "dm", Name: "Codex"}, members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, event, err := s.CreateConversation(Conversation{Kind: "dm", Name: "Codex again"}, []Membership{members[1], members[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != second.ID || event.Sequence != 0 {
+		t.Fatalf("DM was not reused: first=%+v second=%+v event=%+v", first, second, event)
+	}
+	if _, _, err := s.GetConversation(first.ID, "unknown"); err == nil || errors.Is(err, nil) {
+		t.Fatal("expected access denial for unknown actor")
+	}
+}

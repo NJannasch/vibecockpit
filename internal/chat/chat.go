@@ -26,6 +26,8 @@ type Message struct {
 	AuthorKind  string       `json:"authorKind,omitempty"`
 	Status      string       `json:"status,omitempty"`
 	AgentTurnID string       `json:"agentTurnId,omitempty"`
+	ThreadID    string       `json:"threadId,omitempty"`
+	ReplyToID   string       `json:"replyToId,omitempty"`
 	Context     []ContextRef `json:"context,omitempty"`
 }
 
@@ -75,6 +77,9 @@ type Chat struct {
 
 type SendOpts struct {
 	Content    string       `json:"content"`
+	ThreadID   string       `json:"threadId,omitempty"`
+	ReplyToID  string       `json:"replyToId,omitempty"`
+	MessageID  string       `json:"-"`
 	Tool       string       `json:"tool,omitempty"`
 	Model      string       `json:"model,omitempty"`
 	MCPServers []string     `json:"mcpServers,omitempty"`
@@ -83,11 +88,12 @@ type SendOpts struct {
 }
 
 type Manager struct {
-	mu          sync.Mutex
-	chatsDir    string
-	cfg         *config.Config
-	turnMu      sync.Mutex
-	turnCancels map[string]context.CancelFunc
+	mu           sync.Mutex
+	chatsDir     string
+	cfg          *config.Config
+	turnMu       sync.Mutex
+	turnCancels  map[string]context.CancelFunc
+	turnObserver func(string, Message, Turn)
 }
 
 func NewManager(cfg *config.Config) *Manager {
@@ -194,6 +200,46 @@ func (m *Manager) DeleteChat(id string) error {
 		return fmt.Errorf("chat %q not found", id)
 	}
 	return os.RemoveAll(chatDir)
+}
+
+// CreateChatWithID creates a legacy-compatible chat directory for a durable
+// collaboration conversation. Existing chats are returned unchanged.
+func (m *Manager) CreateChatWithID(id, name, tool, model, project string, mcpServers []string, kind string, agentTools []string) (*Chat, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, err := m.loadChat(id); err == nil {
+		return c, nil
+	}
+	if id == "" {
+		return nil, fmt.Errorf("chat id is required")
+	}
+	if tool == "" {
+		tool = "claude"
+	}
+	if kind == "" {
+		kind = "dm"
+	}
+	if len(agentTools) == 0 {
+		agentTools = []string{tool}
+	}
+	if mcpServers == nil {
+		mcpServers = []string{"vibecockpit"}
+	}
+	if err := os.MkdirAll(filepath.Join(m.chatsDir, id), 0755); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	c := &Chat{ID: id, Name: name, Tool: tool, Model: model, Project: project, MCPServers: mcpServers, Messages: []Message{}, Kind: kind, Participants: []Participant{{ID: "local-user", Name: "You", Kind: "human"}}, AgentTools: agentTools, CreatedAt: now, UpdatedAt: now}
+	if err := m.ensureMCP(filepath.Join(m.chatsDir, id), tool); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not write MCP config for chat: %v\n", err)
+	}
+	return c, m.saveChat(c)
+}
+
+func (m *Manager) SetTurnObserver(observer func(string, Message, Turn)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.turnObserver = observer
 }
 
 func (m *Manager) SendMessage(id string, opts SendOpts) (*Message, error) {

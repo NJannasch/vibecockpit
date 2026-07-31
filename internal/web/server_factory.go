@@ -2,15 +2,19 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
 
 	"time"
 	"vibecockpit/internal/audit"
 	"vibecockpit/internal/chat"
+	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/config"
 	"vibecockpit/internal/harness"
 	"vibecockpit/internal/provider"
+	"vibecockpit/internal/runner"
 	"vibecockpit/internal/scanner"
 	"vibecockpit/internal/scheduler"
 	"vibecockpit/internal/terminal"
@@ -28,6 +32,49 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 		}
 		return nil
 	}()}
+	if store, err := collaboration.Open(""); err == nil {
+		s.collab = store
+		for _, tool := range append(runner.SupportedTools(), "kimi") {
+			tc := runner.ToolConfigFor(tool)
+			_ = s.collab.UpsertAgentProfile(collaboration.AgentProfile{
+				ID: tool, ActorID: "agent-" + tool, Provider: tool,
+				Available: runner.ResolveBin(cfg, tool, tc.Bin) != "",
+			})
+		}
+	} else {
+		fmt.Fprintf(os.Stderr, "collaboration store disabled: %v\n", err)
+	}
+	if s.collab != nil {
+		s.chatMgr.SetTurnObserver(func(chatID string, message chat.Message, turn chat.Turn) {
+			if !s.collab.HasConversation(chatID) {
+				return
+			}
+			durableTurn := collaboration.Turn{
+				ID: turn.ID, ConversationID: chatID, MessageID: turn.MessageID,
+				AgentID: "agent-" + turn.Tool, Provider: turn.Tool, Model: turn.Model,
+				Status: turn.Status, Error: turn.Error, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+				StartedAt: turn.StartedAt, CompletedAt: turn.CompletedAt,
+			}
+			if turn.Status == "queued" {
+				if _, _, err := s.collab.CreateTurn(durableTurn); err != nil {
+					fmt.Fprintf(os.Stderr, "collaboration turn projection failed: %v\n", err)
+				}
+				return
+			}
+			if turn.Status != "running" && message.Role == "assistant" {
+				refs := make([]collaboration.ContextRef, 0, len(message.Context))
+				for _, ref := range message.Context {
+					refs = append(refs, collaboration.ContextRef{Kind: ref.Kind, EntityID: ref.ID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
+				}
+				_, _, _ = s.collab.AddMessage(collaboration.Message{
+					ID: message.ID, ConversationID: chatID, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID,
+					ActorID: "agent-" + turn.Tool, ActorKind: "agent", Content: message.Content,
+					Status: message.Status, AgentTurnID: turn.ID, CreatedAt: message.Timestamp, Context: refs,
+				})
+			}
+			_, _, _ = s.collab.UpdateTurn(durableTurn)
+		})
+	}
 	s.terminals.SetEventHandler(func(event terminal.AuditEvent) {
 		s.auditLog.Log("terminal."+event.Kind, map[string]any{"initiator": "web", "terminal": event.Info}, nil, 1)
 	})
