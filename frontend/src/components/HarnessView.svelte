@@ -6,6 +6,7 @@
    * are persisted to config.yaml by the backend.
    */
   import { onMount, onDestroy } from "svelte";
+  import { createPoller } from "../lib/polling.js";
   import {
     fetchHarnessStatus, fetchGitHubSync, syncGitHubNow, addGitHubRepo, removeGitHubRepo, updateGitHubRepo,
     fetchBoards, fetchWebhookConfigs, fetchWebhookDeliveries, fetchConfig,
@@ -20,7 +21,7 @@
   let webhookConfigs = $state([]);
   let deliveries = $state([]);
   let error = $state("");
-  let poll;
+  let poller;
 
   // dispatcher form (initialized once from the first status load)
   let dispMax = $state(null);
@@ -111,9 +112,9 @@
 
   onMount(() => {
     load();
-    poll = setInterval(load, 10000);
+    poller = createPoller(load, 10000);
   });
-  onDestroy(() => clearInterval(poll));
+  onDestroy(() => poller?.stop());
 
   async function doSaveDispatcher() {
     dispMsg = "";

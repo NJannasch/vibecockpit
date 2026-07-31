@@ -66,7 +66,7 @@ Acceptance criteria:
   agents, chat, scheduler, inventory, and configuration.
 - [ ] Use one request helper for JSON decoding, error messages, cancellation, and
   unavailable-feature responses.
-- [ ] Introduce a shared polling helper with cancellation, visibility awareness,
+- [x] Introduce a shared polling helper with cancellation, visibility awareness,
   request deduplication, and explicit refresh support.
 
 Suggested frontend shape:

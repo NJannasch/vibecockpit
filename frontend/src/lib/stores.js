@@ -1,6 +1,7 @@
 import { writable, derived } from "svelte/store";
 import { fetchSessions, fetchConfig } from "./api.js";
 import { parseQuery, fuzzyMatchMulti } from "./search.js";
+import { createPoller } from "./polling.js";
 
 // ─── Writable Stores ───
 
@@ -147,22 +148,20 @@ export async function loadConfig() {
 
 // ─── Auto-Refresh ───
 
-let refreshInterval = null;
+let refreshPoller = null;
 
 /**
  * Start auto-refreshing sessions every 30 seconds.
  */
 export function startAutoRefresh() {
   stopAutoRefresh();
-  refreshInterval = setInterval(loadSessions, 30000);
+  refreshPoller = createPoller(loadSessions, 30000);
 }
 
 /**
  * Stop auto-refresh.
  */
 export function stopAutoRefresh() {
-  if (refreshInterval) {
-    clearInterval(refreshInterval);
-    refreshInterval = null;
-  }
+  refreshPoller?.stop();
+  refreshPoller = null;
 }

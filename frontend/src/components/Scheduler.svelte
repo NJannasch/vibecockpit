@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { fetchJobs, createJob, updateJob, deleteJob, triggerJob, pauseJob, resumeJob, cancelJob, fetchBoards, fetchSessions } from "../lib/api.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
+  import { createPoller } from "../lib/polling.js";
 
   let jobs = $state([]);
   let boards = $state([]);
@@ -101,18 +102,18 @@
     try { boards = await fetchBoards(); } catch { boards = []; }
   }
 
-  let pollInterval;
+  let poller;
 
   onMount(() => {
     load();
     loadSessionData();
     loadTools();
     loadBoards();
-    pollInterval = setInterval(load, 10000);
+    poller = createPoller(load, 10000);
   });
 
   onDestroy(() => {
-    if (pollInterval) clearInterval(pollInterval);
+    poller?.stop();
   });
 
   function openCreate() {
@@ -220,9 +221,6 @@
     return "dot-idle";
   }
 
-  $effect(() => {
-    return () => clearInterval(pollInterval);
-  });
 </script>
 
 <div class="scheduler-page">
