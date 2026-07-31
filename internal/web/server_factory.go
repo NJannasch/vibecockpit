@@ -22,12 +22,16 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	isDemo := len(providers) == 1 && providers[0].Name() == "demo"
-	return &server{ctx: ctx, cancel: cancel, cfg: cfg, providers: providers, version: opts.Version, cacheTTL: 10 * time.Second, inventoryTTL: 60 * time.Second, demoMode: isDemo, bindAddr: opts.Bind, authToken: opts.Token, auditLog: audit.NewLogger(), sessionCache: newScanCache(providers, ctx), scheduler: scheduler.New(cfg), chatMgr: chat.NewManager(cfg), ghSync: harness.NewGitHubSync(cfg), dispatcher: harness.NewDispatcher(cfg), webhooks: harness.NewWebhookReceiver(cfg), terminals: terminal.New(8), lastSeenAgents: make(map[string]string), secretScanner: func() *scanner.Scanner {
+	s := &server{ctx: ctx, cancel: cancel, cfg: cfg, providers: providers, version: opts.Version, cacheTTL: 10 * time.Second, inventoryTTL: 60 * time.Second, demoMode: isDemo, bindAddr: opts.Bind, authToken: opts.Token, auditLog: audit.NewLogger(), sessionCache: newScanCache(providers, ctx), scheduler: scheduler.New(cfg), chatMgr: chat.NewManager(cfg), ghSync: harness.NewGitHubSync(cfg), dispatcher: harness.NewDispatcher(cfg), webhooks: harness.NewWebhookReceiver(cfg), terminals: terminal.New(8), lastSeenAgents: make(map[string]string), secretScanner: func() *scanner.Scanner {
 		if cfg.EnableScanner {
 			return scanner.New(providers, scanner.Config{SkipRules: cfg.ScanSkipRules, ExtraHints: cfg.ScanExtraHints})
 		}
 		return nil
 	}()}
+	s.terminals.SetEventHandler(func(event terminal.AuditEvent) {
+		s.auditLog.Log("terminal."+event.Kind, event.Info, nil, 1)
+	})
+	return s
 }
 
 // NewServer constructs the application handler without binding a listener or

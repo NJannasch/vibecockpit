@@ -44,11 +44,17 @@ type Info struct {
 	Unread      bool      `json:"unread"`
 }
 
+type AuditEvent struct {
+	Kind string
+	Info Info
+}
+
 type Manager struct {
 	mu        sync.Mutex
 	terminals map[string]*session
 	order     []string
 	max       int
+	onEvent   func(AuditEvent)
 }
 
 type session struct {
@@ -59,6 +65,7 @@ type session struct {
 	output     []byte
 	client     *client
 	terminated bool
+	onEvent    func(AuditEvent)
 }
 
 type client struct {
@@ -73,6 +80,21 @@ func New(max int) *Manager {
 		max = 8
 	}
 	return &Manager{terminals: make(map[string]*session), max: max}
+}
+
+func (m *Manager) SetEventHandler(handler func(AuditEvent)) {
+	m.mu.Lock()
+	m.onEvent = handler
+	m.mu.Unlock()
+}
+
+func (m *Manager) emit(kind string, info Info) {
+	m.mu.Lock()
+	handler := m.onEvent
+	m.mu.Unlock()
+	if handler != nil {
+		handler(AuditEvent{Kind: kind, Info: info})
+	}
 }
 
 func (m *Manager) Open(prov provider.Provider, sess provider.Session, cfg *config.Config) (Info, error) {
@@ -115,8 +137,9 @@ func (m *Manager) Open(prov provider.Provider, sess provider.Session, cfg *confi
 	}
 	now := time.Now()
 	t := &session{
-		cmd:  cmd,
-		ptmx: ptmx,
+		cmd:     cmd,
+		ptmx:    ptmx,
+		onEvent: func(event AuditEvent) { m.emit(event.Kind, event.Info) },
 		info: Info{
 			ID: id, Provider: prov.Name(), SessionID: sess.ID,
 			ProjectName: sess.ProjectName, ProjectPath: sess.ProjectPath,
@@ -129,7 +152,9 @@ func (m *Manager) Open(prov provider.Provider, sess provider.Session, cfg *confi
 	m.mu.Unlock()
 	go t.readLoop()
 	go t.wait()
-	return t.snapshot(), nil
+	info := t.snapshot()
+	m.emit("open", info)
+	return info, nil
 }
 
 func (m *Manager) List() []Info {
@@ -170,6 +195,7 @@ func (m *Manager) Close(id string, terminate bool) bool {
 		return false
 	}
 	t.stop(terminate)
+	m.emit("close", t.snapshot())
 	return true
 }
 
@@ -386,8 +412,13 @@ func (t *session) wait() {
 			t.info.ExitCode = 1
 		}
 	}
+	info := t.info
+	handler := t.onEvent
 	t.mu.Unlock()
 	_ = t.ptmx.Close()
+	if handler != nil {
+		handler(AuditEvent{Kind: "exit", Info: info})
+	}
 }
 
 func (t *session) stop(terminate bool) {
