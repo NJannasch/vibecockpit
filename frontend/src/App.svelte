@@ -15,7 +15,7 @@
     startAutoRefresh,
     stopAutoRefresh,
   } from "./lib/stores.js";
-  import { saveConfig, launchSession, deleteSession, createProject as apiCreateProject, testSSH, startSecretScan, getScanStatus } from "./lib/api.js";
+  import { requestJSON, saveConfig, launchSession, deleteSession, createProject as apiCreateProject, testSSH, startSecretScan, getScanStatus } from "./lib/api.js";
   import { relativeTime, providerColors, providerLabels } from "./lib/utils.js";
   import Dashboard from "./components/Dashboard.svelte";
   import Memory from "./components/Memory.svelte";
@@ -119,8 +119,7 @@
 
   async function loadMCPAudit() {
     try {
-      const r = await fetch("/api/mcp-audit?limit=200");
-      if (r.ok) mcpAuditLog = await r.json();
+      mcpAuditLog = await requestJSON("/api/mcp-audit?limit=200", {}, "MCP audit data is unavailable");
     } catch { /* optional */ }
   }
 
@@ -133,8 +132,7 @@
 
   async function loadVersionInfo() {
     try {
-      const r = await fetch("/api/version");
-      if (r.ok) versionInfo = await r.json();
+      versionInfo = await requestJSON("/api/version", {}, "Version information is unavailable");
     } catch { /* version endpoint optional */ }
   }
 
@@ -201,9 +199,7 @@
     if (notifTimer) return;
     notifTimer = setInterval(async () => {
       try {
-        const r = await fetch("/api/notifications");
-        if (!r.ok) return;
-        const notifs = await r.json();
+        const notifs = await requestJSON("/api/notifications", {}, "Notifications are unavailable");
         for (const n of notifs) {
           showToast(n.message, n.type === "completed" ? "success" : "error");
           if (Notification.permission === "granted") {

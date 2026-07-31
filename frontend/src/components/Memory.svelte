@@ -136,11 +136,7 @@
     if (!window.confirm(`Delete this session from memory?\n\n${label}\n\nIt will be tombstoned, so it stays out of search even after re-indexing or future imports. You can restore it from the Excluded list.`)) {
       return;
     }
-    const r = await fetch(`/api/memory/session?id=${encodeURIComponent(result.sessionId)}`, { method: "DELETE" });
-    if (!r.ok) {
-      importStatus = `Delete failed: ${await r.text()}`;
-      return;
-    }
+    try { await requestJSON(`/api/memory/session?id=${encodeURIComponent(result.sessionId)}`, { method: "DELETE" }, "Delete failed"); } catch (err) { importStatus = `Delete failed: ${err.message}`; return; }
     results = results.filter((x) => x.sessionId !== result.sessionId);
     await loadStats();
   }
@@ -148,35 +144,21 @@
   async function loadTombstones() {
     tombstonesLoading = true;
     try {
-      const r = await fetch("/api/memory/tombstones");
-      if (r.ok) {
-        const data = await r.json();
-        tombstones = data.tombstones || [];
-      }
+      const data = await requestJSON("/api/memory/tombstones", {}, "Excluded memory sessions are unavailable");
+      tombstones = data?.tombstones || [];
     } finally {
       tombstonesLoading = false;
     }
   }
 
   async function restoreTombstone(t) {
-    if (!window.confirm(`Restore "${t.summary || t.sessionId}"?\n\nIt will reappear in search after the next reindex (for local sessions) or the next import (for sessions from another machine).`)) {
-      return;
-    }
-    const r = await fetch(`/api/memory/untombstone?id=${encodeURIComponent(t.sessionId)}`, { method: "POST" });
-    if (!r.ok) {
-      importStatus = `Restore failed: ${await r.text()}`;
-      return;
-    }
+    if (!window.confirm(`Restore "${t.summary || t.sessionId}"?\n\nIt will reappear in search after the next reindex (for local sessions) or the next import (for sessions from another machine).`)) return;
+    try { await requestJSON(`/api/memory/untombstone?id=${encodeURIComponent(t.sessionId)}`, { method: "POST" }, "Restore failed"); } catch (err) { importStatus = `Restore failed: ${err.message}`; return; }
     tombstones = tombstones.filter((x) => x.sessionId !== t.sessionId);
   }
 
-  function showActive() {
-    view = "active";
-  }
-  async function showExcluded() {
-    view = "excluded";
-    await loadTombstones();
-  }
+  function showActive() { view = "active"; }
+  async function showExcluded() { view = "excluded"; await loadTombstones(); }
 
   function onKeydown(e) {
     if (e.key === "Enter" && !drawer) search();
