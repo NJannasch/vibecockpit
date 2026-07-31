@@ -4,6 +4,7 @@
   import { modelsForTool as pickModels } from "../lib/models.js";
   import { createPoller } from "../lib/polling.js";
 
+  let { initialJob = "" } = $props();
   let jobs = $state([]);
   let boards = $state([]);
   let loading = $state(true);
@@ -94,7 +95,13 @@
 
   async function load() {
     loading = true;
-    try { jobs = await fetchJobs(); } catch { jobs = []; }
+    try {
+      jobs = await fetchJobs();
+      if (initialJob && !editingJob) {
+        const requested = jobs.find((job) => job.id === initialJob);
+        if (requested) openEdit(requested);
+      }
+    } catch { jobs = []; }
     loading = false;
   }
 

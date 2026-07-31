@@ -44,6 +44,9 @@
   function behaviorTraceFromPath() {
     return parseRoute(window.location).behaviorTrace;
   }
+  function schedulerJobFromPath() {
+    return new URLSearchParams(window.location.search).get("job") || "";
+  }
   function plannerBoardFromPath() {
     return new URLSearchParams(window.location.search).get("board") || "";
   }
@@ -1175,7 +1178,7 @@
 {:else if page === "scheduler"}
   <PageHeader title="Scheduler" subtitle="Cron-based agent jobs" />
   <main>
-    <Scheduler />
+    <Scheduler initialJob={schedulerJobFromPath()} />
   </main>
 {:else if page === "chat"}
   <PageHeader title="Chat" subtitle="Conversational AI with MCP tools" />

@@ -361,7 +361,7 @@
                 {/if}
                 {selectedAgent.project} · {selectedAgent.tool}{selectedAgent.model ? " · " + selectedAgent.model : ""}
                 {#if selectedAgent.source === "scheduled"}
-                  · <button class="agent-link" onclick={() => onnavigate("scheduler")}>View schedule</button>
+                  · <button class="agent-link" onclick={() => onnavigate("scheduler", { job: parentJob?.id })}>View schedule</button>
                 {/if}
               </span>
             </div>
