@@ -185,7 +185,7 @@ Acceptance criteria:
 - [x] Add an explicit `Close`/shutdown path for the scheduler, dispatcher,
   GitHub sync, indexes, database handles, and background work.
 - [x] Replace unbounded `context.Background()` jobs with a server-owned context.
-- [ ] Preserve existing domain packages; do not move domain behavior into HTTP
+- [x] Preserve existing domain packages; do not move domain behavior into HTTP
   handlers.
 
 ## Phase 6: Behavior Query Performance
@@ -200,7 +200,7 @@ Acceptance criteria:
   indexed category storage is introduced.
 - [ ] Consider materialized hourly/daily buckets only after indexed raw queries
   are insufficient.
-- [ ] Keep raw event JSON as the lossless source for trace reconstruction.
+- [x] Keep raw event JSON as the lossless source for trace reconstruction.
 
 ## Phase 7: Verification
 
