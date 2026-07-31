@@ -1,11 +1,11 @@
 <script>
-  let { providers = [], ontrace } = $props();
+  let { providers = [], ontrace, initialQuery = "", initialProvider = "", initialCategory = "", initialRange = "30d" } = $props();
 
-  let query = $state("");
-  let provider = $state("");
-  let category = $state("");
+  let query = $state(initialQuery);
+  let provider = $state(initialProvider);
+  let category = $state(initialCategory);
   let bucket = $state("day");
-  let range = $state("30d");
+  let range = $state(initialRange);
   let loading = $state(true);
   let error = $state("");
   let activity = $state({ buckets: [], paths: [], domains: [], matched: 0 });
