@@ -38,6 +38,10 @@
     if (redirects[p]) return redirects[p];
     return validPages.includes(p) ? p : "dashboard";
   }
+  function behaviorTabFromPath() {
+    const segment = window.location.pathname.replace(/^\/+/, "").split("/")[1];
+    return ["overview", "activity", "traces", "findings", "transitions"].includes(segment) ? segment : "overview";
+  }
   let page = $state(pageFromPath());
   let openModal = $state(null); // "newProject" | "resume" | "delete" | null
   let toasts = $state([]);
@@ -168,6 +172,7 @@
 
   function handlePopState() {
     page = pageFromPath();
+    syncRouteState();
   }
 
   let notifTimer;
@@ -191,6 +196,7 @@
 
   onMount(async () => {
     window.addEventListener("popstate", handlePopState);
+    syncRouteState();
     await loadConfig();
     applyTheme(configData.theme === "dark" ? "dark" : "light");
     loadVersionInfo();
@@ -258,12 +264,27 @@
 
   // ─── Navigation ───
 
-  function navigateTo(p) {
+  function syncRouteState() {
+    if (page !== "sessions") return;
+    const params = new URLSearchParams(window.location.search);
+    const filters = {};
+    for (const key of ["provider", "project", "model", "branch"]) {
+      const value = params.get(key);
+      if (value) filters[key] = value;
+    }
+    activeFilters.set(filters);
+    searchQuery.set(params.get("q") || "");
+  }
+
+  function navigateTo(p, query = {}) {
     page = p;
-    const url = p === "dashboard" ? "/" : "/" + p;
+    const params = new URLSearchParams(query);
+    const suffix = params.toString() ? "?" + params.toString() : "";
+    const url = (p === "dashboard" ? "/" : "/" + p) + suffix;
     if (window.location.pathname !== url) {
       history.pushState({ page: p }, "", url);
     }
+    syncRouteState();
     if (p === "security" && !scanPollTimer) {
       getScanStatus().then(s => {
         scanStatus = s;
@@ -282,7 +303,7 @@
 
   function filterByProvider(providerName) {
     activeFilters.set({ provider: providerName });
-    navigateTo("sessions");
+    navigateTo("sessions", { provider: providerName });
   }
 
   // ─── Search ───
@@ -1173,7 +1194,7 @@
     <span class="page-bar-subtitle">Tool-call traces and explainable findings</span>
   </div>
   <main>
-    <BehaviorMonitor />
+    <BehaviorMonitor initialTab={behaviorTabFromPath()} />
   </main>
 {:else if page === "harness"}
   <div class="page-bar">

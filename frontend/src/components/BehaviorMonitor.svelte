@@ -3,10 +3,12 @@
   import BehaviorVisualizations from "./BehaviorVisualizations.svelte";
   import BehaviorActivity from "./BehaviorActivity.svelte";
 
+  let { initialTab = "overview" } = $props();
   let loading = $state(true);
   let refreshing = $state(false);
   let error = $state("");
   let activeTab = $state("overview");
+  $effect(() => { activeTab = initialTab; });
   let summary = $state(null);
   let traces = $state([]);
   let findings = $state([]);
