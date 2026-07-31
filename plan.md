@@ -173,7 +173,7 @@ Acceptance criteria:
 - [ ] Keep Dashboard focused on current work, recent findings, cost movement, and
   actions requiring attention.
 - [ ] Use consistent vocabulary for task, run, session, trace, and tool call.
-- [ ] Make provider coverage and index state visible where data may be partial.
+- [x] Make provider coverage and index state visible where data may be partial.
 
 ## Phase 5: Backend Composition and Lifecycle
 

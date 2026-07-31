@@ -12,6 +12,7 @@
     mcpHintDismissed = true;
   }
   let boards = $state([]);
+  let behaviorStatus = $state(null);
 
   let dashboardData = $derived.by(() => {
     const data = computeDashboardData(sessions);
@@ -44,6 +45,13 @@
   let agentRuns = $state([]);
   let agentLog = $state({ open: false, taskId: "", stdout: "", status: "", recent: "" });
 
+  async function loadBehaviorStatus() {
+    try {
+      const r = await fetch("/api/behavior/status");
+      if (r.ok) behaviorStatus = await r.json();
+    } catch { behaviorStatus = null; }
+  }
+
   async function loadAgents() {
     try {
       const r = await fetch("/api/agents");
@@ -71,7 +79,9 @@
   let agentPoller;
   onMount(async () => {
     try { boards = await fetchBoards(); } catch { /* optional */ }
-    agentPoller = createPoller(loadAgents, 5000);
+    agentPoller = createPoller(async () => {
+      await Promise.all([loadAgents(), loadBehaviorStatus()]);
+    }, 5000);
   });
 
   import { onDestroy } from "svelte";
@@ -96,6 +106,10 @@
     <div class="metric-card">
       <span class="metric-value">~${totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)}</span>
       <span class="metric-label">est. cost</span>
+    </div>
+    <div class="metric-card">
+      <span class="metric-value" class:metric-active={behaviorStatus?.running}>{behaviorStatus?.running ? "sync" : behaviorStatus?.available ? "ready" : "—"}</span>
+      <span class="metric-label">behavior index</span>
     </div>
   </div>
 
