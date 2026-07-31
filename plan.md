@@ -178,7 +178,7 @@ Acceptance criteria:
 ## Phase 5: Backend Composition and Lifecycle
 
 - [ ] Keep `internal/web/server.go` limited to server construction and lifecycle.
-- [ ] Move route registration into `routes.go` and group handlers by feature:
+- [x] Move route registration into `routes.go` and group handlers by feature:
   `sessions.go`, `boards.go`, `agents.go`, `chat.go`, and `scheduler.go`.
 - [ ] Create a testable `NewServer` that returns an `http.Handler` without
   starting background services or binding a port.
