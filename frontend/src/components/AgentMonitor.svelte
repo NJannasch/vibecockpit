@@ -357,7 +357,7 @@
               </h3>
               <span class="agent-detail-meta">
                 {#if selectedAgent.boardName}
-                  <button class="agent-link" onclick={() => onnavigate("planner")}>{selectedAgent.boardName}</button> ·
+                  <button class="agent-link" onclick={() => onnavigate("planner", { board: selectedAgent.boardName })}>{selectedAgent.boardName}</button> ·
                 {/if}
                 {selectedAgent.project} · {selectedAgent.tool}{selectedAgent.model ? " · " + selectedAgent.model : ""}
                 {#if selectedAgent.source === "scheduled"}

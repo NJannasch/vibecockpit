@@ -5,7 +5,7 @@
   import { createPoller } from "../lib/polling.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
 
-  let { sessions = [] } = $props();
+  let { sessions = [], initialBoard = "" } = $props();
 
   let boards = $state([]);
   let activeBoard = $state(null);
@@ -242,7 +242,10 @@
   async function load() {
     try {
       boards = await fetchBoards();
-      if (boards.length > 0 && !activeBoard) {
+      const requested = initialBoard ? boards.find((board) => board.name === initialBoard) : null;
+      if (requested && !activeBoard) {
+        activeBoard = requested;
+      } else if (boards.length > 0 && !activeBoard) {
         activeBoard = boards[0];
       } else if (activeBoard) {
         const fresh = boards.find(b => b.name === activeBoard.name);

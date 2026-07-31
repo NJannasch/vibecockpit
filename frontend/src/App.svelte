@@ -44,6 +44,9 @@
   function behaviorTraceFromPath() {
     return parseRoute(window.location).behaviorTrace;
   }
+  function plannerBoardFromPath() {
+    return new URLSearchParams(window.location.search).get("board") || "";
+  }
   function agentTaskFromPath() {
     return parseRoute(window.location).agentTask;
   }
@@ -1152,7 +1155,7 @@
 {:else if page === "planner"}
   <PageHeader title="Planner" subtitle="Plan and track agentic tasks" />
   <main>
-    <BoardView sessions={sessionList} />
+    <BoardView sessions={sessionList} initialBoard={plannerBoardFromPath()} />
   </main>
 {:else if page === "agents"}
   <PageHeader title="Agents" subtitle="Monitor spawned agents" />
