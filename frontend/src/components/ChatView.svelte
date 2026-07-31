@@ -13,7 +13,8 @@
   let showFiles = $state(false);
   let viewingFile = $state(null);
   let showNewChat = $state(false);
-  let newChatForm = $state({ name: "", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" });
+  let newChatForm = $state({ name: "", kind: "dm", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" });
+  let linkedAgentTools = $state([]);
   let knownProjects = $state([]);
   let modelsByProvider = $state({});
   let allModels = $state([]);
@@ -109,6 +110,16 @@
     } catch { /* keep the picker open */ }
   }
 
+  async function attachBehavior() {
+    try {
+      const summary = await requestJSON("/api/behavior/summary", {}, "Behavior analysis is unavailable");
+      attachContext({
+        kind: "behavior", id: "summary", label: "Behavior analysis", route: "/behavior",
+        snapshot: `${summary.sessions || 0} sessions, ${summary.toolCalls || 0} tool calls, ${summary.uniqueTools || 0} tools, ${summary.findings || 0} findings, ${summary.errors || 0} errors.`,
+      });
+    } catch { /* keep the picker open */ }
+  }
+
   async function loadChats() {
     try {
       chats = await requestJSON("/api/chats", {}, "Chat list is unavailable");
@@ -178,14 +189,17 @@
     try {
       const body = {
         name: newChatForm.name,
+        kind: newChatForm.kind,
         tool: newChatForm.tool,
         model: newChatForm.model,
         project: newChatForm.project,
         mcpServers: newChatForm.mcpServers.split(',').map(s => s.trim()).filter(Boolean),
+        agentTools: linkedAgentTools.length ? linkedAgentTools : [newChatForm.tool],
       };
       const c = await requestJSON("/api/chats", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Could not create chat");
       showNewChat = false;
-      newChatForm = { name: "", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" };
+      newChatForm = { name: "", kind: "dm", tool: "claude", model: "", project: "", mcpServers: "vibecockpit" };
+      linkedAgentTools = [];
       await loadChats();
       await selectChat(c.id);
     } catch { /* ignore */ }
@@ -279,7 +293,7 @@
         onclick={() => selectChat(c.id)}
       >
         <div class="chat-item-name">{c.name}</div>
-        <div class="chat-item-meta">{c.tool} · {c.messages?.length || 0} msgs</div>
+        <div class="chat-item-meta">{c.kind || "dm"} · {c.agentTools?.length || 1} agent{(c.agentTools?.length || 1) !== 1 ? "s" : ""} · {c.messages?.length || 0} msgs</div>
       </button>
     {/each}
   </div>
@@ -291,6 +305,14 @@
         <div class="chat-form-field">
           <label for="chat-name">Name</label>
           <input id="chat-name" type="text" bind:value={newChatForm.name} placeholder="e.g. Project planning" />
+        </div>
+        <div class="chat-form-field">
+          <label for="chat-kind">Conversation type</label>
+          <select id="chat-kind" bind:value={newChatForm.kind}>
+            <option value="dm">Direct chat</option>
+            <option value="group">Agent group</option>
+            <option value="channel">Project channel</option>
+          </select>
         </div>
         <div class="chat-form-row">
           <div class="chat-form-field">
@@ -315,6 +337,21 @@
           </div>
         </div>
         <div class="chat-form-field">
+          <span class="chat-form-label">Linked agents</span>
+          <div class="chat-agent-options">
+            {#each runnableTools.filter(t => t.installed) as t (t.id)}
+              <label class="chat-agent-option">
+                <input type="checkbox" checked={linkedAgentTools.includes(t.id)} onchange={() => { linkedAgentTools = linkedAgentTools.includes(t.id) ? linkedAgentTools.filter(id => id !== t.id) : [...linkedAgentTools, t.id]; }} />
+                <span>{t.name}</span>
+              </label>
+            {/each}
+            {#if !runnableTools.filter(t => t.installed).length}
+              <span class="chat-form-hint">No installed harness tools detected yet.</span>
+            {/if}
+          </div>
+          <span class="chat-form-hint">Every selected agent receives the message and replies in this conversation.</span>
+        </div>
+        <div class="chat-form-field">
           <label for="chat-project">Project (optional)</label>
           <select id="chat-project" bind:value={newChatForm.project}>
             <option value="">None — general chat</option>
@@ -337,7 +374,7 @@
       <div class="chat-header">
         <div>
           <span class="chat-header-name">{activeChat.name}</span>
-          <span class="chat-header-meta">{activeChat.tool}{activeChat.model ? " / " + activeChat.model : ""}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
+          <span class="chat-header-meta">{activeChat.kind || "dm"}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
         </div>
         <div class="chat-header-actions">
           {#if chatFiles.length > 0}
@@ -348,6 +385,14 @@
           <button class="chat-delete-btn" onclick={() => deleteChat(activeChat.id)} title="Delete chat">&#128465;</button>
         </div>
       </div>
+      {#if activeChat.agentTools?.length}
+        <div class="chat-participants" aria-label="Linked agents">
+          <span class="chat-participants-label">Agents</span>
+          {#each activeChat.agentTools as agent (agent)}
+            <span class="chat-participant">{agent}</span>
+          {/each}
+        </div>
+      {/if}
 
   {#if hasActiveTurns(activeChat)}
         <div class="chat-turn-banner" role="status">
@@ -447,6 +492,7 @@
             <div class="chat-context-search-row">
               <input class="chat-context-search" bind:value={contextQuery} oninput={searchContext} onkeydown={(e) => e.key === "Enter" && searchContext()} placeholder="Search memory or sessions..." aria-label="Search context" />
               <button class="chat-context-inventory" onclick={attachInventory}>Inventory</button>
+              <button class="chat-context-inventory" onclick={attachBehavior}>Behavior</button>
             </div>
             {#if contextSearching}
               <div class="chat-context-empty">Searching memory...</div>
@@ -589,6 +635,14 @@
   .chat-context-result-main small { color: var(--text-muted); font-size: .65rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat-context-add { color: var(--primary); font-weight: 700; }
   .chat-context-empty { padding: .5rem .25rem .2rem; color: var(--text-muted); font-size: .7rem; }
+
+  .chat-participants { display: flex; align-items: center; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }
+  .chat-participant { border: 1px solid var(--border); border-radius: 999px; padding: .14rem .35rem; font-size: .65rem; color: var(--primary); background: var(--surface); }
+  .chat-form-label { display: block; font-size: .75rem; font-weight: 600; color: var(--text-muted); margin-bottom: .2rem; }
+  .chat-agent-options { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .chat-agent-option { display: inline-flex; align-items: center; gap: .25rem; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .25rem .4rem; font-size: .72rem; cursor: pointer; }
+  .chat-agent-option:has(input:checked) { border-color: var(--primary); color: var(--primary); }
 
   .chat-files-panel {
     border-bottom: 1px solid var(--border); background: var(--bg); max-height: 250px; overflow-y: auto;

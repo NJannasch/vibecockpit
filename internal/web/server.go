@@ -1820,16 +1820,18 @@ func (s *server) handleGetChat(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleCreateChat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name       string   `json:"name"`
+		Kind       string   `json:"kind"`
 		Tool       string   `json:"tool"`
 		Model      string   `json:"model"`
 		Project    string   `json:"project"`
 		MCPServers []string `json:"mcpServers"`
+		AgentTools []string `json:"agentTools"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 		jsonError(w, "name is required", 400)
 		return
 	}
-	c, err := s.chatMgr.CreateChat(req.Name, req.Tool, req.Model, req.Project, req.MCPServers)
+	c, err := s.chatMgr.CreateChatWithOptions(req.Name, req.Tool, req.Model, req.Project, req.MCPServers, req.Kind, req.AgentTools)
 	if err != nil {
 		jsonError(w, err.Error(), 500)
 		return

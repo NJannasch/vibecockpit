@@ -48,17 +48,28 @@ type Turn struct {
 	Error       string `json:"error,omitempty"`
 }
 
+type Participant struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Tool  string `json:"tool,omitempty"`
+	Model string `json:"model,omitempty"`
+}
+
 type Chat struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Tool        string    `json:"tool"`
-	Model       string    `json:"model"`
-	Project     string    `json:"project,omitempty"`
-	MCPServers  []string  `json:"mcpServers,omitempty"`
-	Messages    []Message `json:"messages"`
-	ActiveTurns []Turn    `json:"activeTurns,omitempty"`
-	CreatedAt   string    `json:"createdAt"`
-	UpdatedAt   string    `json:"updatedAt"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Tool         string        `json:"tool"`
+	Model        string        `json:"model"`
+	Project      string        `json:"project,omitempty"`
+	MCPServers   []string      `json:"mcpServers,omitempty"`
+	Messages     []Message     `json:"messages"`
+	Kind         string        `json:"kind,omitempty"`
+	Participants []Participant `json:"participants,omitempty"`
+	AgentTools   []string      `json:"agentTools,omitempty"`
+	ActiveTurns  []Turn        `json:"activeTurns,omitempty"`
+	CreatedAt    string        `json:"createdAt"`
+	UpdatedAt    string        `json:"updatedAt"`
 }
 
 type SendOpts struct {
@@ -67,6 +78,7 @@ type SendOpts struct {
 	Model      string       `json:"model,omitempty"`
 	MCPServers []string     `json:"mcpServers,omitempty"`
 	Context    []ContextRef `json:"context,omitempty"`
+	Tools      []string     `json:"tools,omitempty"`
 }
 
 type Manager struct {
@@ -118,6 +130,10 @@ func (m *Manager) GetChat(id string) (*Chat, error) {
 }
 
 func (m *Manager) CreateChat(name, tool, model, project string, mcpServers []string) (*Chat, error) {
+	return m.CreateChatWithOptions(name, tool, model, project, mcpServers, "dm", nil)
+}
+
+func (m *Manager) CreateChatWithOptions(name, tool, model, project string, mcpServers []string, kind string, agentTools []string) (*Chat, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -139,17 +155,26 @@ func (m *Manager) CreateChat(name, tool, model, project string, mcpServers []str
 	if mcpServers == nil {
 		mcpServers = []string{"vibecockpit"}
 	}
+	if kind == "" {
+		kind = "dm"
+	}
+	if len(agentTools) == 0 {
+		agentTools = []string{tool}
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	c := &Chat{
-		ID:         id,
-		Name:       name,
-		Tool:       tool,
-		Model:      model,
-		Project:    project,
-		MCPServers: mcpServers,
-		Messages:   []Message{},
-		CreatedAt:  now,
-		UpdatedAt:  now,
+		ID:           id,
+		Name:         name,
+		Tool:         tool,
+		Model:        model,
+		Project:      project,
+		MCPServers:   mcpServers,
+		Messages:     []Message{},
+		Kind:         kind,
+		Participants: []Participant{{ID: "local-user", Name: "You", Kind: "human"}},
+		AgentTools:   agentTools,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 
 	if err := m.ensureMCP(chatDir, tool); err != nil {

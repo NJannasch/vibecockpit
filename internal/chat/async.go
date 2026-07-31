@@ -13,6 +13,7 @@ import (
 type AsyncResponse struct {
 	Message Message `json:"message"`
 	Turn    Turn    `json:"turn"`
+	Turns   []Turn  `json:"turns,omitempty"`
 }
 
 func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts) (*AsyncResponse, error) {
@@ -29,6 +30,13 @@ func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts
 	if tool == "" {
 		tool = c.Tool
 	}
+	agentTools := append([]string(nil), opts.Tools...)
+	if len(agentTools) == 0 {
+		agentTools = append(agentTools, c.AgentTools...)
+	}
+	if len(agentTools) == 0 {
+		agentTools = []string{tool}
+	}
 	model := opts.Model
 	if model == "" {
 		model = c.Model
@@ -40,24 +48,37 @@ func (m *Manager) SendMessageAsync(ctx context.Context, id string, opts SendOpts
 		AuthorID: "local-user", AuthorKind: "human", Status: "sent",
 		Context: append([]ContextRef(nil), opts.Context...),
 	}
-	turn := Turn{ID: turnID(), MessageID: message.ID, Status: "queued", Tool: tool, Model: model, Project: c.Project}
+	turns := make([]Turn, 0, len(agentTools))
+	for _, agentTool := range agentTools {
+		if agentTool == "" {
+			continue
+		}
+		turns = append(turns, Turn{ID: turnID(), MessageID: message.ID, Status: "queued", Tool: agentTool, Model: model, Project: c.Project})
+	}
+	if len(turns) == 0 {
+		turns = []Turn{{ID: turnID(), MessageID: message.ID, Status: "queued", Tool: tool, Model: model, Project: c.Project}}
+	}
 	c.Messages = append(c.Messages, message)
-	c.ActiveTurns = append(c.ActiveTurns, turn)
+	c.ActiveTurns = append(c.ActiveTurns, turns...)
 	c.UpdatedAt = now.Format(time.RFC3339)
 	mcpServers := opts.MCPServers
 	if mcpServers == nil {
 		mcpServers = c.MCPServers
 	}
-	if err := m.ensureMCPWithServers(m.chatDir(id), tool, mcpServers); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not write MCP config for chat: %v\n", err)
+	for _, turn := range turns {
+		if err := m.ensureMCPWithServers(m.chatDir(id), turn.Tool, mcpServers); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not write MCP config for chat: %v\n", err)
+		}
 	}
 	if err := m.saveChat(c); err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
 	m.mu.Unlock()
-	go m.executeTurn(ctx, id, turn, message, c)
-	return &AsyncResponse{Message: message, Turn: turn}, nil
+	for _, turn := range turns {
+		go m.executeTurn(ctx, id, turn, message, c)
+	}
+	return &AsyncResponse{Message: message, Turn: turns[0], Turns: turns}, nil
 }
 
 func (m *Manager) executeTurn(parent context.Context, chatID string, turn Turn, trigger Message, snapshot *Chat) {
