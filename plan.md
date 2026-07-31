@@ -33,14 +33,14 @@ Refactor by responsibility and user workflow, not by arbitrary file size.
 
 ## Phase 0: Correctness and Lifecycle
 
-- [ ] Add `memory` to the valid frontend routes so `/memory` survives reload
+- [x] Add `memory` to the valid frontend routes so `/memory` survives reload
   and direct navigation.
-- [ ] Route every page transition through one navigation function. Remove direct
+- [x] Route every page transition through one navigation function. Remove direct
   `page = ...` mutations such as provider filtering and provider-path errors.
-- [ ] Start Scheduler polling on mount and clear it on destroy.
-- [ ] Consolidate first-run and returning-user initialization so completing the
+- [x] Start Scheduler polling on mount and clear it on destroy.
+- [x] Consolidate first-run and returning-user initialization so completing the
   onboarding wizard also starts notification polling and all required services.
-- [ ] Change behavior reindexing to poll `/api/behavior/status` until completion
+- [x] Change behavior reindexing to poll `/api/behavior/status` until completion
   instead of assuming it finishes after 250 ms.
 - [ ] Prevent duplicate intervals and overlapping requests across Dashboard,
   Agents, Planner, Harness, Scheduler, and global session refresh.
@@ -116,26 +116,26 @@ sessions without requiring a desktop terminal on the machine running the
 browser. This complements the existing external-terminal launch path; it does
 not replace it.
 
-- [ ] Add a `Terminal` route with persistent tabs; each tab owns one independently
+- [x] Add a `Terminal` route with persistent tabs; each tab owns one independently
   running terminal session.
 - [ ] Offer `Open in web terminal` and `Open in external terminal` from
   Sessions, Memory, Agents, and behavior traces.
-- [ ] Start local sessions from the provider's existing `ResumeCommand`, with
+- [x] Start local sessions from the provider's existing `ResumeCommand`, with
   the recorded working directory, model override, and sanitized environment.
-- [ ] Start remote sessions through the configured SSH source, then run the
+- [x] Start remote sessions through the configured SSH source, then run the
   provider-specific resume command in the recorded remote working directory.
-- [ ] Use a real PTY on the execution host and stream input/output over an
+- [x] Use a real PTY on the execution host and stream input/output over an
   authenticated WebSocket. Support resize, UTF-8, colors, alternate-screen mode,
   and clean exit status.
-- [ ] Use a proven browser terminal such as xterm.js.
-- [ ] Keep processes in a server-owned registry independent of the visible page.
+- [x] Use a proven browser terminal such as xterm.js.
+- [x] Keep processes in a server-owned registry independent of the visible page.
   Switching tabs or navigating elsewhere must not stop them.
-- [ ] Allow tabs to be renamed, reordered, closed, and restored from a list of
+- [x] Allow tabs to be renamed, reordered, closed, and restored from a list of
   active terminals. Show provider, host, project, state, and unread activity.
-- [ ] Keep a bounded output ring buffer for browser reconnection after refresh.
+- [x] Keep a bounded output ring buffer for browser reconnection after refresh.
 - [ ] Define detach, terminate, reconnect, idle timeout, server restart, and
   orphan-cleanup behavior explicitly.
-- [ ] Support multiple simultaneous local and remote sessions with configurable
+- [x] Support multiple simultaneous local and remote sessions with configurable
   per-user and global limits.
 - [ ] Audit terminal ID, session ID, provider, host, start/end time, initiator,
   and exit status. Do not persist keystrokes or raw output by default.
