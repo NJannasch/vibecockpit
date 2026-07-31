@@ -1124,7 +1124,7 @@
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />
   <main>
-    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} />
+    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} onwebterminal={(id, prov) => openWebTerminal(id, prov)} />
   </main>
 {:else if page === "harness"}
   <PageHeader title="Harness" subtitle="Repos, dispatcher, roles & webhooks" />
