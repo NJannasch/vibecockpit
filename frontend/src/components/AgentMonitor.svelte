@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import { relativeTime } from "../lib/utils.js";
   import { quickRun, fetchSessions, createJob } from "../lib/api.js";
+  import { modelsForTool as pickModels } from "../lib/models.js";
 
   let { onnavigate } = $props();
   let diffContent = $state("");
@@ -57,7 +58,7 @@
   }
 
   function modelsForTool(tool) {
-    return modelsByProvider[tool] || allModels;
+    return pickModels(modelsByProvider, allModels, tool);
   }
 
   async function dispatchQuickRun() {

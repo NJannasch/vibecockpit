@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { fetchBoards, fetchBoard, createBoard, addBoardTask, updateBoardTask, deleteBoardTask, deleteBoard, moveTaskToBoard, runBoardTask, fetchConfig, fetchSessions, seedDemoBoard, fetchWebhookConfigs, fetchWebhookDeliveries, fetchTemplates, bulkAddTasks, saveBoardSettings } from "../lib/api.js";
   import { relativeTime, providerColors } from "../lib/utils.js";
+  import { modelsForTool as pickModels } from "../lib/models.js";
 
   let { sessions = [] } = $props();
 
@@ -18,8 +19,7 @@
   let customProject = $state(false);
 
   function modelsForTool(tool) {
-    if (!tool) return allModels;
-    return modelsByProvider[tool] || allModels;
+    return pickModels(modelsByProvider, allModels, tool);
   }
 
   let newBoardName = $state("");

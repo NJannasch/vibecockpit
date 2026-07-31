@@ -1,5 +1,6 @@
 <script>
   import { onMount } from "svelte";
+  import { modelsForTool as pickModels } from "../lib/models.js";
 
   let chats = $state([]);
   let activeChat = $state(null);
@@ -48,7 +49,7 @@
   }
 
   function modelsForTool(tool) {
-    return modelsByProvider[tool] || allModels;
+    return pickModels(modelsByProvider, allModels, tool);
   }
 
   async function loadChats() {

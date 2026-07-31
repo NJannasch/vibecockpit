@@ -1,5 +1,6 @@
 <script>
   import { fetchJobs, createJob, updateJob, deleteJob, triggerJob, pauseJob, resumeJob, cancelJob, fetchBoards, fetchSessions } from "../lib/api.js";
+  import { modelsForTool as pickModels } from "../lib/models.js";
 
   let jobs = $state([]);
   let boards = $state([]);
@@ -57,8 +58,7 @@
   }
 
   function modelsForTool(tool) {
-    if (!tool) return allModels;
-    return modelsByProvider[tool] || allModels;
+    return pickModels(modelsByProvider, allModels, tool);
   }
 
   let allProjectPaths = $derived(() => {
