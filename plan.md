@@ -1,0 +1,229 @@
+# Vibecockpit Maintainability and UI Flow Plan
+
+## Goal
+
+Keep Vibecockpit understandable as it grows from a session browser into a local
+agent control plane. Preserve the existing domain packages and improve the
+composition layer incrementally. This is not a rewrite.
+
+The target product flow is:
+
+```text
+task -> agent run -> session -> tool call -> resource/finding -> cost -> outcome
+```
+
+Every important entity should be linkable, and users should be able to move
+through this flow without losing filters or investigation context.
+
+## Current Assessment
+
+The Go domain packages for providers, behavior, memory, scheduler, boards, and
+harness have useful boundaries and tests. Complexity is concentrated in:
+
+- `frontend/src/App.svelte`: routing, global state, session UI, settings,
+  modals, polling, and application lifecycle.
+- `internal/web/server.go`: service construction, lifecycle, route
+  registration, and handlers for several domains.
+- Large feature components such as `BoardView.svelte`,
+  `CostsDashboard.svelte`, and `HarnessView.svelte`.
+- Frontend navigation and handler contracts, which currently have little
+  automated coverage.
+
+Refactor by responsibility and user workflow, not by arbitrary file size.
+
+## Phase 0: Correctness and Lifecycle
+
+- [ ] Add `memory` to the valid frontend routes so `/memory` survives reload
+  and direct navigation.
+- [ ] Route every page transition through one navigation function. Remove direct
+  `page = ...` mutations such as provider filtering and provider-path errors.
+- [ ] Start Scheduler polling on mount and clear it on destroy.
+- [ ] Consolidate first-run and returning-user initialization so completing the
+  onboarding wizard also starts notification polling and all required services.
+- [ ] Change behavior reindexing to poll `/api/behavior/status` until completion
+  instead of assuming it finishes after 250 ms.
+- [ ] Prevent duplicate intervals and overlapping requests across Dashboard,
+  Agents, Planner, Harness, Scheduler, and global session refresh.
+
+Acceptance criteria:
+
+- Every sidebar URL reloads to the same page.
+- Browser back and forward remain synchronized with the visible page.
+- Repeatedly entering and leaving a page creates at most one active poller.
+- Reindex progress and completion shown in the UI match backend state.
+
+## Phase 1: Frontend Composition
+
+- [ ] Reduce `App.svelte` to the application shell: sidebar, route outlet,
+  global modal host, toast host, theme, and startup lifecycle.
+- [ ] Extract `SessionsPage.svelte`, including search, grouping, tree/list
+  display, resume, model selection, and deletion.
+- [ ] Extract `SettingsPage.svelte`, including General, Agent, and MCP tabs.
+- [ ] Extract reusable `Sidebar.svelte` and `PageHeader.svelte` components.
+- [ ] Introduce a small route module/store. A full routing dependency is optional;
+  path parsing and history behavior must have one owner.
+- [ ] Split `lib/api.js` by domain: sessions, behavior, memory, harness, boards,
+  agents, chat, scheduler, inventory, and configuration.
+- [ ] Use one request helper for JSON decoding, error messages, cancellation, and
+  unavailable-feature responses.
+- [ ] Introduce a shared polling helper with cancellation, visibility awareness,
+  request deduplication, and explicit refresh support.
+
+Suggested frontend shape:
+
+```text
+frontend/src/
+  App.svelte
+  routes.js
+  pages/
+    SessionsPage.svelte
+    SettingsPage.svelte
+    BehaviorPage.svelte
+  components/
+    Sidebar.svelte
+    PageHeader.svelte
+  lib/api/
+    client.js
+    sessions.js
+    behavior.js
+    harness.js
+```
+
+## Phase 2: Routable Investigation Flow
+
+- [ ] Support entity routes and query-backed filters:
+
+```text
+/behavior/activity?provider=codex&q=github.com&range=7d
+/behavior/traces/{provider}/{session}
+/agents/{task}
+/planner/{board}
+/sessions?provider=claude&project=example
+/settings/mcp
+```
+
+- [ ] Link a session to its transcript/memory results, behavior trace, and cost.
+- [ ] Link a finding to the exact trace event and preserve the originating filter.
+- [ ] Link an agent run to its board task, scheduled job, session, trace, and diff.
+- [ ] Make heatmap cells open a filtered trace list for that time/category bucket.
+- [ ] Make domain and sensitive-path facets open all related sessions/findings.
+- [ ] Preserve selected tabs, filters, and entities across navigation and reload.
+
+## Phase 3: Embedded Terminal Workspace
+
+Add an in-browser terminal workspace for resuming local and SSH-discovered
+sessions without requiring a desktop terminal on the machine running the
+browser. This complements the existing external-terminal launch path; it does
+not replace it.
+
+- [ ] Add a `Terminal` route with persistent tabs; each tab owns one independently
+  running terminal session.
+- [ ] Offer `Open in web terminal` and `Open in external terminal` from
+  Sessions, Memory, Agents, and behavior traces.
+- [ ] Start local sessions from the provider's existing `ResumeCommand`, with
+  the recorded working directory, model override, and sanitized environment.
+- [ ] Start remote sessions through the configured SSH source, then run the
+  provider-specific resume command in the recorded remote working directory.
+- [ ] Use a real PTY on the execution host and stream input/output over an
+  authenticated WebSocket. Support resize, UTF-8, colors, alternate-screen mode,
+  and clean exit status.
+- [ ] Use a proven browser terminal such as xterm.js.
+- [ ] Keep processes in a server-owned registry independent of the visible page.
+  Switching tabs or navigating elsewhere must not stop them.
+- [ ] Allow tabs to be renamed, reordered, closed, and restored from a list of
+  active terminals. Show provider, host, project, state, and unread activity.
+- [ ] Keep a bounded output ring buffer for browser reconnection after refresh.
+- [ ] Define detach, terminate, reconnect, idle timeout, server restart, and
+  orphan-cleanup behavior explicitly.
+- [ ] Support multiple simultaneous local and remote sessions with configurable
+  per-user and global limits.
+- [ ] Audit terminal ID, session ID, provider, host, start/end time, initiator,
+  and exit status. Do not persist keystrokes or raw output by default.
+
+Security requirements:
+
+- Enable the feature only on loopback by default. Non-loopback access requires
+  the existing bearer token and secure WebSockets behind TLS.
+- Validate `Origin`, authorize create/attach/input/resize/close operations, and
+  use unguessable terminal IDs.
+- Construct commands from provider APIs and structured arguments. Never accept
+  an arbitrary shell command through the resume endpoint.
+- Resolve sessions and remote sources server-side. The browser must not supply a
+  trusted executable, working directory, SSH destination, or identity file.
+- Reuse SSH host-key verification and configured authentication. Never expose
+  private keys, agent credentials, or environment variables to the browser.
+- Make large or multiline paste explicit and display the remote host prominently.
+
+Acceptance criteria:
+
+- At least three local/remote terminals can run concurrently in separate tabs.
+- Tabs remain connected while navigating between Vibecockpit pages.
+- Refresh can reattach to live PTYs and restore bounded recent output.
+- Closing a tab explicitly offers detach or terminate.
+- A modified request cannot execute a different binary, directory, provider, or
+  SSH host.
+
+## Phase 4: Navigation and Information Architecture
+
+- [ ] Group the flat sidebar into product areas:
+  - Operate: Planner, Agents, Harness, Scheduler, Chat
+  - Observe: Sessions, Behavior, Costs
+  - Knowledge: Memory, Inventory
+  - System: Settings
+- [ ] Keep Dashboard focused on current work, recent findings, cost movement, and
+  actions requiring attention.
+- [ ] Use consistent vocabulary for task, run, session, trace, and tool call.
+- [ ] Make provider coverage and index state visible where data may be partial.
+
+## Phase 5: Backend Composition and Lifecycle
+
+- [ ] Keep `internal/web/server.go` limited to server construction and lifecycle.
+- [ ] Move route registration into `routes.go` and group handlers by feature:
+  `sessions.go`, `boards.go`, `agents.go`, `chat.go`, and `scheduler.go`.
+- [ ] Create a testable `NewServer` that returns an `http.Handler` without
+  starting background services or binding a port.
+- [ ] Add an explicit `Close`/shutdown path for the scheduler, dispatcher,
+  GitHub sync, indexes, database handles, and background work.
+- [ ] Replace unbounded `context.Background()` jobs with a server-owned context.
+- [ ] Preserve existing domain packages; do not move domain behavior into HTTP
+  handlers.
+
+## Phase 6: Behavior Query Performance
+
+- [ ] Measure activity endpoint latency and database size at 10k, 100k, and 1M
+  tool calls before changing storage.
+- [ ] Store provider, category, timestamp, sensitivity, and agent identity as
+  indexed columns rather than filtering only from `event_json`.
+- [ ] Normalize paths and domains into resource tables if measurements show that
+  JSON decoding or fuzzy filtering is the bottleneck.
+- [ ] Push time, provider, and category predicates into SQL.
+- [ ] Consider materialized hourly/daily buckets only after indexed raw queries
+  are insufficient.
+- [ ] Keep raw event JSON as the lossless source for trace reconstruction.
+
+## Phase 7: Verification
+
+- [ ] Add frontend unit tests for route parsing, query serialization, search, and
+  polling cleanup.
+- [ ] Add Playwright smoke tests for every sidebar route, reload, back/forward,
+  entity deep links, mobile layout, and onboarding completion.
+- [ ] Add `httptest` contract tests for each web feature, including unavailable
+  services, invalid parameters, and background-job status.
+- [ ] Retain provider fixtures and behavior-model tests for Claude, Codex, and Kimi.
+- [ ] Require `go test ./...`, `go vet ./...`, frontend lint/build, and the
+  Playwright smoke suite before merging structural changes.
+
+## Delivery Order
+
+1. Correct routing, lifecycle, and reindex status defects.
+2. Add smoke tests that lock down current user-visible behavior.
+3. Extract Sessions and Settings from `App.svelte`.
+4. Introduce entity routes and cross-feature links.
+5. Implement the local PTY terminal workspace, then add SSH-backed terminals.
+6. Split web server composition and add graceful shutdown.
+7. Benchmark behavior queries, then optimize storage only where measurements
+   demonstrate a need.
+8. Reorganize sidebar groups after deep links and cross-feature flows work.
+
+Each phase should be independently reviewable and committed without mixing
+behavior changes with broad visual restyling.
