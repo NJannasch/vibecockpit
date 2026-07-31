@@ -27,13 +27,14 @@ type Dispatcher struct {
 	activeFn func() []runner.AgentRun
 
 	capPausedLogged bool
+	slotsBusyLogged bool
 }
 
 func NewDispatcher(cfg *config.Config) *Dispatcher {
 	d := &Dispatcher{
 		cfg:      cfg,
 		stopCh:   make(chan struct{}),
-		activeFn: runner.GetActiveRuns,
+		activeFn: runner.GetRunningRuns,
 	}
 	d.runFn = func(taskID, boardName string) error {
 		return runner.Run(cfg, runner.RunOpts{TaskID: taskID, BoardName: boardName, Headless: true})
@@ -107,8 +108,13 @@ func (d *Dispatcher) DispatchOnce() {
 	}
 	slots := maxConc - len(active)
 	if slots <= 0 {
+		if !d.slotsBusyLogged {
+			fmt.Fprintf(os.Stderr, "harness: %d run(s) active, all %d slot(s) busy — dispatch idle\n", len(active), maxConc)
+			d.slotsBusyLogged = true
+		}
 		return
 	}
+	d.slotsBusyLogged = false
 
 	type candidate struct {
 		board *board.Board

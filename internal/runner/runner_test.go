@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"vibecockpit/internal/board"
 	"vibecockpit/internal/config"
@@ -489,4 +490,43 @@ func TestCommentOnIssueErrorSwallowed(t *testing.T) {
 
 	// Must not panic or propagate — failures are logged to stderr only.
 	commentOnIssue(&board.Task{ExternalRef: "github:acme/widgets#42"}, "x")
+}
+
+func TestGetRunningRunsReapsZombies(t *testing.T) {
+	trackerMu.Lock()
+	oldPath := persistPath
+	persistPath = filepath.Join(t.TempDir(), "test-agents.json")
+	oldRuns := activeRuns
+	activeRuns = map[string]*AgentRun{
+		"zombie": {TaskID: "zombie", PID: 99999999, Status: "running", StartedAt: time.Now()},
+		"alive":  {TaskID: "alive", PID: os.Getpid(), Status: "running", StartedAt: time.Now()},
+		"done":   {TaskID: "done", Status: "completed"},
+	}
+	trackerMu.Unlock()
+	defer func() {
+		trackerMu.Lock()
+		persistPath = oldPath
+		activeRuns = oldRuns
+		trackerMu.Unlock()
+	}()
+
+	runs := GetRunningRuns()
+	if len(runs) != 1 || runs[0].TaskID != "alive" {
+		t.Fatalf("GetRunningRuns = %+v, want only the alive run", runs)
+	}
+
+	trackerMu.Lock()
+	z := activeRuns["zombie"]
+	trackerMu.Unlock()
+	if z.Status != "failed" || z.ExitCode != -1 {
+		t.Errorf("zombie run = %s/exit %d, want failed/exit -1", z.Status, z.ExitCode)
+	}
+
+	// Finished runs keep their recorded status and are never returned.
+	trackerMu.Lock()
+	d := activeRuns["done"]
+	trackerMu.Unlock()
+	if d.Status != "completed" {
+		t.Errorf("completed run = %s, want untouched", d.Status)
+	}
 }

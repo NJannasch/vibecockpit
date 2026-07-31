@@ -137,6 +137,37 @@ func GetActiveRuns() []AgentRun {
 	return runs
 }
 
+// GetRunningRuns returns only the runs actually in flight. Zombie
+// entries — status "running" but the process is gone (agent killed,
+// crashed, or the server restarted mid-run) — are reaped to "failed"
+// so they stop occupying dispatcher slots. PID reuse can fool the
+// liveness check; same accepted risk as the reaping in init().
+func GetRunningRuns() []AgentRun {
+	trackerMu.Lock()
+	defer trackerMu.Unlock()
+	var runs []AgentRun
+	reaped := false
+	for _, r := range activeRuns {
+		if r.Status != "running" {
+			continue
+		}
+		if !isProcessAlive(r.PID) {
+			r.Status = "failed"
+			r.ExitCode = -1
+			reaped = true
+			continue
+		}
+		run := *r
+		run.Elapsed = time.Since(run.StartedAt).Truncate(time.Second).String()
+		run.Source = runSource(run.TaskID)
+		runs = append(runs, run)
+	}
+	if reaped {
+		persistRuns()
+	}
+	return runs
+}
+
 func GetRun(taskID string) *AgentRun {
 	trackerMu.Lock()
 	defer trackerMu.Unlock()
