@@ -144,3 +144,41 @@ func TestStoreThreadsAndReactions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStoreDraftReadStateAndUnreadCount(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Unread"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveDraft(Draft{ConversationID: c.ID, ActorID: "local-user", Content: "continue this", ThreadID: "thread-1", Context: []ContextRef{{Kind: "session", EntityID: "s1", Label: "Session"}}}); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := s.GetDraft(c.ID, "local-user")
+	if err != nil || draft.Content != "continue this" || len(draft.Context) != 1 {
+		t.Fatalf("draft=%+v err=%v", draft, err)
+	}
+	message, event, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "new message"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversations, err := s.ListConversations("local-user")
+	if err != nil || len(conversations) != 1 || conversations[0].UnreadCount != 1 {
+		t.Fatalf("conversations=%+v err=%v", conversations, err)
+	}
+	if err := s.MarkRead(ReadState{ConversationID: c.ID, ActorID: "local-user", LastSequence: event.Sequence, MessageID: message.ID}); err != nil {
+		t.Fatal(err)
+	}
+	conversations, err = s.ListConversations("local-user")
+	if err != nil || conversations[0].UnreadCount != 0 {
+		t.Fatalf("read conversations=%+v err=%v", conversations, err)
+	}
+	state, err := s.GetReadState(c.ID, "local-user")
+	if err != nil || state.LastSequence != event.Sequence || state.MessageID != message.ID {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+}

@@ -271,6 +271,89 @@ func (s *server) handleCollaborationSearch(w http.ResponseWriter, r *http.Reques
 	_ = json.NewEncoder(w).Encode(results)
 }
 
+func (s *server) handleGetCollaborationDraft(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	draft, err := s.collab.GetDraft(r.PathValue("id"), localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(draft)
+}
+
+func (s *server) handleSaveCollaborationDraft(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var draft collaboration.Draft
+	if err := json.NewDecoder(r.Body).Decode(&draft); err != nil {
+		jsonError(w, "invalid draft", http.StatusBadRequest)
+		return
+	}
+	draft.ConversationID = r.PathValue("id")
+	draft.ActorID = localActorID
+	if len(draft.Content) > 20000 {
+		jsonError(w, "draft is too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if err := s.collab.SaveDraft(draft); err != nil {
+		jsonError(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(draft)
+}
+
+func (s *server) handleDeleteCollaborationDraft(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	if err := s.collab.DeleteDraft(r.PathValue("id"), localActorID); err != nil {
+		jsonError(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+}
+
+func (s *server) handleGetCollaborationRead(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	state, err := s.collab.GetReadState(r.PathValue("id"), localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(state)
+}
+
+func (s *server) handleMarkCollaborationRead(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var state collaboration.ReadState
+	if err := json.NewDecoder(r.Body).Decode(&state); err != nil {
+		jsonError(w, "invalid read state", http.StatusBadRequest)
+		return
+	}
+	state.ConversationID = r.PathValue("id")
+	state.ActorID = localActorID
+	if state.LastSequence < 0 {
+		state.LastSequence = 0
+	}
+	if err := s.collab.MarkRead(state); err != nil {
+		jsonError(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(state)
+}
+
 func queryLimit(r *http.Request, fallback int) int {
 	limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
 	if err != nil || limit <= 0 {

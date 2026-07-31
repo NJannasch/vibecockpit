@@ -44,16 +44,18 @@ type AgentProfile struct {
 }
 
 type Conversation struct {
-	ID           string `json:"id"`
-	Kind         string `json:"kind"`
-	Name         string `json:"name"`
-	Topic        string `json:"topic,omitempty"`
-	Project      string `json:"project,omitempty"`
-	Host         string `json:"host,omitempty"`
-	CreatedAt    string `json:"createdAt"`
-	UpdatedAt    string `json:"updatedAt"`
-	AgentCount   int    `json:"agentCount"`
-	MessageCount int    `json:"messageCount"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	Topic          string `json:"topic,omitempty"`
+	Project        string `json:"project,omitempty"`
+	Host           string `json:"host,omitempty"`
+	CreatedAt      string `json:"createdAt"`
+	UpdatedAt      string `json:"updatedAt"`
+	AgentCount     int    `json:"agentCount"`
+	MessageCount   int    `json:"messageCount"`
+	UnreadCount    int    `json:"unreadCount"`
+	LatestSequence int64  `json:"latestSequence"`
 }
 
 type Thread struct {
@@ -126,6 +128,24 @@ type Event struct {
 	ActorID        string          `json:"actorId"`
 	CreatedAt      string          `json:"createdAt"`
 	Payload        json.RawMessage `json:"payload"`
+}
+
+type Draft struct {
+	ConversationID string       `json:"conversationId"`
+	ActorID        string       `json:"actorId"`
+	Content        string       `json:"content"`
+	ThreadID       string       `json:"threadId,omitempty"`
+	ReplyToID      string       `json:"replyToId,omitempty"`
+	Context        []ContextRef `json:"context,omitempty"`
+	UpdatedAt      string       `json:"updatedAt"`
+}
+
+type ReadState struct {
+	ConversationID string `json:"conversationId"`
+	ActorID        string `json:"actorId"`
+	LastSequence   int64  `json:"lastSequence"`
+	MessageID      string `json:"messageId,omitempty"`
+	UpdatedAt      string `json:"updatedAt"`
 }
 
 type Store struct {
@@ -235,6 +255,9 @@ func (s *Store) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_turns_state ON agent_turns(status, conversation_id, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_threads_conversation ON threads(conversation_id, updated_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_conversation ON events(conversation_id, sequence)`,
+		`CREATE TABLE IF NOT EXISTS drafts (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', context_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
+		`CREATE TABLE IF NOT EXISTS read_state (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), last_sequence INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
+		`CREATE INDEX IF NOT EXISTS idx_read_state_actor ON read_state(actor_id, updated_at)`,
 		`CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(message_id UNINDEXED, conversation_id UNINDEXED, content)`,
 	}
 	for _, statement := range statements {
@@ -374,7 +397,7 @@ func (s *Store) createConversation(c Conversation, members []Membership, dmKey *
 }
 
 func (s *Store) ListConversations(actorID string) ([]Conversation, error) {
-	rows, err := s.db.Query(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id) FROM conversations c JOIN memberships m ON m.conversation_id = c.id WHERE m.actor_id = ? ORDER BY c.updated_at DESC`, actorID)
+	rows, err := s.db.Query(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), (SELECT COUNT(*) FROM events ue WHERE ue.conversation_id = c.id AND ue.kind = 'message.created' AND ue.sequence > COALESCE((SELECT last_sequence FROM read_state rs WHERE rs.conversation_id = c.id AND rs.actor_id = ?), 0)), COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c JOIN memberships m ON m.conversation_id = c.id WHERE m.actor_id = ? ORDER BY c.updated_at DESC`, actorID, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +425,7 @@ func (s *Store) HasConversation(id string) bool {
 
 func (s *Store) GetConversation(id, actorID string) (Conversation, []Membership, error) {
 	var c Conversation
-	row := s.db.QueryRow(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id) FROM conversations c JOIN memberships own ON own.conversation_id = c.id AND own.actor_id = ? WHERE c.id = ?`, actorID, id)
+	row := s.db.QueryRow(`SELECT c.id, c.kind, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), (SELECT COUNT(*) FROM events ue WHERE ue.conversation_id = c.id AND ue.kind = 'message.created' AND ue.sequence > COALESCE((SELECT last_sequence FROM read_state rs WHERE rs.conversation_id = c.id AND rs.actor_id = ?), 0)), COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c JOIN memberships own ON own.conversation_id = c.id AND own.actor_id = ? WHERE c.id = ?`, actorID, actorID, id)
 	if err := scanConversationMeta(row, &c); err != nil {
 		return c, nil, err
 	}
@@ -848,7 +871,7 @@ func (s *Store) Replay(after int64, conversationID, actorID string, limit int) (
 }
 
 func scanConversationMeta(scanner interface{ Scan(...any) error }, c *Conversation) error {
-	return scanner.Scan(&c.ID, &c.Kind, &c.Name, &c.Topic, &c.Project, &c.Host, &c.CreatedAt, &c.UpdatedAt, &c.AgentCount, &c.MessageCount)
+	return scanner.Scan(&c.ID, &c.Kind, &c.Name, &c.Topic, &c.Project, &c.Host, &c.CreatedAt, &c.UpdatedAt, &c.AgentCount, &c.MessageCount, &c.UnreadCount, &c.LatestSequence)
 }
 
 func NewMessageID() string { return newID("msg") }
@@ -874,6 +897,85 @@ func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
 		result = append(result, message)
 	}
 	return result, rows.Err()
+}
+
+func (s *Store) GetDraft(conversationID, actorID string) (Draft, error) {
+	if err := s.requireMembership(conversationID, actorID); err != nil {
+		return Draft{}, err
+	}
+	var draft Draft
+	var contextJSON string
+	err := s.db.QueryRow(`SELECT conversation_id, actor_id, content, thread_id, reply_to_id, context_json, updated_at FROM drafts WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&draft.ConversationID, &draft.ActorID, &draft.Content, &draft.ThreadID, &draft.ReplyToID, &contextJSON, &draft.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Draft{ConversationID: conversationID, ActorID: actorID}, nil
+	}
+	if err != nil {
+		return Draft{}, err
+	}
+	if contextJSON != "" {
+		_ = json.Unmarshal([]byte(contextJSON), &draft.Context)
+	}
+	return draft, nil
+}
+
+func (s *Store) SaveDraft(draft Draft) error {
+	if err := s.requireMembership(draft.ConversationID, draft.ActorID); err != nil {
+		return err
+	}
+	if draft.UpdatedAt == "" {
+		draft.UpdatedAt = now()
+	}
+	contextJSON, err := json.Marshal(draft.Context)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO drafts(conversation_id, actor_id, content, thread_id, reply_to_id, context_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id, actor_id) DO UPDATE SET content = excluded.content, thread_id = excluded.thread_id, reply_to_id = excluded.reply_to_id, context_json = excluded.context_json, updated_at = excluded.updated_at`, draft.ConversationID, draft.ActorID, draft.Content, draft.ThreadID, draft.ReplyToID, string(contextJSON), draft.UpdatedAt)
+	return err
+}
+
+func (s *Store) DeleteDraft(conversationID, actorID string) error {
+	if err := s.requireMembership(conversationID, actorID); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM drafts WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID)
+	return err
+}
+
+func (s *Store) GetReadState(conversationID, actorID string) (ReadState, error) {
+	if err := s.requireMembership(conversationID, actorID); err != nil {
+		return ReadState{}, err
+	}
+	var state ReadState
+	err := s.db.QueryRow(`SELECT conversation_id, actor_id, last_sequence, message_id, updated_at FROM read_state WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&state.ConversationID, &state.ActorID, &state.LastSequence, &state.MessageID, &state.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ReadState{ConversationID: conversationID, ActorID: actorID}, nil
+	}
+	return state, err
+}
+
+func (s *Store) MarkRead(state ReadState) error {
+	if err := s.requireMembership(state.ConversationID, state.ActorID); err != nil {
+		return err
+	}
+	if state.UpdatedAt == "" {
+		state.UpdatedAt = now()
+	}
+	_, err := s.db.Exec(`INSERT INTO read_state(conversation_id, actor_id, last_sequence, message_id, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id, actor_id) DO UPDATE SET last_sequence = MAX(read_state.last_sequence, excluded.last_sequence), message_id = CASE WHEN excluded.last_sequence >= read_state.last_sequence THEN excluded.message_id ELSE read_state.message_id END, updated_at = excluded.updated_at`, state.ConversationID, state.ActorID, state.LastSequence, state.MessageID, state.UpdatedAt)
+	return err
+}
+
+func (s *Store) requireMembership(conversationID, actorID string) error {
+	if conversationID == "" || actorID == "" {
+		return errors.New("conversation and actor are required")
+	}
+	var allowed int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&allowed); err != nil {
+		return err
+	}
+	if allowed == 0 {
+		return fmt.Errorf("conversation access denied")
+	}
+	return nil
 }
 
 func appendEventTx(tx *sql.Tx, kind, conversationID, threadID, actorID string, payload any) (Event, error) {

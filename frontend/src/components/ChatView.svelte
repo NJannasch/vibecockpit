@@ -32,6 +32,7 @@
   let attachedContext = $state([]);
   let replyTo = $state(null);
   let contextSearching = $state(false);
+  let draftSaveTimer = $state(null);
   let collaborationSocket = $state(null);
   let collaborationReconnectTimer = $state(null);
   let collaborationStreamID = $state("");
@@ -219,9 +220,13 @@
   }
 
   async function selectChat(id) {
+    if (activeChat?.id && isDurableChat(activeChat.id)) await persistDraft(activeChat.id);
     stopTurnWatch();
     closeCollaborationStream();
     collaborationLastSequence = 0;
+    messageInput = "";
+    attachedContext = [];
+    replyTo = null;
     try {
       durableMode = isDurableChat(id);
       activeChat = await fetchChat(id);
@@ -232,9 +237,60 @@
     } else {
       loadFiles(id);
     }
+    if (durableMode) {
+      await loadDurableDraft(id);
+      await markConversationRead(activeChat?.latestSequence || 0, activeChat?.messages?.at(-1)?.id || "", id);
+    }
     if (durableMode && activeChat?.id === id) openCollaborationStream(id);
     if (hasActiveTurns(activeChat)) watchTurns(id);
     scrollToBottom();
+  }
+
+  async function loadDurableDraft(id) {
+    try {
+      const draft = await requestJSON(`/api/collaboration/conversations/${encodeURIComponent(id)}/draft`, {}, "Draft is unavailable");
+      messageInput = draft.content || "";
+      attachedContext = (draft.context || []).map(ref => ({ ...ref, id: ref.id || ref.entityId }));
+      replyTo = draft.replyToId ? activeChat?.messages?.find(message => message.id === draft.replyToId) || null : null;
+    } catch { /* a missing draft is equivalent to an empty composer */ }
+  }
+
+  async function persistDraft(id = activeChat?.id) {
+    if (!id || !isDurableChat(id)) return;
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    const refs = attachedContext.map(ref => ({ ...ref, entityId: ref.entityId || ref.id }));
+    try {
+      await requestJSON(`/api/collaboration/conversations/${encodeURIComponent(id)}/draft`, {
+        method: "PUT", headers: JSON_HEADERS,
+        body: JSON.stringify({ content: messageInput, threadId: replyTo?.threadId || replyTo?.id || "", replyToId: replyTo?.id || "", context: refs }),
+      }, "Draft could not be saved");
+    } catch { /* drafts are best effort and never block sending */ }
+  }
+
+  function scheduleDraftSave() {
+    if (!activeChat || !durableMode) return;
+    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => { draftSaveTimer = null; void persistDraft(activeChat.id); }, 350);
+  }
+
+  async function clearDurableDraft(id) {
+    if (!id || !isDurableChat(id)) return;
+    try {
+      await requestJSON(`/api/collaboration/conversations/${encodeURIComponent(id)}/draft`, { method: "DELETE" }, "Draft could not be cleared");
+    } catch { /* keep the sent message usable */ }
+  }
+
+  async function markConversationRead(sequence, messageID, id = activeChat?.id) {
+    if (!id || !isDurableChat(id) || !sequence) return;
+    try {
+      await requestJSON(`/api/collaboration/conversations/${encodeURIComponent(id)}/read`, {
+        method: "PUT", headers: JSON_HEADERS,
+        body: JSON.stringify({ lastSequence: sequence, messageId: messageID }),
+      }, "Read state could not be saved");
+    } catch { /* unread state will reconcile on the next open */ }
   }
 
   function closeCollaborationStream() {
@@ -263,6 +319,7 @@
     if (Number.isFinite(event.sequence)) {
       if (event.sequence <= collaborationLastSequence) return;
       collaborationLastSequence = event.sequence;
+      void markConversationRead(event.sequence, "", id);
     }
     if (event.conversationId !== id || !isDurableChat(id)) return;
     try {
@@ -430,6 +487,7 @@
       const result = await requestJSON(endpoint, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
       if (durableMode) {
         activeChat = await fetchChat(activeChat.id);
+        await clearDurableDraft(activeChat.id);
       } else {
         const queued = result.message || result;
         activeChat.messages = activeChat.messages.map((m, index) => index === activeChat.messages.length - 1 ? queued : m);
@@ -496,7 +554,10 @@
         onclick={() => selectChat(c.id)}
       >
         <div class="chat-item-name">{c.name}</div>
-        <div class="chat-item-meta">{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</div>
+        <div class="chat-item-meta">
+          <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
+          {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
+        </div>
       </button>
     {/each}
   </div>
@@ -751,7 +812,7 @@
         <div class="chat-input-row">
           <textarea
             class="chat-input"
-            bind:value={messageInput}
+            bind:value={messageInput} oninput={scheduleDraftSave}
             onkeydown={handleKey}
             placeholder="Type a message... (Enter to send, Shift+Enter for newline)"
             rows="2"
@@ -810,6 +871,8 @@
   .chat-item-active { border-color: var(--primary); background: var(--primary-glow, rgba(99,102,241,.06)); }
   .chat-item-name { font-size: .82rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat-item-meta { font-size: .68rem; color: var(--text-muted); }
+  .chat-item-meta { display: flex; align-items: center; gap: .35rem; }
+  .chat-item-unread { min-width: 1rem; padding: .05rem .25rem; border-radius: 999px; background: var(--primary); color: white; font-size: .6rem; font-weight: 700; text-align: center; }
 
   .chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 
