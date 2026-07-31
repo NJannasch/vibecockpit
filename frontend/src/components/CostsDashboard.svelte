@@ -1,5 +1,6 @@
 <script>
   import { providerColors, providerLabels } from "../lib/utils.js";
+  import { requestJSON } from "../lib/api.js";
   import { onMount } from "svelte";
 
   let { sessions, focusSessionId = "" } = $props();
@@ -8,9 +9,8 @@
 
   onMount(async () => {
     try {
-      const r = await fetch("/api/agents");
-      if (r.ok) {
-        const agents = await r.json();
+      const agents = await requestJSON("/api/agents", {}, "Agent cost data is unavailable");
+      {
         let task = 0, scheduled = 0, quick = 0, count = 0;
         for (const a of agents) {
           if (!a.cost) continue;

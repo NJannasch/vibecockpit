@@ -1,7 +1,7 @@
 <script>
   import { onMount } from "svelte";
   import { providerColors, providerLabels, relativeTime, computeDashboardData } from "../lib/utils.js";
-  import { fetchBoards } from "../lib/api.js";
+  import { fetchBoards, requestJSON } from "../lib/api.js";
   import { createPoller } from "../lib/polling.js";
 
   let { sessions, onnavigate, onlaunch, onfilterby, mcpEnabled = false } = $props();
@@ -47,32 +47,27 @@
 
   async function loadBehaviorStatus() {
     try {
-      const r = await fetch("/api/behavior/status");
-      if (r.ok) behaviorStatus = await r.json();
+      behaviorStatus = await requestJSON("/api/behavior/status", {}, "Behavior status is unavailable");
     } catch { behaviorStatus = null; }
   }
 
   async function loadAgents() {
     try {
-      const r = await fetch("/api/agents");
-      if (r.ok) agentRuns = await r.json();
+      agentRuns = await requestJSON("/api/agents", {}, "Agent data is unavailable");
     } catch { /* ignore */ }
   }
 
   async function stopAgent(taskId) {
     try {
-      await fetch(`/api/agents/${taskId}/stop`, { method: "POST" });
+      await requestJSON(`/api/agents/${taskId}/stop`, { method: "POST" }, "Could not stop agent");
       setTimeout(loadAgents, 1000);
     } catch { /* ignore */ }
   }
 
   async function viewLog(taskId) {
     try {
-      const r = await fetch(`/api/agents/${encodeURIComponent(taskId)}/log`);
-      if (r.ok) {
-        const d = await r.json();
-        agentLog = { open: true, taskId, ...d };
-      }
+      const d = await requestJSON(`/api/agents/${encodeURIComponent(taskId)}/log`, {}, "Agent log is unavailable");
+      agentLog = { open: true, taskId, ...d };
     } catch { /* ignore */ }
   }
 
