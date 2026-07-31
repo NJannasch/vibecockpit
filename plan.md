@@ -190,7 +190,7 @@ Acceptance criteria:
 
 ## Phase 6: Behavior Query Performance
 
-- [x] Measure activity endpoint latency and database size at 10k, 100k, and 1M
+- [ ] Measure activity endpoint latency and database size at 10k, 100k, and 1M
   tool calls before changing storage.
 - [ ] Store provider, category, timestamp, sensitivity, and agent identity as
   indexed columns rather than filtering only from `event_json`.
