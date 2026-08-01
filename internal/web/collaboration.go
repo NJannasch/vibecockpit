@@ -231,6 +231,12 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, "conversation not found", http.StatusNotFound)
 		return
 	}
+	var agentTargets []string
+	if legacyChat, chatErr := s.chatMgr.GetChat(id); chatErr == nil {
+		agentTargets = collaborationAgentTargets(legacyChat, req.Content, req.ReplyToID, req.Tools)
+	} else {
+		agentTargets = append([]string(nil), req.Tools...)
+	}
 	capabilities, err := collaboration.NormalizeApprovalCapabilities(req.Capabilities)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
@@ -238,7 +244,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	}
 	messageID := collaboration.NewMessageID()
 	messageStatus := "sent"
-	if len(capabilities) > 0 {
+	if len(capabilities) > 0 && len(agentTargets) > 0 {
 		messageStatus = "waiting_approval"
 	}
 	stored, event, err := s.collab.AddMessage(collaboration.Message{
@@ -250,11 +256,11 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, err.Error(), http.StatusConflict)
 		return
 	}
-	if len(capabilities) > 0 {
+	if len(capabilities) > 0 && len(agentTargets) > 0 {
 		approval, approvalEvent, err := s.collab.CreateApproval(collaboration.Approval{
 			ConversationID: id, ThreadID: req.ThreadID, MessageID: stored.ID, RequestedBy: localActorID,
 			Capabilities: capabilities, Reason: strings.TrimSpace(req.Reason), Tool: req.Tool, Model: req.Model,
-			MCPServers: req.MCPServers, Tools: req.Tools,
+			MCPServers: req.MCPServers, Tools: agentTargets,
 		})
 		if err != nil {
 			jsonError(w, err.Error(), http.StatusConflict)
@@ -265,13 +271,19 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "approval": approval, "approvalEvent": approvalEvent, "status": "waiting_approval"})
 		return
 	}
+	if len(agentTargets) == 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "status": "sent"})
+		return
+	}
 	legacyContext := make([]chat.ContextRef, 0, len(req.Context))
 	for _, ref := range req.Context {
 		legacyContext = append(legacyContext, chat.ContextRef{Kind: ref.Kind, ID: ref.EntityID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
 	}
 	result, err := s.chatMgr.SendMessageAsync(s.ctx, id, chat.SendOpts{
 		Content: req.Content, ThreadID: req.ThreadID, ReplyToID: req.ReplyToID, MessageID: messageID,
-		Tool: req.Tool, Model: req.Model, MCPServers: req.MCPServers, Context: legacyContext, Tools: req.Tools,
+		Tool: req.Tool, Model: req.Model, MCPServers: req.MCPServers, Context: legacyContext, Tools: agentTargets,
 	})
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusInternalServerError)

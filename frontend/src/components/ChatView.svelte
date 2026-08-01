@@ -928,6 +928,9 @@
             {/each}
           </select>
           <span class="chat-opt-hint">Override per message</span>
+          {#if durableMode && activeChat.kind !== "dm"}
+            <span class="chat-activation-hint">Use @agent to activate</span>
+          {/if}
         </div>
       </div>
     {:else}
@@ -1153,6 +1156,7 @@
     font-size: .72rem; background: var(--bg); color: var(--text); cursor: pointer;
   }
   .chat-opt-hint { font-size: .65rem; color: var(--text-muted); margin-left: auto; }
+  .chat-activation-hint { font-size: .65rem; color: var(--primary); }
 
   .chat-placeholder {
     flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
