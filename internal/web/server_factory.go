@@ -144,6 +144,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 	s.terminals.SetEventHandler(func(event terminal.AuditEvent) {
 		s.auditLog.Log("terminal."+event.Kind, map[string]any{"initiator": "web", "terminal": event.Info}, nil, 1)
 	})
+	s.startTelegramAdapter()
 	return s
 }
 

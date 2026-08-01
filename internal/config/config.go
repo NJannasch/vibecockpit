@@ -10,31 +10,45 @@ import (
 )
 
 type Config struct {
-	Version       string   `yaml:"version,omitempty"`
-	Terminal      string   `yaml:"terminal"`
-	CustomTermCmd string   `yaml:"custom_terminal_cmd,omitempty"`
-	NewProjectDir string   `yaml:"new_project_dir"`
-	Theme         string   `yaml:"theme,omitempty"`
-	SortBy        string   `yaml:"sort_by,omitempty"`
-	GroupBy       string            `yaml:"group_by,omitempty"`
-	DisabledProviders []string                `yaml:"disabled_providers,omitempty"`
-	ProviderPaths map[string]string          `yaml:"provider_paths,omitempty"`
-	PluginConfigs   map[string]map[string]any `yaml:"plugins,omitempty"`
-	RemoteSources   []map[string]any          `yaml:"remote_sources,omitempty"`
-	ExtraPath       []string                  `yaml:"extra_path,omitempty"`
-	AgentPrompt      string                    `yaml:"agent_prompt,omitempty"`
-	ToolConfigFiles  map[string]string         `yaml:"tool_config_files,omitempty"`
-	EnableMCP        bool                      `yaml:"enable_mcp,omitempty"`
-	EnableScanner   bool                      `yaml:"enable_scanner,omitempty"`
-	ScanSkipRules   []string                  `yaml:"scan_skip_rules,omitempty"`
-	ScanExtraHints  []string                  `yaml:"scan_extra_hints,omitempty"`
+	Version           string                    `yaml:"version,omitempty"`
+	Terminal          string                    `yaml:"terminal"`
+	CustomTermCmd     string                    `yaml:"custom_terminal_cmd,omitempty"`
+	NewProjectDir     string                    `yaml:"new_project_dir"`
+	Theme             string                    `yaml:"theme,omitempty"`
+	SortBy            string                    `yaml:"sort_by,omitempty"`
+	GroupBy           string                    `yaml:"group_by,omitempty"`
+	DisabledProviders []string                  `yaml:"disabled_providers,omitempty"`
+	ProviderPaths     map[string]string         `yaml:"provider_paths,omitempty"`
+	PluginConfigs     map[string]map[string]any `yaml:"plugins,omitempty"`
+	RemoteSources     []map[string]any          `yaml:"remote_sources,omitempty"`
+	ExtraPath         []string                  `yaml:"extra_path,omitempty"`
+	AgentPrompt       string                    `yaml:"agent_prompt,omitempty"`
+	ToolConfigFiles   map[string]string         `yaml:"tool_config_files,omitempty"`
+	EnableMCP         bool                      `yaml:"enable_mcp,omitempty"`
+	EnableScanner     bool                      `yaml:"enable_scanner,omitempty"`
+	ScanSkipRules     []string                  `yaml:"scan_skip_rules,omitempty"`
+	ScanExtraHints    []string                  `yaml:"scan_extra_hints,omitempty"`
 
-	GitHubSync []GitHubSyncConfig `yaml:"github_sync,omitempty"`
-	Webhooks   []WebhookConfig    `yaml:"webhooks,omitempty"`
-	Harness    HarnessConfig      `yaml:"harness,omitempty"`
-	Roles      map[string]RolePreset `yaml:"roles,omitempty"`
+	GitHubSync []GitHubSyncConfig      `yaml:"github_sync,omitempty"`
+	Webhooks   []WebhookConfig         `yaml:"webhooks,omitempty"`
+	Harness    HarnessConfig           `yaml:"harness,omitempty"`
+	Roles      map[string]RolePreset   `yaml:"roles,omitempty"`
 	Templates  map[string]TaskTemplate `yaml:"templates,omitempty"`
 	MCPServers map[string]MCPServerDef `yaml:"mcp_servers,omitempty"`
+	Telegram   TelegramConfig          `yaml:"telegram,omitempty"`
+}
+
+// TelegramConfig controls the optional collaboration adapter. BotToken should
+// normally come from VIBECOCKPIT_TELEGRAM_BOT_TOKEN rather than config.yaml.
+type TelegramConfig struct {
+	Enabled              bool     `yaml:"enabled,omitempty" json:"enabled"`
+	BotToken             string   `yaml:"bot_token,omitempty" json:"-"`
+	ConversationID       string   `yaml:"conversation_id,omitempty" json:"conversationId,omitempty"`
+	AllowedUsers         []string `yaml:"allowed_users,omitempty" json:"allowedUsers,omitempty"`
+	AllowedGroups        []string `yaml:"allowed_groups,omitempty" json:"allowedGroups,omitempty"`
+	RequireMentionGroups bool     `yaml:"require_mention_in_groups,omitempty" json:"requireMentionInGroups,omitempty"`
+	PollTimeoutSeconds   int      `yaml:"poll_timeout_seconds,omitempty" json:"pollTimeoutSeconds,omitempty"`
+	APIBaseURL           string   `yaml:"api_base_url,omitempty" json:"-"`
 }
 
 // RolePreset is a named agent specialization (triage, implement, critic,
@@ -75,10 +89,10 @@ type MCPServerDef struct {
 // DefaultRolePrompts are built-in prompts for the standard roles, used
 // when a role has neither prompt nor prompt_file configured.
 var DefaultRolePrompts = map[string]string{
-	"triage": `You are a triage agent. Analyze the task and improve its definition on the board via the vibecockpit MCP tools: clarify the description (problem, repro, scope) and add concrete acceptance criteria — use "run:" prefixed commands for automatable checks. Do NOT modify any code. Finish by moving the task back to the backlog column.`,
+	"triage":    `You are a triage agent. Analyze the task and improve its definition on the board via the vibecockpit MCP tools: clarify the description (problem, repro, scope) and add concrete acceptance criteria — use "run:" prefixed commands for automatable checks. Do NOT modify any code. Finish by moving the task back to the backlog column.`,
 	"implement": `You are an implementation agent. Complete the task described below end-to-end: explore the codebase, make the changes, and verify them against the acceptance criteria. Commit your work with a descriptive message when done.`,
-	"critic": `You are a code review agent. Review the changes on the current branch (git diff main...HEAD) against the task's acceptance criteria. Look for correctness issues, missing tests, and violations of project conventions. Do NOT modify code — report your verdict. End your response with exactly one line: VERDICT: PASS or VERDICT: FAIL followed by reasoning.`,
-	"fixer": `You are a fixer agent. A previous attempt or CI run failed. Read the task description and the failure context below, then make the minimal changes needed to make all acceptance criteria pass. Commit your fixes when done.`,
+	"critic":    `You are a code review agent. Review the changes on the current branch (git diff main...HEAD) against the task's acceptance criteria. Look for correctness issues, missing tests, and violations of project conventions. Do NOT modify code — report your verdict. End your response with exactly one line: VERDICT: PASS or VERDICT: FAIL followed by reasoning.`,
+	"fixer":     `You are a fixer agent. A previous attempt or CI run failed. Read the task description and the failure context below, then make the minimal changes needed to make all acceptance criteria pass. Commit your fixes when done.`,
 }
 
 // RolePresetFor resolves a role name to its preset: user-defined roles
@@ -97,9 +111,9 @@ func (c *Config) RolePresetFor(name string) (preset RolePreset, ok bool) {
 // GitHubSyncConfig describes one repo whose issues/PRs are mirrored onto
 // a board by the harness poller.
 type GitHubSyncConfig struct {
-	Repo            string `yaml:"repo" json:"repo"`                             // owner/name
-	Board           string `yaml:"board" json:"board"`                           // target board name
-	Label           string `yaml:"label,omitempty" json:"label,omitempty"`       // only sync issues with this label
+	Repo            string `yaml:"repo" json:"repo"`                       // owner/name
+	Board           string `yaml:"board" json:"board"`                     // target board name
+	Label           string `yaml:"label,omitempty" json:"label,omitempty"` // only sync issues with this label
 	IntervalMinutes int    `yaml:"interval_minutes,omitempty" json:"intervalMinutes,omitempty"`
 	AutoDispatch    bool   `yaml:"auto_dispatch,omitempty" json:"autoDispatch,omitempty"`
 	Playbook        string `yaml:"playbook,omitempty" json:"playbook,omitempty"` // template applied to newly synced tasks
@@ -115,10 +129,10 @@ type HarnessConfig struct {
 // POST /api/webhooks/{name}. The HMAC secret is read from the
 // environment variable named by SecretEnv (never stored in config).
 type WebhookConfig struct {
-	Name      string `yaml:"name" json:"name"`                             // endpoint slug, e.g. "github"
-	Source    string `yaml:"source" json:"source"`                         // "github" (more sources later)
+	Name      string `yaml:"name" json:"name"`                                // endpoint slug, e.g. "github"
+	Source    string `yaml:"source" json:"source"`                            // "github" (more sources later)
 	SecretEnv string `yaml:"secret_env,omitempty" json:"secretEnv,omitempty"` // env var holding the HMAC secret
-	Board     string `yaml:"board" json:"board"`                           // target board for created tasks
+	Board     string `yaml:"board" json:"board"`                              // target board for created tasks
 }
 
 var Models = []string{

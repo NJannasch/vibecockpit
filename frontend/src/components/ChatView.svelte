@@ -7,6 +7,7 @@
   let durableConversations = $state([]);
   let discoverableChats = $state([]);
   let collaborationProfiles = $state([]);
+  let adapterStatuses = $state([]);
   let durableConversationIDs = $state(new Set());
   let durableMode = $state(false);
   let activeChat = $state(null);
@@ -178,6 +179,7 @@
       collaborationProfiles = await requestJSON("/api/collaboration/profiles", {}, "Agent profiles are unavailable");
       durableConversations = await requestJSON("/api/collaboration/conversations", {}, "Conversation list is unavailable");
       discoverableChats = await requestJSON("/api/collaboration/discoverable", {}, "Discoverable channels are unavailable");
+      try { adapterStatuses = await requestJSON("/api/collaboration/adapters", {}, "Adapter status is unavailable"); } catch { adapterStatuses = []; }
       durableConversationIDs = new Set(durableConversations.map(c => c.id));
     } catch {
       collaborationProfiles = [];
@@ -1264,6 +1266,9 @@
               {collaborationConnection === "live" ? "Live" : collaborationConnection === "reconnecting" ? "Reconnecting" : "Offline"}
             </span>
           {/if}
+          {#each adapterStatuses.filter(adapter => adapter.enabled || adapter.state === "misconfigured") as adapter (adapter.adapter)}
+            <span class={"chat-adapter-status chat-adapter-" + (adapter.state || "unknown")} title={adapter.error || (adapter.adapter + " delivery")}>{adapter.adapter} · {adapter.state}</span>
+          {/each}
           <span class="chat-header-meta">{activeChat.kind || "dm"} · {visibilityLabel(activeChat)}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
           {#if activeChat.topic}<span class="chat-header-topic">{activeChat.topic}</span>{/if}
         </div>
@@ -1861,6 +1866,10 @@
   .chat-live-connecting, .chat-live-reconnecting { color: var(--warning, #f59e0b); }
   .chat-live-offline { color: var(--text-muted); }
   .chat-durable-badge { display: inline-flex; margin-left: .35rem; padding: .12rem .35rem; border: 1px solid var(--primary); border-radius: 999px; color: var(--primary); font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; vertical-align: middle; }
+  .chat-adapter-status { display: inline-flex; align-items: center; margin-left: .35rem; padding: .12rem .32rem; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: .6rem; font-weight: 700; text-transform: uppercase; letter-spacing: .035em; }
+  .chat-adapter-connected { border-color: color-mix(in srgb, var(--success, #16a34a) 45%, var(--border)); color: var(--success, #16a34a); }
+  .chat-adapter-degraded, .chat-adapter-error, .chat-adapter-misconfigured { border-color: color-mix(in srgb, var(--warning, #f59e0b) 55%, var(--border)); color: var(--warning, #b45309); }
+  .chat-adapter-stopped { color: var(--text-muted); }
   .chat-header-meta { font-size: .75rem; color: var(--text-muted); margin-left: .5rem; }
   .chat-header-topic { display: block; margin-top: .18rem; max-width: min(60vw, 520px); overflow: hidden; color: var(--text-muted); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
   .chat-header-actions { display: flex; align-items: center; gap: .4rem; }

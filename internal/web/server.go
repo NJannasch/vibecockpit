@@ -75,6 +75,7 @@ type server struct {
 	dispatcher         *harness.Dispatcher
 	webhooks           *harness.WebhookReceiver
 	terminals          *terminal.Manager
+	telegram           *telegramWorker
 	lastSeenAgents     map[string]string
 
 	memIndex   *memory.Index // nil if init failed; search endpoints will return empty
@@ -109,6 +110,9 @@ func (s *server) Close() error {
 		}
 		if s.dispatcher != nil {
 			s.dispatcher.Stop()
+		}
+		if s.telegram != nil {
+			s.telegram.stop()
 		}
 		if s.terminals != nil {
 			s.terminals.CloseAll()

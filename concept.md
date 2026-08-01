@@ -10,8 +10,9 @@ and mobile chat; open/private channel visibility, discoverable channels, and exp
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
 Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer policy evidence beyond the durable execution-policy flag
-and causality correlation, platform delivery workers for external adapters, and
-Playwright/accessibility/load verification. Context references are now resolved
+and causality correlation, adapter parity for reactions/attachments/approval controls, and
+Playwright/accessibility/load verification. The first Telegram adapter worker now polls,
+threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
 
@@ -842,7 +843,7 @@ endpoint using the durable adapter-to-conversation mapping. A poll claims pendin
 or failed messages; the worker posts a receipt to
 `/api/collaboration/adapters/{adapter}/outbox/{messageId}/receipt`. Stale claims
 return to the queue after a short lease, while successful receipts are terminal.
-Reactions, typing, approvals, and platform-specific credentials remain adapter work.
+Typing is supported by the Telegram worker; reactions, attachments, approvals, and platform-specific credentials remain adapter work.
 
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
@@ -1423,7 +1424,7 @@ Acceptance criteria:
 | COL-019 | Causality chain and influence findings | COL-008, COL-018 |
 | COL-020 | Playwright DM, group, reconnect, approval, and mobile suite | Incremental |
 | COL-021 | Retention, backup, export, integrity, and performance tests | Core stable |
-| COL-022 | Inbound/outbound adapter bridge with durable claims/receipts; Telegram worker pending | Local release stable |
+| COL-022 | Inbound/outbound adapter bridge with durable claims/receipts; Telegram polling/send worker with Chat health status | Local release stable |
 
 The first reviewable milestone is COL-001 through COL-009. The first useful
 product milestone adds COL-010 through COL-014. Channels and multi-agent rooms
@@ -1630,8 +1631,10 @@ board or scheduler redundant.
   recovery, and delivery receipts.
 - [ ] Define the complete adapter interface for receive, send, react, typing, approval
   controls, threads, attachments, and delivery receipts.
-- [ ] Add Telegram as the first adapter using the proven `nono-agent` interaction
-  vocabulary.
+- [x] Add Telegram as the first adapter using the proven `nono-agent` interaction
+  vocabulary for polling, allowlists, typing, inbound threads, and outbox sends.
+- [ ] Add Telegram reactions, attachments, approval buttons, and per-topic
+  external thread identity.
 - [x] Add external ID mapping, retry, deduplication, delivery state, and
   echo-loop prevention for the transport-neutral bridge.
 - [ ] Add adapter-specific rate limits and attachment quarantine.
