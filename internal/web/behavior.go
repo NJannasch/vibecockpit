@@ -2,9 +2,11 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"vibecockpit/internal/behavior"
@@ -111,6 +113,62 @@ func (s *server) handleBehaviorFindings(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"available": true, "findings": result})
+}
+
+func findingMatchesFacet(finding behavior.Finding, kind, value string) bool {
+	value = strings.TrimSpace(strings.ToLower(value))
+	if value == "" {
+		return false
+	}
+	evidence := finding.Evidence
+	if kind == "path" {
+		path, _ := evidence["path"].(string)
+		return strings.EqualFold(strings.TrimSpace(path), value)
+	}
+	if kind == "domain" {
+		if source, ok := evidence["source"].(string); ok && strings.EqualFold(strings.TrimSpace(source), value) {
+			return true
+		}
+		if domains, ok := evidence["sourceDomains"].([]any); ok {
+			for _, domain := range domains {
+				if strings.EqualFold(strings.TrimSpace(fmt.Sprint(domain)), value) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (s *server) handleBehaviorFacet(w http.ResponseWriter, r *http.Request) {
+	if s.behavior == nil {
+		writeBehaviorUnavailable(w)
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	value := strings.TrimSpace(r.URL.Query().Get("value"))
+	if (kind != "path" && kind != "domain") || value == "" {
+		jsonError(w, "kind (path or domain) and value are required", http.StatusBadRequest)
+		return
+	}
+	activity, err := s.behavior.Activity(behavior.ActivityOptions{Query: value, Provider: r.URL.Query().Get("provider"), Bucket: 24 * time.Hour})
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	findings, err := s.behavior.Findings(500)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	related := make([]behavior.Finding, 0)
+	for _, finding := range findings {
+		if findingMatchesFacet(finding, kind, value) {
+			related = append(related, finding)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"available": true, "kind": kind, "value": value, "sessions": activity.Sessions, "findings": related})
 }
 
 func (s *server) handleBehaviorTransitions(w http.ResponseWriter, r *http.Request) {

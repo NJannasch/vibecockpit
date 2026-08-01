@@ -39,6 +39,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/behavior/findings", s.handleBehaviorFindings)
 	mux.HandleFunc("GET /api/behavior/transitions", s.handleBehaviorTransitions)
 	mux.HandleFunc("GET /api/behavior/activity", s.handleBehaviorActivity)
+	mux.HandleFunc("GET /api/behavior/facet", s.handleBehaviorFacet)
 	mux.HandleFunc("POST /mcp", s.handleMCPHTTP)
 	mux.HandleFunc("GET /api/boards", s.handleGetBoards)
 	mux.HandleFunc("GET /api/boards/{name}", s.handleGetBoard)

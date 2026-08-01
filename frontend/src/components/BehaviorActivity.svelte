@@ -1,6 +1,6 @@
 <script>
   import { requestJSON } from "../lib/api.js";
-  let { providers = [], ontrace, onfacet, initialQuery = "", initialProvider = "", initialCategory = "", initialRange = "30d" } = $props();
+  let { providers = [], ontrace, onfacet, onfinding, initialQuery = "", initialProvider = "", initialCategory = "", initialRange = "30d" } = $props();
 
   let query = $state("");
   let provider = $state("");
@@ -18,6 +18,10 @@
   let error = $state("");
   let activity = $state({ buckets: [], paths: [], domains: [], matched: 0 });
   let selectedBucket = $state(null);
+  let selectedFacet = $state(null);
+  let facetFindings = $state([]);
+  let facetLoading = $state(false);
+  let facetError = $state("");
 
   function sinceFor(value) {
     const now = Date.now();
@@ -79,10 +83,27 @@
     return [...new Set(items.map((item) => item.provider))].sort();
   }
 
-  function chooseFacet(value) {
+  function chooseFacet(value, kind) {
     query = value;
     selectedBucket = null;
-    onfacet?.(value, provider);
+    void loadFacet(value, kind);
+  }
+
+  async function loadFacet(value, kind) {
+    selectedFacet = { value, kind };
+    facetFindings = [];
+    facetError = "";
+    facetLoading = true;
+    try {
+      const params = new URLSearchParams({ kind, value });
+      if (provider) params.set("provider", provider);
+      const result = await requestJSON("/api/behavior/facet?" + params.toString(), {}, "Related behavior evidence is unavailable");
+      facetFindings = result.findings || [];
+    } catch (err) {
+      facetError = err?.message || "Related behavior evidence is unavailable";
+    } finally {
+      facetLoading = false;
+    }
   }
 
   function chooseBucket(item) {
@@ -204,7 +225,7 @@
       {#if activity.paths?.length}
         <div class="facet-list">
           {#each activity.paths.slice(0, 30) as item (item.value)}
-            <button onclick={() => chooseFacet(item.value)} title={"Filter by " + item.value}>
+            <button onclick={() => chooseFacet(item.value, "path")} title={"Filter by " + item.value}>
               <span class:sensitive={item.sensitive}>{item.value}</span>
               {#if item.sensitive}<em>Sensitive</em>{/if}
               <strong>{item.count}</strong>
@@ -218,7 +239,7 @@
       {#if activity.domains?.length}
         <div class="facet-list">
           {#each activity.domains.slice(0, 30) as item (item.value)}
-            <button onclick={() => chooseFacet(item.value)} title={"Filter by " + item.value}>
+            <button onclick={() => chooseFacet(item.value, "domain")} title={"Filter by " + item.value}>
               <span>{item.value}</span><strong>{item.count}</strong>
             </button>
           {/each}
@@ -227,6 +248,36 @@
     </section>
   </div>
 
+
+  {#if selectedFacet}
+    <section class="facet-related">
+      <div class="resource-head">
+        <strong>Related evidence</strong>
+        <span>{selectedFacet.kind} · {selectedFacet.value}</span>
+      </div>
+      {#if facetLoading}
+        <div class="facet-empty">Loading related findings...</div>
+      {:else if facetError}
+        <div class="activity-error">{facetError}</div>
+      {:else if facetFindings.length}
+        <div class="facet-list">
+          {#each facetFindings as finding (finding.id)}
+            <button onclick={() => onfinding?.(finding)} title="Open finding trace">
+              <span class="finding-severity" class:high={finding.severity === "high"}>{finding.severity}</span>
+              <span><strong>{finding.title}</strong><small>{finding.detail}</small></span>
+              <strong>{Math.round(finding.score)}</strong>
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <div class="facet-empty">No findings reference this facet.</div>
+      {/if}
+      <div class="facet-related-actions">
+        <button onclick={() => onfacet?.(selectedFacet.value, provider)} title="Open all matching sessions">Open matching sessions</button>
+        <button onclick={() => { selectedFacet = null; facetFindings = []; }} title="Close related evidence">Close</button>
+      </div>
+    </section>
+  {/if}
   {#if activity.sessions?.length}
     <section class="matching-traces">
       <div class="resource-head"><strong>Matching traces</strong><span>{activity.sessions.length}</span></div>
@@ -248,7 +299,7 @@
   .activity-error{padding:.6rem .8rem;color:var(--danger);font-size:.72rem;border-bottom:1px solid var(--border)}.activity-empty{min-height:10rem;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:.75rem}
   .heatmap-scroll{overflow:auto;padding:.75rem}.heatmap{display:grid;gap:3px;min-width:680px;align-items:center}.time-label{height:34px;font-size:0;color:var(--text-muted);writing-mode:vertical-rl;transform:rotate(180deg);overflow:visible}.time-label.show-label{font-size:.55rem}.category-label{text-transform:capitalize;text-align:right;padding-right:.35rem;font-size:.63rem;color:var(--text-secondary)}.heat-cell{aspect-ratio:1;min-height:17px;border:1px solid color-mix(in srgb,var(--border) 50%,transparent);border-radius:2px;background:transparent;cursor:pointer}.heat-cell:disabled{cursor:default}.heat-cell:not(:disabled):hover{outline:2px solid var(--primary);outline-offset:1px}
   .bucket-traces{border-top:1px solid var(--border)}
-  .matching-traces{border-top:1px solid var(--border)}
+  .matching-traces{border-top:1px solid var(--border)}.facet-related{border-top:1px solid var(--border)}.facet-related-actions{display:flex;gap:.35rem;padding:.55rem .8rem}.facet-related-actions button{border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text-secondary);padding:.25rem .45rem;font:inherit;font-size:.65rem;cursor:pointer}.facet-related-actions button:hover{border-color:var(--primary);color:var(--primary)}.facet-list button span:nth-child(2){display:flex;flex-direction:column;gap:.12rem;min-width:0;flex:1}.facet-list button span:nth-child(2) small{color:var(--text-secondary);font-size:.62rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.finding-severity{flex:0 0 auto;color:var(--text-secondary);font-size:.58rem;text-transform:uppercase}.finding-severity.high{color:var(--danger)}
   .resource-columns{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border)}.resource-columns>section+section{border-left:1px solid var(--border)}.resource-head{display:flex;justify-content:space-between;padding:.65rem .8rem;border-bottom:1px solid var(--border)}.resource-head strong{font-size:.72rem}.resource-head span{font-size:.65rem;color:var(--text-secondary)}
   .facet-list{max-height:18rem;overflow:auto}.facet-list button{display:flex;width:100%;align-items:center;gap:.5rem;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);padding:.52rem .8rem;text-align:left;cursor:pointer}.facet-list button:hover{background:var(--bg)}.facet-list span{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:10px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace}.facet-list span.sensitive{color:var(--danger)}.facet-list em{font-style:normal;color:var(--danger);font-size:.58rem;text-transform:uppercase}.facet-list strong{font-size:.64rem;color:var(--text-secondary)}.facet-empty{min-height:6rem;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:.7rem}
   @media(max-width:850px){.activity-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.activity-search{grid-column:1/-1}.resource-columns{grid-template-columns:1fr}.resource-columns>section+section{border-left:0;border-top:1px solid var(--border)}}

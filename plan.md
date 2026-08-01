@@ -106,7 +106,7 @@ frontend/src/
 - [x] Link a finding to the exact trace event and preserve the originating filter.
 - [x] Link an agent run to its board task, scheduled job, session, trace, and diff.
 - [x] Make heatmap cells open a filtered trace list for that time/category bucket.
-- [ ] Make domain and sensitive-path facets open all related sessions/findings.
+- [x] Make domain and sensitive-path facets open all related sessions/findings. Behavior Activity now shows matching findings inline, links each finding to its trace, and offers an explicit Sessions handoff.
 - [x] Preserve selected tabs, filters, and entities across navigation and reload.
 
 ## Phase 3: Embedded Terminal Workspace
