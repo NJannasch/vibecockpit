@@ -9,6 +9,8 @@ import (
 )
 
 const contextManifestBudget = 24 * 1024
+const maxContextRefs = 32
+const maxContextFieldBytes = 4096
 
 type ContextManifestItem struct {
 	Kind       string `json:"kind"`
@@ -49,6 +51,54 @@ func sanitizeContextSnapshot(value string) (string, bool) {
 		return match[:idx+1] + "[redacted]"
 	})
 	return redacted, redacted != value
+}
+
+// NormalizeContextRefs bounds and redacts client-provided display metadata
+// before it is persisted or passed to a provider. A reference is a pointer,
+// not an authorization grant; resolution remains a server-side concern.
+func NormalizeContextRefs(refs []ContextRef) ([]ContextRef, error) {
+	if len(refs) > maxContextRefs {
+		return nil, fmt.Errorf("at most %d context references may be attached", maxContextRefs)
+	}
+	result := make([]ContextRef, 0, len(refs))
+	for _, input := range refs {
+		ref := input
+		ref.Kind = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(ref.Kind, "\x00", "")))
+		if ref.Kind == "" {
+			ref.Kind = "context"
+		}
+		ref.EntityID = strings.TrimSpace(strings.ReplaceAll(ref.EntityID, "\x00", ""))
+		ref.Label = strings.TrimSpace(strings.ReplaceAll(ref.Label, "\x00", ""))
+		if ref.Label == "" {
+			ref.Label = ref.EntityID
+		}
+		if ref.Label == "" {
+			return nil, errors.New("context references require a label or entity id")
+		}
+		if len(ref.Kind) > 80 || len(ref.EntityID) > 512 || len(ref.Label) > 180 || len(ref.Route) > 512 {
+			return nil, errors.New("context reference metadata is too long")
+		}
+		ref.Route = strings.TrimSpace(strings.ReplaceAll(ref.Route, "\x00", ""))
+		ref.Snapshot, _ = sanitizeContextSnapshot(ref.Snapshot)
+		if len(ref.Snapshot) > maxContextFieldBytes {
+			ref.Snapshot = ref.Snapshot[:maxContextFieldBytes] + "..."
+		}
+		result = append(result, ref)
+	}
+	return result, nil
+}
+
+// ContextRequiresSensitiveApproval identifies references whose use should be
+// covered by the explicit sensitive-read preflight capability.
+func ContextRequiresSensitiveApproval(refs []ContextRef) bool {
+	for _, ref := range refs {
+		kind := strings.ToLower(ref.Kind)
+		label := strings.ToLower(ref.Label)
+		if kind == "sensitive_resource" || kind == "sensitive-read" || strings.Contains(kind, "secret") || strings.Contains(label, "credential") || strings.Contains(label, "secret") || strings.Contains(label, "sensitive") {
+			return true
+		}
+	}
+	return false
 }
 
 func BuildContextManifest(conversation Conversation, message Message, turnID string) ContextManifest {

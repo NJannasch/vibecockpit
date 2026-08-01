@@ -4,7 +4,7 @@
   import BehaviorActivity from "./BehaviorActivity.svelte";
   import { requestJSON } from "../lib/api.js";
 
-  let { initialTab = "overview", initialTrace = null, initialActivity = {}, initialFinding = "", onwebterminal, onlaunch, onfacet, ontab, onfinding } = $props();
+  let { initialTab = "overview", initialTrace = null, initialActivity = {}, initialFinding = "", onwebterminal, onlaunch, onfacet, ontab, onfinding, onchat } = $props();
   let loading = $state(true);
   let refreshing = $state(false);
   let error = $state("");
@@ -17,6 +17,7 @@
   let selectedTrace = $state(null);
   let selectedTraceKey = $state("");
   let selectedFindingEventId = $state("");
+  let selectedFinding = $state(null);
   $effect(() => { selectedFindingEventId = initialFinding || ""; });
   let initialTraceLoaded = false;
 
@@ -84,6 +85,7 @@
   function selectFinding(finding) {
     activeTab = "traces";
     selectedFindingEventId = finding.eventId || "";
+    selectedFinding = finding;
     onfinding?.(finding);
     const trace = traces.find((item) => item.provider === finding.provider && item.sessionId === finding.sessionId);
     if (trace) selectTrace(trace);
@@ -127,6 +129,9 @@
       <p>Tool calls reconstructed from supported session logs. No runtime instrumentation required.</p>
     </div>
     <div class="behavior-actions">
+      {#if selectedFinding}
+        <button class="btn btn-sm btn-ghost" onclick={() => onchat?.(selectedFinding)} title="Discuss this finding in Chat">Discuss in Chat</button>
+      {/if}
       <button class="btn btn-sm" onclick={loadData} disabled={loading || refreshing} title="Refresh indexed data">↻ Refresh</button>
       <button class="btn btn-sm btn-primary" onclick={reindex} disabled={refreshing} title="Re-read provider transcripts">
         {refreshing ? "Indexing..." : "Reindex logs"}

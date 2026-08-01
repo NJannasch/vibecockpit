@@ -107,6 +107,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/collaboration/events", s.handleCollaborationReplay)
 	mux.HandleFunc("GET /api/collaboration/stream", s.handleCollaborationStream)
 	mux.HandleFunc("GET /api/collaboration/search", s.handleCollaborationSearch)
+	mux.HandleFunc("GET /api/collaboration/context/search", s.handleCollaborationContextSearch)
 	mux.HandleFunc("GET /api/jobs", s.handleGetJobs)
 	mux.HandleFunc("POST /api/jobs", s.handleCreateJob)
 	mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)

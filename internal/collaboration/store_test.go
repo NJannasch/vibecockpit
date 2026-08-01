@@ -293,3 +293,28 @@ func TestStoreMessageLifecycle(t *testing.T) {
 		t.Fatal("expected bot member without admin role to be unauthorized")
 	}
 }
+
+func TestNormalizeContextRefsBoundsAndRedacts(t *testing.T) {
+	refs, err := NormalizeContextRefs([]ContextRef{{
+		Kind: " Sensitive_Resource ", EntityID: " .env ", Label: "Credentials", Route: "/inventory", Snapshot: "api_key=super-secret",
+	}})
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("refs=%+v err=%v", refs, err)
+	}
+	if refs[0].Kind != "sensitive_resource" || !strings.Contains(refs[0].Snapshot, "[redacted]") {
+		t.Fatalf("normalization did not redact or normalize: %+v", refs[0])
+	}
+	if !ContextRequiresSensitiveApproval(refs) {
+		t.Fatal("sensitive context should require approval")
+	}
+	if _, err := NormalizeContextRefs([]ContextRef{{Snapshot: "no label"}}); err == nil {
+		t.Fatal("expected an unlabeled context reference to be rejected")
+	}
+	tooMany := make([]ContextRef, 33)
+	for i := range tooMany {
+		tooMany[i] = ContextRef{Kind: "session", EntityID: "s", Label: "session"}
+	}
+	if _, err := NormalizeContextRefs(tooMany); err == nil {
+		t.Fatal("expected too many context references to be rejected")
+	}
+}

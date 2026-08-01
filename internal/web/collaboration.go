@@ -287,7 +287,8 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, "content is required", http.StatusBadRequest)
 		return
 	}
-	if _, _, err := s.collab.GetConversation(id, localActorID); err != nil {
+	_, _, err := s.collab.GetConversation(id, localActorID)
+	if err != nil {
 		jsonError(w, "conversation not found", http.StatusNotFound)
 		return
 	}
@@ -343,7 +344,25 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	} else {
 		agentTargets = append([]string(nil), req.Tools...)
 	}
-	capabilities, err := collaboration.NormalizeApprovalCapabilities(req.Capabilities)
+	turnThreadID := req.ThreadID
+	turnReplyToID := req.ReplyToID
+	if turnThreadID == "" && len(agentTargets) > 0 {
+		turnThreadID = messageID
+		turnReplyToID = messageID
+	}
+	contextRefs, err := collaboration.NormalizeContextRefs(req.Context)
+	if err != nil {
+		if idempotencyReserved {
+			_ = s.collab.ReleaseIdempotency(idempotencyScope, idempotencyKey, messageID)
+		}
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	requestedCapabilities := append([]string(nil), req.Capabilities...)
+	if len(agentTargets) > 0 && collaboration.ContextRequiresSensitiveApproval(contextRefs) {
+		requestedCapabilities = append(requestedCapabilities, "sensitive-read")
+	}
+	capabilities, err := collaboration.NormalizeApprovalCapabilities(requestedCapabilities)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		if idempotencyReserved {
@@ -358,7 +377,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	stored, event, err := s.collab.AddMessage(collaboration.Message{
 		ID: messageID, ConversationID: id, ThreadID: req.ThreadID, ReplyToID: req.ReplyToID,
 		ActorID: localActorID, ActorKind: "human", Content: strings.TrimSpace(req.Content), Status: messageStatus,
-		Context: req.Context,
+		Context: contextRefs,
 	})
 	if err != nil {
 		if idempotencyReserved {
@@ -375,7 +394,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	}
 	if len(capabilities) > 0 && len(agentTargets) > 0 {
 		approval, approvalEvent, err := s.collab.CreateApproval(collaboration.Approval{
-			ConversationID: id, ThreadID: req.ThreadID, MessageID: stored.ID, RequestedBy: localActorID,
+			ConversationID: id, ThreadID: turnThreadID, MessageID: stored.ID, RequestedBy: localActorID,
 			Capabilities: capabilities, Reason: strings.TrimSpace(req.Reason), Tool: req.Tool, Model: req.Model,
 			MCPServers: req.MCPServers, Tools: agentTargets,
 		})
@@ -394,12 +413,12 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "status": "sent"})
 		return
 	}
-	legacyContext := make([]chat.ContextRef, 0, len(req.Context))
-	for _, ref := range req.Context {
+	legacyContext := make([]chat.ContextRef, 0, len(contextRefs))
+	for _, ref := range contextRefs {
 		legacyContext = append(legacyContext, chat.ContextRef{Kind: ref.Kind, ID: ref.EntityID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
 	}
 	result, err := s.chatMgr.SendMessageAsync(s.ctx, id, chat.SendOpts{
-		Content: req.Content, ThreadID: req.ThreadID, ReplyToID: req.ReplyToID, MessageID: messageID,
+		Content: req.Content, ThreadID: turnThreadID, ReplyToID: turnReplyToID, MessageID: messageID,
 		Tool: req.Tool, Model: req.Model, MCPServers: req.MCPServers, Context: legacyContext, Tools: agentTargets,
 	})
 	if err != nil {
@@ -443,7 +462,7 @@ func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *htt
 			legacyContext = append(legacyContext, chat.ContextRef{Kind: ref.Kind, ID: ref.EntityID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
 		}
 		result, err := s.chatMgr.SendMessageAsync(s.ctx, approval.ConversationID, chat.SendOpts{
-			Content: message.Content, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID, MessageID: message.ID,
+			Content: message.Content, ThreadID: approval.ThreadID, ReplyToID: firstNonEmpty(message.ReplyToID, approval.ThreadID), MessageID: message.ID,
 			Tool: approval.Tool, Model: approval.Model, MCPServers: approval.MCPServers, Context: legacyContext, Tools: approval.Tools,
 		})
 		if err != nil {

@@ -25,12 +25,13 @@
   let runnableTools = $state([]);
   let messagesEnd = $state();
   let turnPollTimer = $state(null);
-  let sessionOptions = $state([]);
   let contextOpen = $state(false);
   let contextQuery = $state("");
+  let pendingContext = $state(null);
   let contextCandidates = $state([]);
   let attachedContext = $state([]);
   let replyTo = $state(null);
+  let activeThreadID = $state("");
   let contextSearching = $state(false);
   let requestedCapabilities = $state([]);
   let approvalBusy = $state({});
@@ -106,7 +107,6 @@
   async function loadSessionData() {
     try {
       const sessions = await requestJSON("/api/sessions", {}, "Session list is unavailable");
-      sessionOptions = sessions.filter(s => s.id && s.projectPath).slice(0, 30);
       const seen = new Map();
       const provModels = {};
       const allM = new Set();
@@ -137,9 +137,50 @@
     attachedContext = [...attachedContext, ref];
   }
 
+  function threadRootID(threadID) {
+    if (!threadID) return "";
+    return activeChat?.threads?.find(thread => thread.id === threadID)?.rootMessageId || threadID;
+  }
+
+  function threadIDFor(message) {
+    return message?.threadId || message?.id || "";
+  }
+
+  function threadRootMessage(threadID = activeThreadID) {
+    const rootID = threadRootID(threadID);
+    return activeChat?.messages?.find(message => message.id === rootID) || null;
+  }
+
+  function threadReplies(threadID = activeThreadID) {
+    if (!threadID) return [];
+    return (activeChat?.messages || []).filter(message => message.threadId === threadID).sort((a, b) => String(a.createdAt || a.timestamp).localeCompare(String(b.createdAt || b.timestamp)));
+  }
+
+  function threadReplyCount(message) {
+    const threadID = threadIDFor(message);
+    return threadID ? threadReplies(threadID).length : 0;
+  }
+
+  function isMainMessage(message) {
+    if (!message.threadId) return true;
+    return message.id === threadRootID(message.threadId);
+  }
+
+  function openThread(message) {
+    const threadID = threadIDFor(message);
+    if (!threadID) return;
+    activeThreadID = threadID;
+  }
+
   function setReplyTo(message) {
     replyTo = message;
+    activeThreadID = threadIDFor(message);
     setTimeout(() => document.querySelector(".chat-input")?.focus(), 0);
+  }
+
+  function closeThread() {
+    activeThreadID = "";
+    if (replyTo?.threadId) replyTo = null;
   }
 
   function clearReply() {
@@ -153,24 +194,14 @@
 
   async function searchContext() {
     const query = contextQuery.trim();
-    if (!query) {
-      contextCandidates = sessionOptions.slice(0, 8).map(s => ({
-        kind: "session", id: s.id, label: `${s.projectName || s.provider || "Session"} · ${s.model || "default"}`,
-        route: `/memory?session=${encodeURIComponent(s.id)}`,
-        snapshot: s.summary || s.firstPrompt || `${s.provider || "agent"} session in ${s.projectPath}`,
-      }));
-      return;
-    }
     contextSearching = true;
     try {
-      const data = await requestJSON(`/api/memory/search?q=${encodeURIComponent(query)}&limit=8`, {}, "Memory search is unavailable");
-      const hits = (data.results || []).map(hit => ({
-        kind: "memory", id: `${hit.sessionId}:${hit.messageIdx}`,
-        label: `${hit.projectName || hit.provider || "Memory"} · message ${hit.messageIdx + 1}`,
-        route: `/memory?session=${encodeURIComponent(hit.sessionId)}&message=${hit.messageIdx}`,
-        snapshot: (hit.snippet || hit.summary || "").replace(/<[^>]+>/g, ""),
+      const data = await requestJSON(`/api/collaboration/context/search?q=${encodeURIComponent(query)}&limit=24`, {}, "Context search is unavailable");
+      contextCandidates = (data.results || []).map(ref => ({
+        ...ref,
+        id: ref.id || ref.entityId,
+        entityId: ref.entityId || ref.id,
       }));
-      contextCandidates = hits;
     } catch {
       contextCandidates = [];
     } finally {
@@ -222,6 +253,11 @@
       const durableChats = durableConversations.map(c => ({ ...c, source: "collaboration", messages: [], agentTools: [] }));
       chats = [...durableChats, ...legacyChats.filter(c => !isDurableChat(c.id))];
     } catch { /* ignore */ }
+      const params = new URLSearchParams(window.location.search);
+      const conversationID = params.get("conversation") || "";
+      if (conversationID && durableConversationIDs.has(conversationID)) {
+        await selectChat(conversationID);
+      }
   }
 
   async function fetchChat(id) {
@@ -233,6 +269,7 @@
   }
 
   async function selectChat(id) {
+    contextOpen = false;
     if (activeChat?.id && isDurableChat(activeChat.id)) await persistDraft(activeChat.id);
     stopTurnWatch();
     closeCollaborationStream();
@@ -240,6 +277,7 @@
     messageInput = "";
     attachedContext = [];
     replyTo = null;
+    activeThreadID = "";
     requestedCapabilities = [];
     try {
       durableMode = isDurableChat(id);
@@ -254,6 +292,11 @@
     if (durableMode) {
       await loadDurableDraft(id);
       await markConversationRead(activeChat?.latestSequence || 0, activeChat?.messages?.at(-1)?.id || "", id);
+    }
+    if (pendingContext) {
+      attachContext(pendingContext);
+      pendingContext = null;
+      contextOpen = true;
     }
     if (durableMode && activeChat?.id === id) openCollaborationStream(id);
     if (hasActiveTurns(activeChat)) watchTurns(id);
@@ -566,11 +609,14 @@
     if (!messageInput.trim() || !activeChat || sending) return;
     const content = messageInput.trim();
     const tool = msgTool || activeChat.tool;
+    const openThreadRoot = threadRootMessage();
+    const threadTargetID = replyTo?.id || openThreadRoot?.id || "";
+    const threadTargetIDForPayload = replyTo?.threadId || activeThreadID || (threadTargetID && (replyTo || activeThreadID) ? threadTargetID : "");
     const model = msgModel || activeChat.model;
     messageInput = "";
     sending = true;
     const context = [...attachedContext];
-    const optimistic = { role: "user", content, timestamp: new Date().toISOString(), tool, model, authorKind: "human", status: "sending", context };
+    const optimistic = { role: "user", content, timestamp: new Date().toISOString(), tool, model, authorKind: "human", status: "sending", context, threadId: threadTargetIDForPayload, replyToId: replyTo?.id || (activeThreadID ? openThreadRoot?.id : "") };
     activeChat.messages = [...activeChat.messages, optimistic];
     scrollToBottom();
     try {
@@ -578,9 +624,9 @@
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
       if (durableMode && requestedCapabilities.length) body.capabilities = [...requestedCapabilities];
-      if (replyTo) {
-        body.threadId = replyTo.threadId || replyTo.id;
-        body.replyToId = replyTo.id;
+      if (threadTargetIDForPayload) {
+        body.threadId = threadTargetIDForPayload;
+        body.replyToId = replyTo?.id || openThreadRoot?.id || "";
       }
       if (context.length) body.context = durableMode ? context.map(ref => ({ ...ref, entityId: ref.entityId || ref.id })) : context;
       const endpoint = durableMode ? `/api/collaboration/conversations/${encodeURIComponent(activeChat.id)}/messages` : `/api/chats/${encodeURIComponent(activeChat.id)}/message`;
@@ -634,6 +680,20 @@
   }
 
   onMount(() => {
+    const params = new URLSearchParams(window.location.search);
+    const contextKind = params.get("contextKind");
+    const contextID = params.get("contextId");
+    if (contextKind && contextID) {
+      pendingContext = {
+        kind: contextKind,
+        id: contextID,
+        entityId: contextID,
+        label: params.get("contextLabel") || contextID,
+        route: params.get("contextRoute") || "",
+        snapshot: params.get("contextSnapshot") || "",
+      };
+      contextOpen = true;
+    }
     loadChats();
     loadSessionData();
     loadTools();
@@ -834,11 +894,12 @@
         </div>
       {/if}
 
+      <div class="chat-workspace">
       <div class="chat-messages">
         {#if activeChat.messages.length === 0}
           <div class="chat-empty-msg">Start the conversation. The agent has access to VibeCockpit MCP — ask it to create tasks, schedule jobs, check costs, etc.</div>
         {/if}
-        {#each activeChat.messages as msg, i (msg.id || i)}
+        {#each activeChat.messages.filter(isMainMessage) as msg, i (msg.id || i)}
           <div class="chat-msg chat-msg-{msg.role}">
             <div class="chat-msg-role">
               {msg.role === 'user' ? 'You' : (msg.tool || activeChat.tool)}
@@ -898,6 +959,7 @@
               </div>
             {/if}
             {#if durableMode}
+              <button class="chat-thread-button" onclick={() => openThread(msg)} aria-label="Open message thread">{threadReplyCount(msg) ? `${threadReplyCount(msg)} repl${threadReplyCount(msg) === 1 ? 'y' : 'ies'}` : "Start thread"}</button>
               <button class="chat-reaction-add" onclick={() => toggleReaction(msg)} aria-label="React to message" title="React to message">+</button>
             {/if}
             <div class="chat-msg-actions">
@@ -929,11 +991,40 @@
         <div bind:this={messagesEnd}></div>
       </div>
 
+      {#if activeThreadID}
+        <aside class="chat-thread-panel" aria-label="Message thread">
+          <div class="chat-thread-header">
+            <div><strong>Thread</strong><small>{threadReplyCount(threadRootMessage())} replies</small></div>
+            <button class="chat-thread-close" onclick={closeThread} aria-label="Close thread" title="Close thread">×</button>
+          </div>
+          {#if threadRootMessage()}
+            {@const root = threadRootMessage()}
+            <article class="chat-thread-root">
+              <div class="chat-thread-author">{root.role === "user" ? "You" : (root.tool || activeChat.tool)} <time>{new Date(root.createdAt || root.timestamp).toLocaleString()}</time></div>
+              {#if root.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(root.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{root.content}</div>{/if}
+            </article>
+          {/if}
+          <div class="chat-thread-replies">
+            {#if threadReplies().length === 0}
+              <div class="chat-thread-empty">No replies yet. Send a message below to start this thread.</div>
+            {:else}
+              {#each threadReplies() as reply (reply.id)}
+                <article class="chat-thread-message">
+                  <div class="chat-thread-author">{reply.role === "user" ? "You" : (reply.tool || activeChat.tool)} <time>{new Date(reply.createdAt || reply.timestamp).toLocaleString()}</time></div>
+                  {#if reply.deletedAt || reply.status === "deleted"}<div class="chat-thread-content chat-msg-deleted">Message deleted</div>{:else if reply.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(reply.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{reply.content}</div>{/if}
+                  <button class="chat-thread-reply" onclick={() => setReplyTo(reply)}>Reply</button>
+                </article>
+              {/each}
+            {/if}
+          </div>
+        </aside>
+      {/if}
+      </div>
       <div class="chat-input-area">
-        {#if replyTo}
+        {#if replyTo || activeThreadID}
           <div class="chat-reply-banner">
-            <span>Replying to {replyTo.tool || replyTo.role || "message"}</span>
-            <button onclick={clearReply} aria-label="Clear reply target" title="Clear reply target">×</button>
+            <span>{replyTo ? `Replying to ${replyTo.tool || replyTo.role || "message"}` : "Replying in thread"}</span>
+            <button onclick={() => replyTo ? clearReply() : closeThread()} aria-label="Clear reply target" title="Clear reply target">×</button>
           </div>
         {/if}
         {#if attachedContext.length > 0}
@@ -956,13 +1047,13 @@
         {#if contextOpen}
           <div class="chat-context-picker">
             <div class="chat-context-search-row">
-              <input class="chat-context-search" bind:value={contextQuery} oninput={searchContext} onkeydown={(e) => e.key === "Enter" && searchContext()} placeholder="Search memory or sessions..." aria-label="Search context" />
+              <input class="chat-context-search" bind:value={contextQuery} oninput={searchContext} onkeydown={(e) => e.key === "Enter" && searchContext()} placeholder="Search sessions, findings, tools, tasks..." aria-label="Search context" />
               <button class="chat-context-inventory" onclick={attachInventory}>Inventory</button>
               <button class="chat-context-inventory" onclick={attachBehavior}>Behavior</button>
               <button class="chat-context-inventory" onclick={searchHistory} disabled={!contextQuery.trim()}>History</button>
             </div>
             {#if contextSearching}
-              <div class="chat-context-empty">Searching memory...</div>
+              <div class="chat-context-empty">Searching context...</div>
             {:else if contextCandidates.length === 0}
               <div class="chat-context-empty">No context matches yet.</div>
             {:else}
@@ -970,7 +1061,7 @@
                 {#each contextCandidates as ref (contextKey(ref))}
                   <button class="chat-context-result" onclick={() => attachContext(ref)}>
                     <span class="chat-context-kind">{ref.kind}</span>
-                    <span class="chat-context-result-main"><strong>{ref.label}</strong><small>{ref.snapshot}</small></span>
+                    <span class="chat-context-result-main"><strong>{ref.label}</strong><small>{ref.snapshot}</small>{#if ref.availability}<small>{ref.availability}</small>{/if}{#if ref.sensitive}<em>Approval required</em>{/if}</span>
                     <span class="chat-context-add">+</span>
                   </button>
                 {/each}
@@ -1064,6 +1155,7 @@
   .chat-item-unread { min-width: 1rem; padding: .05rem .25rem; border-radius: 999px; background: var(--primary); color: white; font-size: .6rem; font-weight: 700; text-align: center; }
 
   .chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  .chat-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 
   .chat-header {
     display: flex; justify-content: space-between; align-items: center;
@@ -1159,6 +1251,25 @@
 
   .chat-participants { display: flex; align-items: center; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
   .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }
+  .chat-thread-button { border: 0; background: transparent; color: var(--primary); cursor: pointer; font: inherit; font-size: .65rem; padding: .1rem 0; }
+  .chat-thread-button:hover { text-decoration: underline; }
+  .chat-thread-panel { width: min(360px, 38%); min-width: 280px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
+  .chat-thread-header { display: flex; align-items: center; justify-content: space-between; padding: .7rem .8rem; border-bottom: 1px solid var(--border); }
+  .chat-thread-header div { display: flex; flex-direction: column; gap: .12rem; }
+  .chat-thread-header strong { font-size: .82rem; }
+  .chat-thread-header small { color: var(--text-muted); font-size: .65rem; }
+  .chat-thread-close { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 1.1rem; padding: .1rem .25rem; }
+  .chat-thread-close:hover { color: var(--text); }
+  .chat-thread-root { margin: .7rem .7rem .35rem; padding: .65rem; border-left: 2px solid var(--primary); background: var(--bg); }
+  .chat-thread-replies { flex: 1; min-height: 0; overflow-y: auto; padding: .2rem .7rem .8rem; }
+  .chat-thread-message { padding: .65rem 0; border-bottom: 1px solid var(--border); }
+  .chat-thread-author { display: flex; align-items: baseline; gap: .35rem; color: var(--text); font-size: .68rem; font-weight: 650; }
+  .chat-thread-author time { margin-left: auto; color: var(--text-muted); font-size: .6rem; font-weight: 400; white-space: nowrap; }
+  .chat-thread-content { margin-top: .3rem; color: var(--text); font-size: .78rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chat-thread-content :global(.chat-code) { display: block; overflow-x: auto; margin: .3rem 0; padding: .35rem; background: var(--bg); font-size: .7rem; white-space: pre; }
+  .chat-thread-reply { margin-top: .3rem; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; font-size: .65rem; padding: 0; }
+  .chat-thread-reply:hover { color: var(--primary); }
+  .chat-thread-empty { padding: 1rem .2rem; color: var(--text-muted); font-size: .72rem; }
   .chat-participant { border: 1px solid var(--border); border-radius: 999px; padding: .14rem .35rem; font-size: .65rem; color: var(--primary); background: var(--surface); }
   .chat-form-label { display: block; font-size: .75rem; font-weight: 600; color: var(--text-muted); margin-bottom: .2rem; }
   .chat-agent-options { display: flex; flex-wrap: wrap; gap: .35rem; }
@@ -1221,6 +1332,8 @@
   .chat-msg-actions { display: flex; justify-content: flex-end; margin-top: .25rem; }
   .chat-msg-reply { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .85rem; opacity: .7; }
   .chat-msg-reply:hover { color: var(--primary); opacity: 1; }
+  @media (max-width: 900px) { .chat-thread-panel { width: min(330px, 44%); min-width: 250px; } }
+  @media (max-width: 700px) { .chat-workspace { position: relative; } .chat-thread-panel { position: absolute; inset: 0 0 0 auto; width: min(100%, 360px); min-width: 0; z-index: 3; box-shadow: -10px 0 24px color-mix(in srgb, var(--text) 12%, transparent); } .chat-messages { padding: .75rem; } .chat-msg { max-width: 92%; } }
   .chat-msg-action { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .8rem; opacity: .7; }
   .chat-msg-action:hover { color: var(--primary); opacity: 1; }
   .chat-msg-delete:hover { color: var(--danger, #d14); }

@@ -80,11 +80,13 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				for _, ref := range message.Context {
 					refs = append(refs, collaboration.ContextRef{Kind: ref.Kind, EntityID: ref.ID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
 				}
-				_, _, _ = s.collab.AddMessage(collaboration.Message{
+				if _, _, err := s.collab.AddMessage(collaboration.Message{
 					ID: message.ID, ConversationID: chatID, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID,
 					ActorID: "agent-" + turn.Tool, ActorKind: "agent", Content: message.Content,
 					Status: message.Status, AgentTurnID: turn.ID, CreatedAt: message.Timestamp, Context: refs,
-				})
+				}); err != nil {
+					fmt.Fprintf(os.Stderr, "collaboration agent message projection failed: %v\n", err)
+				}
 			}
 			_, _, _ = s.collab.UpdateTurn(durableTurn)
 			reactionKind := "completed"

@@ -54,14 +54,17 @@ func TestCollaborationMessagePersistsAgentReply(t *testing.T) {
 		handler.ServeHTTP(get, localTestRequest(http.MethodGet, "/api/collaboration/conversations/"+created.Conversation.ID, nil))
 		var snapshot struct {
 			Messages []struct {
+				ID        string `json:"id"`
 				ActorKind string `json:"actorKind"`
+				ThreadID  string `json:"threadId"`
+				ReplyToID string `json:"replyToId"`
 				Content   string `json:"content"`
 			} `json:"messages"`
 			Turns []struct {
 				Status string `json:"status"`
 			} `json:"turns"`
 		}
-		if json.Unmarshal(get.Body.Bytes(), &snapshot) == nil && len(snapshot.Messages) == 2 && len(snapshot.Turns) == 1 && snapshot.Turns[0].Status == "responded" && snapshot.Messages[1].ActorKind == "agent" && snapshot.Messages[1].Content == "reply from fake agent" {
+		if json.Unmarshal(get.Body.Bytes(), &snapshot) == nil && len(snapshot.Messages) == 2 && len(snapshot.Turns) == 1 && snapshot.Turns[0].Status == "responded" && snapshot.Messages[1].ActorKind == "agent" && snapshot.Messages[1].Content == "reply from fake agent" && snapshot.Messages[1].ThreadID == snapshot.Messages[0].ID && snapshot.Messages[1].ReplyToID == snapshot.Messages[0].ID {
 			return
 		}
 	}

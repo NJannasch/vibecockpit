@@ -312,6 +312,17 @@
   function openBehaviorTrace(sessionId, provider) {
     navigateToPath("/behavior/traces/" + encodeURIComponent(provider) + "/" + encodeURIComponent(sessionId));
   }
+  function openFindingChat(finding) {
+    if (!finding?.id) return;
+    const params = new URLSearchParams({
+      contextKind: "finding",
+      contextId: finding.id,
+      contextLabel: finding.title || "Behavior finding",
+      contextRoute: "/behavior?finding=" + (finding.eventId || ""),
+      contextSnapshot: [finding.severity, finding.detail].filter(Boolean).join(" · ").slice(0, 900),
+    });
+    navigateToPath("/chat?" + params.toString());
+  }
 
   function filterByProvider(providerName) {
     activeFilters.set({ provider: providerName });
@@ -807,7 +818,7 @@
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />
   <main>
-    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} initialActivity={behaviorActivityFromPath()} initialFinding={behaviorFindingFromPath()} onwebterminal={(id, prov) => openWebTerminal(id, prov)} onlaunch={(id, prov) => launch(id, prov)} onfacet={(value, provider) => navigateTo("sessions", { q: value, provider })} ontab={behaviorTabNavigate} onfinding={(finding) => navigateToPath("/behavior/traces/" + encodeURIComponent(finding.provider) + "/" + encodeURIComponent(finding.sessionId) + "?finding=" + encodeURIComponent(finding.eventId || ""))} />
+    <BehaviorMonitor initialTab={behaviorTabFromPath()} initialTrace={behaviorTraceFromPath()} initialActivity={behaviorActivityFromPath()} initialFinding={behaviorFindingFromPath()} onwebterminal={(id, prov) => openWebTerminal(id, prov)} onlaunch={(id, prov) => launch(id, prov)} onfacet={(value, provider) => navigateTo("sessions", { q: value, provider })} ontab={behaviorTabNavigate} onfinding={(finding) => navigateToPath("/behavior/traces/" + encodeURIComponent(finding.provider) + "/" + encodeURIComponent(finding.sessionId) + "?finding=" + encodeURIComponent(finding.eventId || ""))} onchat={openFindingChat} />
   </main>
 {:else if page === "harness"}
   <PageHeader title="Harness" subtitle="Repos, dispatcher, roles & webhooks" />
