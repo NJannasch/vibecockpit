@@ -92,10 +92,9 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				}); err != nil {
 					fmt.Fprintf(os.Stderr, "collaboration agent message projection failed: %v\n", err)
 				}
-			}
-
-			if triggerMessage, messageErr := s.collab.GetMessage(turn.MessageID, localActorID); messageErr == nil {
-				createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn)
+				if triggerMessage, messageErr := s.collab.GetMessage(turn.MessageID, localActorID); messageErr == nil {
+					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn)
+				}
 			}
 			_, _, _ = s.collab.UpdateTurn(durableTurn)
 			reactionKind := "completed"
