@@ -847,7 +847,7 @@
         </div>
       {/if}
 
-      {#if durableMode && activeChat.approvals?.length}
+      {#if durableMode && activeChat.approvals?.length && !activeThreadID}
         <div class="chat-approvals" aria-label="Approval requests">
           {#each activeChat.approvals as approval (approval.id)}
             <div class="chat-approval" class:chat-approval-pending={approval.state === "pending"}>
@@ -1003,6 +1003,28 @@
               <div class="chat-thread-author">{root.role === "user" ? "You" : (root.tool || activeChat.tool)} <time>{new Date(root.createdAt || root.timestamp).toLocaleString()}</time></div>
               {#if root.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(root.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{root.content}</div>{/if}
             </article>
+            {@const threadTurns = (activeChat.activeTurns || []).filter(turn => (turn.status === "queued" || turn.status === "running") && turn.messageId === root.id)}
+            {#if threadTurns.length > 0}
+              <div class="chat-thread-activity" role="status">
+                <span class="chat-turn-pulse" aria-hidden="true"></span>
+                <span>Agent {threadTurns.some(turn => turn.status === "running") ? "working" : "queued"}</span>
+                {#each threadTurns as turn (turn.id)}
+                  <span class="chat-thread-activity-detail">{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</span>
+                  <button class="chat-turn-cancel" onclick={() => cancelTurn(turn)} title={`Stop ${turn.tool}`}>Stop</button>
+                {/each}
+              </div>
+            {/if}
+            {#each (activeChat.approvals || []).filter(approval => approval.threadId === activeThreadID) as approval (approval.id)}
+              <div class="chat-thread-approval" class:chat-approval-pending={approval.state === "pending"}>
+                <div><strong>{approval.state === "pending" ? "Approval needed" : `Approval ${approval.state}`}</strong><small>{approval.capabilities?.join(" · ")}{approval.reason ? ` · ${approval.reason}` : ""}</small></div>
+                {#if approval.state === "pending"}
+                  <span class="chat-approval-actions">
+                    <button class="chat-approval-approve" onclick={() => decideApproval(approval, "approved")} disabled={approvalBusy[approval.id]}>Approve</button>
+                    <button class="chat-approval-deny" onclick={() => decideApproval(approval, "denied")} disabled={approvalBusy[approval.id]}>Deny</button>
+                  </span>
+                {:else if approval.decidedAt}<time>{new Date(approval.decidedAt).toLocaleString()}</time>{/if}
+              </div>
+            {/each}
           {/if}
           <div class="chat-thread-replies">
             {#if threadReplies().length === 0}
@@ -1261,6 +1283,9 @@
   .chat-thread-close { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 1.1rem; padding: .1rem .25rem; }
   .chat-thread-close:hover { color: var(--text); }
   .chat-thread-root { margin: .7rem .7rem .35rem; padding: .65rem; border-left: 2px solid var(--primary); background: var(--bg); }
+  .chat-thread-activity { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; margin: .35rem .7rem; padding: .45rem .55rem; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: .68rem; }
+  .chat-thread-activity-detail { color: var(--text-muted); }
+  .chat-thread-approval { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .35rem .7rem; padding: .5rem; border: 1px solid var(--border); background: var(--surface); font-size: .68rem; }
   .chat-thread-replies { flex: 1; min-height: 0; overflow-y: auto; padding: .2rem .7rem .8rem; }
   .chat-thread-message { padding: .65rem 0; border-bottom: 1px solid var(--border); }
   .chat-thread-author { display: flex; align-items: baseline; gap: .35rem; color: var(--text); font-size: .68rem; font-weight: 650; }
