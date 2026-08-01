@@ -1469,7 +1469,7 @@
                 {#each msg.artifacts as artifact (artifact.id)}
                   <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
                     <span class="chat-artifact-kind">{artifact.kind}</span>
-                    <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
+                    <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.kind === "causality"}<span class="chat-causality-chain" aria-label="Causality chain">{#each artifact.summary.split(" → ") as node, nodeIndex (nodeIndex)}<span class="chat-causality-node">{node}</span>{#if nodeIndex < artifact.summary.split(" → ").length - 1}<span class="chat-causality-arrow" aria-hidden="true">→</span>{/if}{/each}</span>{:else if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
                     <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
                   </button>
                 {/each}
@@ -1561,7 +1561,7 @@
                   {#each root.artifacts as artifact (artifact.id)}
                     <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
                       <span class="chat-artifact-kind">{artifact.kind}</span>
-                      <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
+                      <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.kind === "causality"}<span class="chat-causality-chain" aria-label="Causality chain">{#each artifact.summary.split(" → ") as node, nodeIndex (nodeIndex)}<span class="chat-causality-node">{node}</span>{#if nodeIndex < artifact.summary.split(" → ").length - 1}<span class="chat-causality-arrow" aria-hidden="true">→</span>{/if}{/each}</span>{:else if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
                       <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
                     </button>
                   {/each}
@@ -1644,7 +1644,7 @@
                       {#each reply.artifacts as artifact (artifact.id)}
                         <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
                           <span class="chat-artifact-kind">{artifact.kind}</span>
-                          <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
+                          <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.kind === "causality"}<span class="chat-causality-chain" aria-label="Causality chain">{#each artifact.summary.split(" → ") as node, nodeIndex (nodeIndex)}<span class="chat-causality-node">{node}</span>{#if nodeIndex < artifact.summary.split(" → ").length - 1}<span class="chat-causality-arrow" aria-hidden="true">→</span>{/if}{/each}</span>{:else if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
                           <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
                         </button>
                       {/each}
@@ -1957,6 +1957,9 @@
   .chat-received-context-item strong { color: var(--text); font-size: .67rem; }
 
   .chat-artifacts { display: flex; flex-direction: column; gap: .25rem; margin-top: .45rem; max-width: 32rem; }
+  .chat-causality-chain { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem; margin-top: .2rem; color: var(--text-muted); font-size: .61rem; line-height: 1.3; }
+  .chat-causality-node { padding: .12rem .24rem; border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }
+  .chat-causality-arrow { color: var(--primary); font-weight: 700; }
   .chat-artifacts-thread { margin-top: .45rem; }
   .chat-artifact { display: flex; align-items: center; gap: .45rem; width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); padding: .35rem .45rem; text-align: left; cursor: pointer; font: inherit; }
   .chat-artifact:hover:not(:disabled) { border-color: var(--primary); background: var(--surface); }

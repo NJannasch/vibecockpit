@@ -599,6 +599,59 @@ func TestToolCallArtifactsPersistRedactedSummary(t *testing.T) {
 	}
 }
 
+func TestCausalityEvidenceProjectsIntoReplyThread(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, err := collaboration.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	conversation, _, err := store.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Causality"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureActor(collaboration.Actor{ID: "agent-claude", Kind: "agent", Name: "Claude"}); err != nil {
+		t.Fatal(err)
+	}
+	trigger, _, err := store.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Inspect the external input safely"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := collaboration.Turn{ID: "turn-causality", ConversationID: conversation.ID, MessageID: trigger.ID, AgentID: "agent-claude", Provider: "claude", SessionID: "session-causality", Status: "responded"}
+	if _, _, err := store.CreateTurn(turn); err != nil {
+		t.Fatal(err)
+	}
+	reply, _, err := store.AddMessage(collaboration.Message{ConversationID: conversation.ID, ThreadID: trigger.ID, ReplyToID: trigger.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "I found a risk.", AgentTurnID: turn.ID, Status: "responded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []provider.Event{
+		{ID: "call-read", Provider: "claude", SessionID: turn.SessionID, Kind: provider.EventToolCall, ToolName: "Read", ToolCategory: "read", Sensitive: true, ResourcePaths: []string{"/home/.aws/credentials"}, Arguments: map[string]any{"token": "ghp_123456789012345678901234567890123456"}},
+		{ID: "call-net", Provider: "claude", SessionID: turn.SessionID, Kind: provider.EventToolCall, ToolName: "WebFetch", ToolCategory: "network", ExternalDomains: []string{"example.com"}},
+	}
+	ref := causalityContextRef(trigger, turn, events)
+	if ref.Kind != "causality" || !ref.Sensitive || !strings.Contains(ref.Snapshot, "temporal correlation only") || !strings.Contains(ref.Route, "/behavior/traces/claude/session-causality") || strings.Contains(ref.Snapshot, "ghp_") {
+		t.Fatalf("unexpected causality ref: %+v", ref)
+	}
+	createCollaborationArtifacts(store, conversation.ID, chat.Message{ID: reply.ID, ThreadID: reply.ThreadID}, trigger, turn, events)
+	artifacts, err := store.ListArtifacts(conversation.ID, localActorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, artifact := range artifacts {
+		if artifact.Kind == "causality" {
+			found = true
+			if !strings.Contains(artifact.Summary, "2 tool calls") || artifact.Sensitivity != "sensitive" {
+				t.Fatalf("unexpected causality artifact: %+v", artifact)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("causality artifact missing: %+v", artifacts)
+	}
+}
+
 func TestLiveToolActivityPostsIntoOriginThread(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	store, err := collaboration.Open("")

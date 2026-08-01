@@ -96,9 +96,13 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				s.stopLiveToolActivity(turn.ID)
 			}
 			if turn.Status != "running" && message.Role == "assistant" {
-				refs := make([]collaboration.ContextRef, 0, len(message.Context))
+				events := s.providerEventsForTurn(turn)
+				refs := make([]collaboration.ContextRef, 0, len(message.Context)+1)
 				for _, ref := range message.Context {
 					refs = append(refs, collaboration.ContextRef{Kind: ref.Kind, EntityID: ref.ID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
+				}
+				if len(refs) < 32 {
+					refs = append(refs, causalityContextRef(collaboration.Message{ID: turn.MessageID}, durableTurn, events))
 				}
 				if _, _, err := s.collab.AddMessage(collaboration.Message{
 					ID: message.ID, ConversationID: chatID, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID,
@@ -108,7 +112,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 					fmt.Fprintf(os.Stderr, "collaboration agent message projection failed: %v\n", err)
 				}
 				if triggerMessage, messageErr := s.collab.GetMessage(turn.MessageID, localActorID); messageErr == nil {
-					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn, s.providerEventsForTurn(turn))
+					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn, events)
 					if session, ok := s.providerSessionForTurn(turn); ok {
 						createUsageArtifact(s.collab, chatID, message, durableTurn, session)
 						s.createBehaviorFindingArtifacts(s.collab, chatID, message, durableTurn, session)
@@ -259,6 +263,64 @@ func (s *server) providerEventsForTurn(turn chat.Turn) []provider.Event {
 	return nil
 }
 
+func causalityContextRef(trigger collaboration.Message, turn collaboration.Turn, events []provider.Event) collaboration.ContextRef {
+	toolCalls, sensitiveCalls, externalCalls, resourceCount := 0, 0, 0, 0
+	domains := make(map[string]struct{})
+	for _, event := range events {
+		if event.Kind != provider.EventToolCall {
+			continue
+		}
+		toolCalls++
+		if event.Sensitive {
+			sensitiveCalls++
+		}
+		resourceCount += len(event.ResourcePaths)
+		if event.ToolCategory == "network" || len(event.ExternalDomains) > 0 {
+			externalCalls++
+		}
+		for _, domain := range event.ExternalDomains {
+			if strings.TrimSpace(domain) != "" {
+				domains[domain] = struct{}{}
+			}
+		}
+	}
+	parts := []string{"message " + shortEvidenceID(trigger.ID), "turn " + shortEvidenceID(turn.ID)}
+	parts = append(parts, fmt.Sprintf("%d tool calls", toolCalls))
+	if resourceCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d resource references", resourceCount))
+	}
+	if sensitiveCalls > 0 {
+		parts = append(parts, fmt.Sprintf("%d sensitive actions", sensitiveCalls))
+	}
+	if externalCalls > 0 {
+		parts = append(parts, fmt.Sprintf("%d external actions", externalCalls))
+	}
+	if len(domains) > 0 {
+		parts = append(parts, fmt.Sprintf("%d external domain(s)", len(domains)))
+	}
+	parts = append(parts, "temporal correlation only")
+	route := "/behavior"
+	if turn.Provider != "" && turn.SessionID != "" {
+		route = "/behavior/traces/" + url.PathEscape(turn.Provider) + "/" + url.PathEscape(turn.SessionID)
+	}
+	return collaboration.ContextRef{
+		Kind: "causality", EntityID: turn.ID, Label: "Causality chain", Route: route,
+		Snapshot: strings.Join(parts, " → "), Source: "behavior", Sensitive: sensitiveCalls > 0,
+		Resolved: true, Authorized: true,
+	}
+}
+
+func shortEvidenceID(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 12 {
+		return value[:12] + "…"
+	}
+	if value == "" {
+		return "unknown"
+	}
+	return value
+}
+
 func toolCallSummary(event provider.Event, result *provider.Event) string {
 	parts := make([]string, 0, 3)
 	if category := strings.TrimSpace(event.ToolCategory); category != "" {
@@ -351,6 +413,14 @@ func createToolCallArtifacts(store *collaboration.Store, chatID string, reply ch
 
 func createCollaborationArtifacts(store *collaboration.Store, chatID string, reply chat.Message, trigger collaboration.Message, turn collaboration.Turn, events []provider.Event) {
 	message := collaboration.Message{ID: reply.ID, ConversationID: chatID, ThreadID: reply.ThreadID, ReplyToID: reply.ReplyToID}
+	causality := causalityContextRef(trigger, turn, events)
+	if causality.EntityID != "" {
+		_, _, _ = store.CreateArtifact(collaboration.Artifact{
+			ConversationID: chatID, ThreadID: message.ThreadID, MessageID: message.ID, TurnID: turn.ID,
+			Kind: "causality", Title: causality.Label, EntityID: causality.EntityID, Route: causality.Route,
+			Sensitivity: map[bool]string{true: "sensitive", false: "normal"}[causality.Sensitive], Summary: causality.Snapshot,
+		}, localActorID)
+	}
 	if strings.TrimSpace(turn.SessionID) != "" {
 		summary := strings.TrimSpace(turn.Provider)
 		if turn.Model != "" {

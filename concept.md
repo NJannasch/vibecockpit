@@ -10,7 +10,7 @@ and mobile chat; open/private channel visibility, discoverable channels, and exp
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
 Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer policy evidence beyond the durable execution-policy flag
-and causality correlation, adapter parity for reactions/attachments/approval controls, and
+and causality graph replay/aggregation, adapter parity for reactions/attachments/approval controls, and
 Playwright/accessibility/load verification. The first Telegram adapter worker now polls,
 threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
@@ -1592,8 +1592,9 @@ an agent run, and back to the exact trace without copying identifiers manually.
   decisions with expiry and audit records.
 - [ ] Integrate write, network, GitHub, sensitive-read, secret-use, merge, push,
   terminal, and destructive-action gates.
-- [ ] Connect trigger message, context manifest, run, provider session, tool calls,
-  resources, external domains, artifacts, and response in Behavior.
+- [x] Connect trigger message, context manifest, run, provider session, tool calls,
+  resources, external domains, artifacts, and response in a redacted causality
+  reference and threaded artifact; cross-session graph aggregation remains pending.
 - [x] Add influence findings for external-input-to-sensitive-read and
   sensitive-read-to-external-output sequences, with confidence and evidence;
   both findings explicitly describe temporal correlation rather than proven causation.
