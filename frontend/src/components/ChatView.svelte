@@ -47,6 +47,7 @@
   let collaborationConnection = $state("offline");
   let chatSearchQuery = $state("");
   let chatSearchResults = $state([]);
+  let mobileSidebarOpen = $state(false);
   let chatSearchSearching = $state(false);
   let chatSearchTimer = $state(null);
 
@@ -323,6 +324,7 @@
     messageInput = "";
     attachedContext = [];
     replyTo = null;
+    mobileSidebarOpen = false;
     activeThreadID = "";
     requestedCapabilities = [];
     try {
@@ -748,8 +750,8 @@
   onDestroy(() => { stopTurnWatch(); closeCollaborationStream(); });
 </script>
 
-<div class="chat-page">
-  <div class="chat-sidebar">
+<div class="chat-page" class:chat-sidebar-open={mobileSidebarOpen}>
+  <div id="chat-sidebar" class="chat-sidebar">
     <button class="chat-new-btn" onclick={() => { showNewChat = true; }}>+ New Chat</button>
     <div class="chat-sidebar-search">
       <input class="chat-sidebar-search-input" bind:value={chatSearchQuery} oninput={scheduleChatSearch} onkeydown={(e) => e.key === "Enter" && searchChats()} placeholder="Search conversations" aria-label="Search conversations" />
@@ -794,6 +796,9 @@
   </div>
 
   <div class="chat-main">
+    <div class="chat-mobile-bar">
+      <button class="chat-mobile-sidebar-toggle" onclick={() => { mobileSidebarOpen = !mobileSidebarOpen; }} aria-expanded={mobileSidebarOpen} aria-controls="chat-sidebar">☰ Channels</button>
+    </div>
     {#if showNewChat}
       <div class="chat-new-form">
         <h3>New Chat</h3>
@@ -1223,6 +1228,8 @@
 
 <style>
   .chat-page { display: flex; height: calc(100vh - 110px); min-height: 0; overflow: hidden; }
+  .chat-mobile-bar { display: none; }
+  .chat-mobile-sidebar-toggle { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: .35rem .55rem; font: inherit; font-size: .72rem; cursor: pointer; }
 
   .chat-sidebar {
     width: 220px; flex-shrink: 0; border-right: 1px solid var(--border);
@@ -1445,7 +1452,15 @@
   .chat-msg-reply { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .85rem; opacity: .7; }
   .chat-msg-reply:hover { color: var(--primary); opacity: 1; }
   @media (max-width: 900px) { .chat-thread-panel { width: min(330px, 44%); min-width: 250px; } }
-  @media (max-width: 700px) { .chat-workspace { position: relative; } .chat-thread-panel { position: absolute; inset: 0 0 0 auto; width: min(100%, 360px); min-width: 0; z-index: 3; box-shadow: -10px 0 24px color-mix(in srgb, var(--text) 12%, transparent); } .chat-messages { padding: .75rem; } .chat-msg { max-width: 92%; } }
+  @media (max-width: 700px) {
+    .chat-page { position: relative; }
+    .chat-sidebar { display: none; }
+    .chat-page.chat-sidebar-open .chat-sidebar { display: block; position: absolute; inset: 0 auto 0 0; width: min(86vw, 280px); z-index: 4; box-shadow: 10px 0 24px color-mix(in srgb, var(--text) 12%, transparent); }
+    .chat-mobile-bar { display: flex; align-items: center; padding: .35rem .6rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .chat-thread-panel { position: absolute; inset: 0 0 0 auto; width: min(100%, 360px); min-width: 0; z-index: 3; box-shadow: -10px 0 24px color-mix(in srgb, var(--text) 12%, transparent); }
+    .chat-messages { padding: .75rem; }
+    .chat-msg { max-width: 92%; }
+  }
   .chat-msg-action { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .8rem; opacity: .7; }
   .chat-msg-action:hover { color: var(--primary); opacity: 1; }
   .chat-msg-delete:hover { color: var(--danger, #d14); }
