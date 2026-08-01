@@ -1594,7 +1594,7 @@ can explain the complete chain from request to sensitive or external action.
 - [x] Convert a message or thread into a board task with context and backlinks; Chat now exposes a thread-level Planner task dialog and durable board-task artifact.
 - [ ] Post board, acceptance, review, diff, merge, and GitHub outcomes into the
   originating thread.
-- [ ] Let Scheduler post prompts and results into channels.
+- [x] Let Scheduler post prompts and results into channels; jobs can target a durable Chat conversation and emit redacted prompt/result thread messages with scheduler-run artifacts.
 - [ ] Add explicit watcher rules for message, reaction, finding, schedule, and
   webhook triggers.
 - [ ] Add team profiles and bounded parallel activation with cost previews.

@@ -64,6 +64,18 @@ func (s *Store) GetMessage(messageID, actorID string) (Message, error) {
 	return message, nil
 }
 
+// FindMessageByExternal returns the first durable message for an external producer ID,
+// scoped to conversations visible to actorID. It lets asynchronous producers
+// recover their thread root after a server restart.
+func (s *Store) FindMessageByExternal(source, externalID, actorID string) (Message, error) {
+	var messageID string
+	err := s.db.QueryRow(`SELECT m.id FROM messages m JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE m.external_source = ? AND m.external_message_id = ? ORDER BY m.created_at, m.id LIMIT 1`, actorID, source, externalID).Scan(&messageID)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.GetMessage(messageID, actorID)
+}
+
 func (s *Store) CreateApproval(approval Approval) (Approval, Event, error) {
 	if approval.ConversationID == "" || approval.MessageID == "" || approval.RequestedBy == "" {
 		return approval, Event{}, errors.New("conversation, message, and requester are required")

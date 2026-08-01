@@ -271,6 +271,8 @@ causality evidence, external adapters, and broad automated UI/load verification.
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.
 
-Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native tool-call streaming and billing, followed by richer causality evidence and external adapters.
+Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native tool-call streaming and billing, followed by richer causality evidence and external adapters. Scheduler prompt/result delivery into Chat is now shipped.
 
 The next structured-work slice is also shipped: a thread Task action creates a Planner task from the root message and typed context, then persists a board-task artifact for navigation back to Planner.
+
+Scheduled jobs now have the same durable bridge: a job can target a Chat conversation, post its prompt as a root message, and post its redacted result as a threaded reply with a Scheduler artifact backlink.

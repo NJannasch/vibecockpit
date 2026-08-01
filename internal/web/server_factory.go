@@ -28,7 +28,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	isDemo := len(providers) == 1 && providers[0].Name() == "demo"
-	s := &server{ctx: ctx, cancel: cancel, cfg: cfg, providers: providers, version: opts.Version, cacheTTL: 10 * time.Second, inventoryTTL: 60 * time.Second, demoMode: isDemo, bindAddr: opts.Bind, authToken: opts.Token, auditLog: audit.NewLogger(), sessionCache: newScanCache(providers, ctx), scheduler: scheduler.New(cfg), chatMgr: chat.NewManager(cfg), ghSync: harness.NewGitHubSync(cfg), dispatcher: harness.NewDispatcher(cfg), webhooks: harness.NewWebhookReceiver(cfg), terminals: terminal.New(8), lastSeenAgents: make(map[string]string), secretScanner: func() *scanner.Scanner {
+	s := &server{ctx: ctx, cancel: cancel, cfg: cfg, providers: providers, version: opts.Version, cacheTTL: 10 * time.Second, inventoryTTL: 60 * time.Second, demoMode: isDemo, bindAddr: opts.Bind, authToken: opts.Token, auditLog: audit.NewLogger(), sessionCache: newScanCache(providers, ctx), scheduler: scheduler.New(cfg), chatMgr: chat.NewManager(cfg), ghSync: harness.NewGitHubSync(cfg), dispatcher: harness.NewDispatcher(cfg), webhooks: harness.NewWebhookReceiver(cfg), terminals: terminal.New(8), lastSeenAgents: make(map[string]string), schedulerThreads: make(map[string]string), secretScanner: func() *scanner.Scanner {
 		if cfg.EnableScanner {
 			return scanner.New(providers, scanner.Config{SkipRules: cfg.ScanSkipRules, ExtraHints: cfg.ScanExtraHints})
 		}
@@ -48,6 +48,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 	} else {
 		fmt.Fprintf(os.Stderr, "collaboration store disabled: %v\n", err)
 	}
+	s.scheduler.SetRunObserver(s.handleSchedulerRunEvent)
 	s.migrateLegacyChats()
 	if s.collab != nil {
 		s.chatMgr.SetTurnObserver(func(chatID string, message chat.Message, turn chat.Turn) {

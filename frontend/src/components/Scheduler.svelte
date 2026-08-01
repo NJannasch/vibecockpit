@@ -7,6 +7,7 @@
   let { initialJob = "", onchat } = $props();
   let jobs = $state([]);
   let boards = $state([]);
+  let conversations = $state([]);
   let loading = $state(true);
   let jobPage = $state(0);
   const jobPageSize = 10;
@@ -18,7 +19,7 @@
   let form = $state({
     name: "", cron: "0 9 * * *", tool: "claude", model: "",
     prompt: "", mcpServers: ["vibecockpit"], board: "", project: "",
-    enabled: true, costCap: 0, permissions: ["read-files", "mcp-tools"],
+    enabled: true, costCap: 0, permissions: ["read-files", "mcp-tools"], conversationId: "",
   });
 
   let modelsByProvider = $state({});
@@ -108,6 +109,14 @@
     try { boards = await fetchBoards(); } catch { boards = []; }
   }
 
+  async function loadConversations() {
+    try { conversations = await requestJSON("/api/collaboration/conversations", {}, "Chat channels are unavailable"); } catch { conversations = []; }
+  }
+
+  function conversationName(id) {
+    return conversations.find((conversation) => conversation.id === id)?.name || "Chat";
+  }
+
   let poller;
 
   onMount(() => {
@@ -115,6 +124,7 @@
     loadSessionData();
     loadTools();
     loadBoards();
+    loadConversations();
     poller = createPoller(load, 10000);
   });
 
@@ -124,7 +134,7 @@
 
   function openCreate() {
     editingJob = null;
-    form = { name: "", cron: "0 9 * * *", tool: "claude", model: "", prompt: "", mcpServers: ["vibecockpit"], board: "", project: "", enabled: true, costCap: 0, permissions: ["read-files", "mcp-tools"] };
+    form = { name: "", cron: "0 9 * * *", tool: "claude", model: "", prompt: "", mcpServers: ["vibecockpit"], board: "", project: "", enabled: true, costCap: 0, permissions: ["read-files", "mcp-tools"], conversationId: "" };
     selectedPreset = "0 9 * * *";
     customProject = false;
     showEditor = true;
@@ -132,7 +142,7 @@
 
   function openEdit(job) {
     editingJob = job;
-    form = { ...job, mcpServers: [...(job.mcpServers || ["vibecockpit"])], costCap: job.costCap || 0, permissions: [...(job.permissions || ["read-files", "mcp-tools"])] };
+    form = { ...job, mcpServers: [...(job.mcpServers || ["vibecockpit"])], costCap: job.costCap || 0, permissions: [...(job.permissions || ["read-files", "mcp-tools"])], conversationId: job.conversationId || "" };
     selectedPreset = cronPresets.find(p => p.value === job.cron)?.value || "";
     customProject = job.project && !allProjectPaths().some(p => p.path === job.project);
     showEditor = true;
@@ -295,6 +305,9 @@
             {#if job.board}
               <span class="job-board-tag">{job.board}</span>
             {/if}
+            {#if job.conversationId}
+              <span class="job-chat-tag" title="Posts prompts and results into Chat">Chat · {conversationName(job.conversationId)}</span>
+            {/if}
           </div>
 
           {#if job.permissions?.length}
@@ -429,6 +442,17 @@
           <input id="job-costcap" type="number" bind:value={form.costCap} min="0" step="0.5" placeholder="0 = no limit" />
           <span class="field-hint">Skip the run if cumulative cost exceeds this limit.</span>
         </div>
+      </div>
+
+      <div class="form-group">
+        <label for="job-chat">Chat destination</label>
+        <select id="job-chat" bind:value={form.conversationId}>
+          <option value="">No Chat destination</option>
+          {#each conversations as conversation (conversation.id)}
+            <option value={conversation.id}>{conversation.name} · {conversation.kind}</option>
+          {/each}
+        </select>
+        <span class="field-hint">Post the scheduled prompt and its redacted result as a durable thread in this conversation.</span>
       </div>
 
       <div class="form-section">
@@ -583,6 +607,10 @@
   }
   .job-board-tag {
     background: #eff6ff; color: #2563eb; font-size: 11px; padding: 1px 6px;
+    border-radius: 4px; font-weight: 500;
+  }
+  .job-chat-tag {
+    background: #ccfbf1; color: #0f766e; font-size: 11px; padding: 1px 6px;
     border-radius: 4px; font-weight: 500;
   }
 

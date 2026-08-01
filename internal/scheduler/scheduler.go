@@ -16,25 +16,36 @@ import (
 	"vibecockpit/internal/runner"
 )
 
+type RunEvent struct {
+	Phase  string
+	Job    Job
+	TaskID string
+	Err    error
+	Log    *runner.AgentLogResponse
+}
+
+type RunObserver func(RunEvent)
+
 type Job struct {
-	ID            string   `yaml:"id" json:"id"`
-	Name          string   `yaml:"name" json:"name"`
-	Cron          string   `yaml:"cron" json:"cron"`
-	Tool          string   `yaml:"tool" json:"tool"`
-	Model         string   `yaml:"model,omitempty" json:"model,omitempty"`
-	Prompt        string   `yaml:"prompt" json:"prompt"`
-	MCPServers    []string `yaml:"mcp_servers,omitempty" json:"mcpServers,omitempty"`
-	Board         string   `yaml:"board,omitempty" json:"board,omitempty"`
-	Project       string   `yaml:"project,omitempty" json:"project,omitempty"`
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	MaxConcurrent int      `yaml:"max_concurrent,omitempty" json:"maxConcurrent,omitempty"`
-	CostCap       float64  `yaml:"cost_cap,omitempty" json:"costCap,omitempty"`
-	Permissions   []string `yaml:"permissions,omitempty" json:"permissions,omitempty"`
-	LastRun       string   `yaml:"last_run,omitempty" json:"lastRun,omitempty"`
-	LastStatus    string   `yaml:"last_status,omitempty" json:"lastStatus,omitempty"`
-	NextRun       string   `yaml:"-" json:"nextRun,omitempty"`
-	CreatedAt     string   `yaml:"created_at,omitempty" json:"createdAt,omitempty"`
-	UpdatedAt     string   `yaml:"updated_at,omitempty" json:"updatedAt,omitempty"`
+	ID             string   `yaml:"id" json:"id"`
+	Name           string   `yaml:"name" json:"name"`
+	Cron           string   `yaml:"cron" json:"cron"`
+	Tool           string   `yaml:"tool" json:"tool"`
+	Model          string   `yaml:"model,omitempty" json:"model,omitempty"`
+	Prompt         string   `yaml:"prompt" json:"prompt"`
+	MCPServers     []string `yaml:"mcp_servers,omitempty" json:"mcpServers,omitempty"`
+	Board          string   `yaml:"board,omitempty" json:"board,omitempty"`
+	Project        string   `yaml:"project,omitempty" json:"project,omitempty"`
+	Enabled        bool     `yaml:"enabled" json:"enabled"`
+	MaxConcurrent  int      `yaml:"max_concurrent,omitempty" json:"maxConcurrent,omitempty"`
+	CostCap        float64  `yaml:"cost_cap,omitempty" json:"costCap,omitempty"`
+	Permissions    []string `yaml:"permissions,omitempty" json:"permissions,omitempty"`
+	ConversationID string   `yaml:"conversation_id,omitempty" json:"conversationId,omitempty"`
+	LastRun        string   `yaml:"last_run,omitempty" json:"lastRun,omitempty"`
+	LastStatus     string   `yaml:"last_status,omitempty" json:"lastStatus,omitempty"`
+	NextRun        string   `yaml:"-" json:"nextRun,omitempty"`
+	CreatedAt      string   `yaml:"created_at,omitempty" json:"createdAt,omitempty"`
+	UpdatedAt      string   `yaml:"updated_at,omitempty" json:"updatedAt,omitempty"`
 }
 
 type jobsFile struct {
@@ -48,6 +59,7 @@ type Scheduler struct {
 	cfg      *config.Config
 	stop     chan struct{}
 	running  map[string]bool
+	observer RunObserver
 }
 
 func New(cfg *config.Config) *Scheduler {
@@ -90,6 +102,21 @@ func (s *Scheduler) save() error {
 		return err
 	}
 	return os.WriteFile(s.filePath, data, 0644)
+}
+
+func (s *Scheduler) SetRunObserver(observer RunObserver) {
+	s.mu.Lock()
+	s.observer = observer
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) notify(event RunEvent) {
+	s.mu.Lock()
+	observer := s.observer
+	s.mu.Unlock()
+	if observer != nil {
+		observer(event)
+	}
 }
 
 func (s *Scheduler) Start() {
@@ -161,30 +188,21 @@ func (s *Scheduler) runJob(jobID string) {
 	s.mu.Unlock()
 
 	taskID := fmt.Sprintf("job-%s-%d", jobCopy.ID, time.Now().UnixMilli())
-	opts := runner.RunOpts{
-		TaskID:    taskID,
-		BoardName: jobCopy.Board,
-		Headless:  true,
-	}
-
+	s.notify(RunEvent{Phase: "started", Job: jobCopy, TaskID: taskID})
+	opts := runner.RunOpts{TaskID: taskID, BoardName: jobCopy.Board, Headless: true}
 	err := runner.RunDirect(s.cfg, opts, runner.DirectTask{
-		Title:   jobCopy.Name,
-		Prompt:  jobCopy.Prompt,
-		Tool:    jobCopy.Tool,
-		Model:   jobCopy.Model,
-		Project: jobCopy.Project,
-		MCP:     jobCopy.MCPServers,
+		Title: jobCopy.Name, Prompt: jobCopy.Prompt, Tool: jobCopy.Tool, Model: jobCopy.Model,
+		Project: jobCopy.Project, MCP: jobCopy.MCPServers,
 	})
+	log, _ := runner.GetAgentLog(taskID)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	job = s.findJobLocked(jobID)
 	if job == nil {
 		delete(s.running, jobID)
+		s.mu.Unlock()
 		return
 	}
-
 	if err != nil {
 		job.LastStatus = "failed"
 	} else {
@@ -193,6 +211,8 @@ func (s *Scheduler) runJob(jobID string) {
 	job.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	delete(s.running, jobID)
 	_ = s.save()
+	s.mu.Unlock()
+	s.notify(RunEvent{Phase: "completed", Job: jobCopy, TaskID: taskID, Err: err, Log: log})
 }
 
 func (s *Scheduler) findJobLocked(id string) *Job {
@@ -335,6 +355,9 @@ func (s *Scheduler) UpdateJob(id string, updates map[string]any) (*Job, error) {
 			}
 		}
 		j.Permissions = perms
+	}
+	if v, ok := updates["conversationId"].(string); ok {
+		j.ConversationID = strings.TrimSpace(v)
 	}
 	j.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 

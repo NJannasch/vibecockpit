@@ -14,6 +14,8 @@ import (
 	"vibecockpit/internal/chat"
 	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/harness"
+	"vibecockpit/internal/sanitize"
+	"vibecockpit/internal/scheduler"
 )
 
 const localActorID = "local-user"
@@ -921,4 +923,99 @@ func queryLimit(r *http.Request, fallback int) int {
 		return fallback
 	}
 	return limit
+}
+
+func (s *server) handleSchedulerRunEvent(event scheduler.RunEvent) {
+	if s.collab == nil || strings.TrimSpace(event.Job.ConversationID) == "" {
+		return
+	}
+	conversation, members, err := s.collab.GetConversation(event.Job.ConversationID, localActorID)
+	if err != nil {
+		return
+	}
+	actorID := "scheduler-" + event.Job.ID
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: actorID, Kind: "system", Name: "Scheduler · " + event.Job.Name}); err != nil {
+		return
+	}
+	memberFound := false
+	for _, member := range members {
+		if member.ActorID == actorID {
+			memberFound = true
+			break
+		}
+	}
+	if !memberFound {
+		_, _, _ = s.collab.AddMember(conversation.ID, localActorID, actorID, "bot")
+	}
+	refs := schedulerContextRefs(event.Job, event.TaskID)
+	if event.Phase == "started" {
+		message, _, err := s.collab.AddMessage(collaboration.Message{
+			ConversationID: conversation.ID, ActorID: actorID, ActorKind: "system",
+			Content: scheduledPromptContent(event.Job), Status: "running",
+			ExternalSource: "scheduler", ExternalMessageID: event.TaskID, Context: refs,
+		})
+		if err == nil {
+			s.schedulerThreadsMu.Lock()
+			s.schedulerThreads[event.TaskID] = message.ID
+			s.schedulerThreadsMu.Unlock()
+		}
+		return
+	}
+	s.schedulerThreadsMu.Lock()
+	rootID := s.schedulerThreads[event.TaskID]
+	delete(s.schedulerThreads, event.TaskID)
+	if rootID == "" {
+		if prior, lookupErr := s.collab.FindMessageByExternal("scheduler", event.TaskID, localActorID); lookupErr == nil {
+			rootID = prior.ID
+		}
+	}
+	content, status := scheduledResultContent(event)
+	message, _, err := s.collab.AddMessage(collaboration.Message{
+		ConversationID: conversation.ID, ThreadID: rootID, ReplyToID: rootID, ActorID: actorID, ActorKind: "system",
+		Content: content, Status: status, ExternalSource: "scheduler", ExternalMessageID: event.TaskID, Context: refs,
+	})
+	if err != nil {
+		return
+	}
+	_, _, _ = s.collab.CreateArtifact(collaboration.Artifact{
+		ConversationID: conversation.ID, ThreadID: rootID, MessageID: message.ID, Kind: "scheduler_run",
+		Title: "Scheduled run", EntityID: event.TaskID, Route: "/scheduler?job=" + url.QueryEscape(event.Job.ID),
+		Summary: event.Job.Name + " · " + status,
+	}, localActorID)
+}
+
+func schedulerContextRefs(job scheduler.Job, taskID string) []collaboration.ContextRef {
+	refs := []collaboration.ContextRef{{Kind: "scheduler", EntityID: job.ID, Label: "Scheduled job · " + job.Name, Route: "/scheduler?job=" + url.QueryEscape(job.ID), Source: "scheduler", Snapshot: job.Cron, Resolved: true, Authorized: true}}
+	if taskID != "" {
+		refs = append(refs, collaboration.ContextRef{Kind: "scheduler_run", EntityID: taskID, Label: "Scheduled run", Route: "/scheduler?job=" + url.QueryEscape(job.ID), Source: "scheduler", Resolved: true, Authorized: true})
+	}
+	return refs
+}
+
+func scheduledPromptContent(job scheduler.Job) string {
+	return "Scheduled run started · " + job.Name + "\n\nSchedule: " + job.Cron + "\nPrompt:\n" + sanitize.Text(strings.TrimSpace(job.Prompt))
+}
+
+func scheduledResultContent(event scheduler.RunEvent) (string, string) {
+	status := "completed"
+	if event.Err != nil {
+		status = "failed"
+	}
+	parts := []string{"Scheduled run " + status + " · " + event.Job.Name}
+	if event.Err != nil {
+		parts = append(parts, "Error: "+sanitize.Text(event.Err.Error()))
+	}
+	if event.Log != nil {
+		output := strings.TrimSpace(event.Log.Status)
+		if output == "" {
+			output = strings.TrimSpace(event.Log.Stdout)
+		}
+		if output != "" {
+			if len(output) > 12000 {
+				output = output[:12000] + "\n... [truncated]"
+			}
+			parts = append(parts, "Output:\n"+sanitize.Text(output))
+		}
+	}
+	return strings.Join(parts, "\n\n"), status
 }

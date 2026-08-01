@@ -137,9 +137,9 @@
     const agentTools = [...new Set((data.members || []).filter(member => member.actorId?.startsWith("agent-")).map(member => member.actorId.slice(6)))];
     const messages = (data.messages || []).map(message => {
       const turn = turnByID.get(message.agentTurnId) || turnByMessage.get(message.id);
-      const isAgent = message.actorKind === "agent";
+      const isAgent = message.actorKind === "agent" || message.actorKind === "system";
       const receivedContext = (manifestsByMessage.get(message.id) || []).flatMap(manifest => (manifest.items || []).map(item => ({ ...item, agent: turnByID.get(manifest.turnId)?.provider || "agent" })));
-      return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "", receivedContext, artifacts: artifactsByMessage.get(message.id) || [] };
+      return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? (message.actorKind === "system" ? "Scheduler" : message.actorId?.replace(/^agent-/, "")) : ""), model: turn?.model || "", receivedContext, artifacts: artifactsByMessage.get(message.id) || [] };
     });
     return { ...conversation, source: "collaboration", messages, members: data.members || [], approvals: data.approvals || [], contextManifests: manifests, artifacts, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
   }

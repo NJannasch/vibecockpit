@@ -58,17 +58,19 @@ type server struct {
 	inventoryTTL      time.Duration
 	demoMode          bool
 
-	auditLog       *audit.Logger
-	behavior       *behavior.Service
-	scheduler      *scheduler.Scheduler
-	chatMgr        *chat.Manager
-	collab         *collaboration.Store
-	collabHub      *collaborationHub
-	ghSync         *harness.GitHubSync
-	dispatcher     *harness.Dispatcher
-	webhooks       *harness.WebhookReceiver
-	terminals      *terminal.Manager
-	lastSeenAgents map[string]string
+	auditLog           *audit.Logger
+	behavior           *behavior.Service
+	scheduler          *scheduler.Scheduler
+	schedulerThreadsMu sync.Mutex
+	schedulerThreads   map[string]string
+	chatMgr            *chat.Manager
+	collab             *collaboration.Store
+	collabHub          *collaborationHub
+	ghSync             *harness.GitHubSync
+	dispatcher         *harness.Dispatcher
+	webhooks           *harness.WebhookReceiver
+	terminals          *terminal.Manager
+	lastSeenAgents     map[string]string
 
 	memIndex   *memory.Index // nil if init failed; search endpoints will return empty
 	memIndexer *memory.Indexer

@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/config"
+	"vibecockpit/internal/runner"
+	"vibecockpit/internal/scheduler"
 )
 
 func TestCollaborationMessagePersistsAgentReply(t *testing.T) {
@@ -264,5 +267,30 @@ func TestCollaborationThreadCreatesPlannerTask(t *testing.T) {
 	tasks := boardResponse["tasks"].([]any)
 	if len(tasks) != 1 || !strings.Contains(tasks[0].(map[string]any)["description"].(string), "Source thread") {
 		t.Fatalf("task lost source thread: %s", boardGet.Body.String())
+	}
+}
+
+func TestSchedulerRunProjectsIntoChatThread(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := config.Default()
+	s := newServerState(cfg, nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Scheduled work"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := scheduler.Job{ID: "daily-report", Name: "Daily report", Cron: "0 9 * * *", Prompt: "Review the project", ConversationID: conversation.ID}
+	s.handleSchedulerRunEvent(scheduler.RunEvent{Phase: "started", Job: job, TaskID: "job-daily-report-1"})
+	s.handleSchedulerRunEvent(scheduler.RunEvent{Phase: "completed", Job: job, TaskID: "job-daily-report-1", Log: &runner.AgentLogResponse{Status: "All checks passed"}})
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 2 || messages[0].ActorKind != "system" || messages[1].ThreadID != messages[0].ID || messages[1].ReplyToID != messages[0].ID || !strings.Contains(messages[1].Content, "All checks passed") {
+		t.Fatalf("unexpected scheduled messages: %+v", messages)
+	}
+	artifacts, err := s.collab.ListArtifacts(conversation.ID, localActorID)
+	if err != nil || len(artifacts) != 1 || artifacts[0].Kind != "scheduler_run" || artifacts[0].EntityID != "job-daily-report-1" {
+		t.Fatalf("missing scheduler artifact: %+v err=%v", artifacts, err)
 	}
 }
