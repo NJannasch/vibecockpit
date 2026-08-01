@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"vibecockpit/internal/board"
+	"vibecockpit/internal/chat"
 	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/config"
 	"vibecockpit/internal/harness"
+	"vibecockpit/internal/provider"
 	"vibecockpit/internal/runner"
 	"vibecockpit/internal/scheduler"
 )
@@ -439,5 +441,44 @@ func TestPlannerReviewProjectsIntoChatThread(t *testing.T) {
 	artifacts, err := s.collab.ListArtifacts(conversation.ID, localActorID)
 	if err != nil || len(artifacts) != 1 || artifacts[0].Kind != "review" || artifacts[0].Summary != "needs_review" {
 		t.Fatalf("missing review artifact: %+v err=%v", artifacts, err)
+	}
+}
+
+func TestToolCallArtifactsPersistRedactedSummary(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, err := collaboration.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	conversation, _, err := store.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Tool trace"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureActor(collaboration.Actor{ID: "agent-claude", Kind: "agent", Name: "Claude"}); err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := store.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Inspect the credentials safely"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, _, err := store.CreateTurn(collaboration.Turn{ID: "turn-tool-trace", ConversationID: conversation.ID, MessageID: root.ID, AgentID: "agent-claude", Provider: "claude", Status: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, _, err := store.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "I inspected the file.", Status: "responded", AgentTurnID: turn.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createToolCallArtifacts(store, conversation.ID, chat.Message{ID: reply.ID, ThreadID: reply.ThreadID}, turn, []provider.Event{
+		{ID: "call-1", Provider: "claude", SessionID: "session-1", Kind: provider.EventToolCall, ToolName: "Read", ToolCategory: "read", CallID: "call-1", Arguments: map[string]any{"path": "/home/.aws/credentials", "token": "ghp_123456789012345678901234567890123456"}},
+		{ID: "result-1", Provider: "claude", SessionID: "session-1", Kind: provider.EventToolResult, ParentCallID: "call-1", Status: "success", ResultPreview: "redacted file contents"},
+	})
+	artifacts, err := store.ListArtifacts(conversation.ID, localActorID)
+	if err != nil || len(artifacts) != 1 {
+		t.Fatalf("artifacts=%+v err=%v", artifacts, err)
+	}
+	if artifacts[0].Kind != "tool_call" || artifacts[0].Title != "Tool call · Read" || !strings.Contains(artifacts[0].Summary, "completed") || strings.Contains(artifacts[0].Summary, "ghp_") || !strings.Contains(artifacts[0].Route, "/behavior/traces/claude/session-1") || artifacts[0].Sensitivity != "normal" {
+		t.Fatalf("unexpected tool artifact: %+v", artifacts[0])
 	}
 }

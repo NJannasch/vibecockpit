@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"vibecockpit/internal/harness"
 	"vibecockpit/internal/provider"
 	"vibecockpit/internal/runner"
+	"vibecockpit/internal/sanitize"
 	"vibecockpit/internal/scanner"
 	"vibecockpit/internal/scheduler"
 	"vibecockpit/internal/terminal"
@@ -99,7 +101,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 					fmt.Fprintf(os.Stderr, "collaboration agent message projection failed: %v\n", err)
 				}
 				if triggerMessage, messageErr := s.collab.GetMessage(turn.MessageID, localActorID); messageErr == nil {
-					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn)
+					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn, s.providerEventsForTurn(turn))
 				}
 			}
 			_, _, _ = s.collab.UpdateTurn(durableTurn)
@@ -145,7 +147,7 @@ func (s *server) enrichChatTurnTelemetry(turn chat.Turn) chat.Turn {
 	var best provider.Session
 	found := false
 	for _, session := range s.sessionCache.getSessions(false) {
-		if session.Provider != turn.Tool || session.ProjectPath != turn.Project || session.EstCostUSD <= 0 {
+		if session.Provider != turn.Tool || session.ProjectPath != turn.Project {
 			continue
 		}
 		if !started.IsZero() && !session.Modified.IsZero() && session.Modified.Before(started) {
@@ -162,7 +164,161 @@ func (s *server) enrichChatTurnTelemetry(turn chat.Turn) chat.Turn {
 	return turn
 }
 
-func createCollaborationArtifacts(store *collaboration.Store, chatID string, reply chat.Message, trigger collaboration.Message, turn collaboration.Turn) {
+func (s *server) providerEventsForTurn(turn chat.Turn) []provider.Event {
+	if s.sessionCache == nil || len(s.providers) == 0 || strings.TrimSpace(turn.Tool) == "" {
+		return nil
+	}
+	var started time.Time
+	if turn.StartedAt != "" {
+		started, _ = time.Parse(time.RFC3339Nano, turn.StartedAt)
+	}
+	sessions := s.sessionCache.getSessions(false)
+	var session provider.Session
+	for _, candidate := range sessions {
+		if candidate.Provider != turn.Tool {
+			continue
+		}
+		if turn.SessionID != "" {
+			if candidate.ID == turn.SessionID {
+				session = candidate
+				break
+			}
+			continue
+		}
+		if turn.Project != "" && candidate.ProjectPath != turn.Project {
+			continue
+		}
+		if !started.IsZero() && !candidate.Modified.IsZero() && candidate.Modified.Before(started.Add(-2*time.Minute)) {
+			continue
+		}
+		if session.ID == "" || candidate.Modified.After(session.Modified) {
+			session = candidate
+		}
+	}
+	if session.ID == "" {
+		return nil
+	}
+	for _, candidate := range s.providers {
+		if candidate.Name() != session.Provider {
+			continue
+		}
+		eventProvider, ok := candidate.(provider.EventProvider)
+		if !ok {
+			return nil
+		}
+		batch, err := eventProvider.ExtractEvents(s.ctx, session, provider.EventCursor{})
+		if err != nil {
+			return nil
+		}
+		result := make([]provider.Event, 0, 64)
+		for _, event := range batch.Events {
+			if event.Kind != provider.EventToolCall && event.Kind != provider.EventToolResult {
+				continue
+			}
+			if !started.IsZero() && !event.Timestamp.IsZero() && event.Timestamp.Before(started.Add(-2*time.Minute)) {
+				continue
+			}
+			result = append(result, event)
+			if len(result) >= 64 {
+				return result
+			}
+		}
+		return result
+	}
+	return nil
+}
+
+func toolCallSummary(event provider.Event, result *provider.Event) string {
+	parts := make([]string, 0, 3)
+	if category := strings.TrimSpace(event.ToolCategory); category != "" {
+		parts = append(parts, category)
+	}
+	if len(event.Arguments) > 0 {
+		if raw, err := json.Marshal(event.Arguments); err == nil {
+			args := strings.TrimSpace(sanitize.Text(string(raw)))
+			if len(args) > 700 {
+				args = args[:700] + "..."
+			}
+			parts = append(parts, args)
+		}
+	}
+	if result != nil {
+		status := strings.TrimSpace(result.Status)
+		if status == "success" || status == "ok" {
+			status = "completed"
+		}
+		preview := strings.TrimSpace(sanitize.Text(result.ResultPreview))
+		if len(preview) > 500 {
+			preview = preview[:500] + "..."
+		}
+		if status != "" {
+			parts = append(parts, status)
+		}
+		if preview != "" {
+			parts = append(parts, preview)
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " · "))
+}
+
+func createToolCallArtifacts(store *collaboration.Store, chatID string, reply chat.Message, turn collaboration.Turn, events []provider.Event) {
+	if store == nil || len(events) == 0 {
+		return
+	}
+	results := make(map[string]provider.Event)
+	for _, event := range events {
+		if event.Kind == provider.EventToolResult && event.ParentCallID != "" {
+			results[event.ParentCallID] = event
+		}
+	}
+	routeSession := turn.SessionID
+	for _, event := range events {
+		if event.Kind != provider.EventToolCall {
+			continue
+		}
+		name := strings.TrimSpace(event.ToolName)
+		if name == "" {
+			name = "unknown"
+		}
+		entityID := firstNonEmpty(event.ID, event.CallID)
+		if entityID == "" {
+			continue
+		}
+		result, hasResult := results[event.CallID]
+		var resultPtr *provider.Event
+		if hasResult {
+			resultPtr = &result
+		}
+		status := "observed"
+		if hasResult && result.Status == "error" {
+			status = "error"
+		} else if hasResult {
+			status = "completed"
+		}
+		summary := toolCallSummary(event, resultPtr)
+		if summary == "" {
+			summary = status
+		}
+		sensitivity := "normal"
+		if event.Sensitive {
+			sensitivity = "sensitive"
+		}
+		if routeSession == "" {
+			routeSession = event.SessionID
+		}
+		route := "/behavior"
+		if event.Provider != "" && routeSession != "" {
+			route = "/behavior/traces/" + url.PathEscape(event.Provider) + "/" + url.PathEscape(routeSession)
+		}
+		_, _, _ = store.CreateArtifact(collaboration.Artifact{
+			ConversationID: chatID, ThreadID: reply.ThreadID, MessageID: reply.ID, TurnID: turn.ID, Kind: "tool_call",
+			Title: "Tool call · " + name, EntityID: entityID,
+			Route: route, Sensitivity: sensitivity, Summary: summary,
+		}, localActorID)
+	}
+}
+
+func createCollaborationArtifacts(store *collaboration.Store, chatID string, reply chat.Message, trigger collaboration.Message, turn collaboration.Turn, events []provider.Event) {
 	message := collaboration.Message{ID: reply.ID, ConversationID: chatID, ThreadID: reply.ThreadID, ReplyToID: reply.ReplyToID}
 	if strings.TrimSpace(turn.SessionID) != "" {
 		summary := strings.TrimSpace(turn.Provider)
@@ -180,6 +336,7 @@ func createCollaborationArtifacts(store *collaboration.Store, chatID string, rep
 			fmt.Fprintf(os.Stderr, "collaboration session artifact projection failed: %v\n", err)
 		}
 	}
+	createToolCallArtifacts(store, chatID, reply, turn, events)
 	for _, ref := range trigger.Context {
 		if !ref.Resolved || !ref.Authorized || strings.TrimSpace(ref.EntityID) == "" {
 			continue
