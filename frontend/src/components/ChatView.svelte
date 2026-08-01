@@ -52,6 +52,9 @@
   let mobileSidebarOpen = $state(false);
   let chatSearchSearching = $state(false);
   let chatSearchTimer = $state(null);
+  let channelChats = $derived(chats.filter(chat => chat.kind === "channel"));
+  let groupChats = $derived(chats.filter(chat => chat.kind === "group"));
+  let directChats = $derived(chats.filter(chat => chat.kind !== "channel" && chat.kind !== "group"));
 
   async function loadTools() {
     try {
@@ -824,19 +827,42 @@
       <div class="chat-sidebar-empty">No chats yet</div>
     {/if}
 
-    {#each chats as c (c.id)}
-      <button
-        class="chat-item"
-        class:chat-item-active={activeChat?.id === c.id}
-        onclick={() => selectChat(c.id)}
-      >
-        <div class="chat-item-name">{c.name}</div>
-        <div class="chat-item-meta">
-          <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
-          {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
-        </div>
-      </button>
-    {/each}
+    {#if channelChats.length}
+      <div class="chat-sidebar-section">Channels</div>
+      {#each channelChats as c (c.id)}
+        <button class="chat-item" class:chat-item-active={activeChat?.id === c.id} onclick={() => selectChat(c.id)}>
+          <div class="chat-item-name"><span class="chat-item-prefix">#</span>{c.name}</div>
+          <div class="chat-item-meta">
+            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "channel"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
+            {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
+          </div>
+        </button>
+      {/each}
+    {/if}
+    {#if groupChats.length}
+      <div class="chat-sidebar-section">Groups</div>
+      {#each groupChats as c (c.id)}
+        <button class="chat-item" class:chat-item-active={activeChat?.id === c.id} onclick={() => selectChat(c.id)}>
+          <div class="chat-item-name"><span class="chat-item-prefix">◉</span>{c.name}</div>
+          <div class="chat-item-meta">
+            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "group"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
+            {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
+          </div>
+        </button>
+      {/each}
+    {/if}
+    {#if directChats.length}
+      <div class="chat-sidebar-section">Direct messages</div>
+      {#each directChats as c (c.id)}
+        <button class="chat-item" class:chat-item-active={activeChat?.id === c.id} onclick={() => selectChat(c.id)}>
+          <div class="chat-item-name"><span class="chat-item-prefix">@</span>{c.name}</div>
+          <div class="chat-item-meta">
+            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
+            {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
+          </div>
+        </button>
+      {/each}
+    {/if}
   </div>
 
   <div class="chat-main">
@@ -929,6 +955,7 @@
             </span>
           {/if}
           <span class="chat-header-meta">{activeChat.kind || "dm"}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
+          {#if activeChat.topic}<span class="chat-header-topic">{activeChat.topic}</span>{/if}
         </div>
         <div class="chat-header-actions">
           {#if chatFiles.length > 0}
@@ -1317,6 +1344,8 @@
   .chat-search-result-content { display: -webkit-box; overflow: hidden; color: var(--text-muted); font-size: .68rem; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .chat-search-result-meta { color: var(--text-muted); font-size: .6rem; }
   .chat-sidebar-empty { text-align: center; padding: 1rem; font-size: .8rem; color: var(--text-muted); }
+  .chat-sidebar-section { margin: .75rem .35rem .3rem; color: var(--text-muted); font-size: .62rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .chat-item-prefix { display: inline-block; width: 1rem; color: var(--text-muted); font-weight: 500; }
 
   .chat-item {
     width: 100%; padding: .5rem .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -1345,6 +1374,7 @@
   .chat-live-offline { color: var(--text-muted); }
   .chat-durable-badge { display: inline-flex; margin-left: .35rem; padding: .12rem .35rem; border: 1px solid var(--primary); border-radius: 999px; color: var(--primary); font-size: .62rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; vertical-align: middle; }
   .chat-header-meta { font-size: .75rem; color: var(--text-muted); margin-left: .5rem; }
+  .chat-header-topic { display: block; margin-top: .18rem; max-width: min(60vw, 520px); overflow: hidden; color: var(--text-muted); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
   .chat-header-actions { display: flex; align-items: center; gap: .4rem; }
   .chat-files-toggle {
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
