@@ -90,18 +90,22 @@ type ContextRef struct {
 }
 
 type Message struct {
-	ID             string       `json:"id"`
-	ConversationID string       `json:"conversationId"`
-	ThreadID       string       `json:"threadId,omitempty"`
-	ReplyToID      string       `json:"replyToId,omitempty"`
-	ActorID        string       `json:"actorId"`
-	ActorKind      string       `json:"actorKind"`
-	Content        string       `json:"content"`
-	Status         string       `json:"status"`
-	AgentTurnID    string       `json:"agentTurnId,omitempty"`
-	CreatedAt      string       `json:"createdAt"`
-	Context        []ContextRef `json:"context,omitempty"`
-	Reactions      []Reaction   `json:"reactions,omitempty"`
+	ID                string       `json:"id"`
+	ConversationID    string       `json:"conversationId"`
+	ThreadID          string       `json:"threadId,omitempty"`
+	ReplyToID         string       `json:"replyToId,omitempty"`
+	ActorID           string       `json:"actorId"`
+	ActorKind         string       `json:"actorKind"`
+	Content           string       `json:"content"`
+	Status            string       `json:"status"`
+	AgentTurnID       string       `json:"agentTurnId,omitempty"`
+	CreatedAt         string       `json:"createdAt"`
+	EditedAt          string       `json:"editedAt,omitempty"`
+	DeletedAt         string       `json:"deletedAt,omitempty"`
+	ExternalSource    string       `json:"externalSource,omitempty"`
+	ExternalMessageID string       `json:"externalMessageId,omitempty"`
+	Context           []ContextRef `json:"context,omitempty"`
+	Reactions         []Reaction   `json:"reactions,omitempty"`
 }
 
 type Turn struct {
@@ -263,7 +267,8 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS agent_profiles (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES actors(id), provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', available INTEGER NOT NULL DEFAULT 0, capabilities_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '', dm_key TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS memberships (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), role TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
-		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL DEFAULT '', external_source TEXT NOT NULL DEFAULT '', external_message_id TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS message_revisions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, revision INTEGER NOT NULL, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(message_id, revision))`,
 		`CREATE TABLE IF NOT EXISTS context_refs (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, entity_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, route TEXT NOT NULL DEFAULT '', snapshot TEXT NOT NULL DEFAULT '', PRIMARY KEY (message_id, ordinal))`,
 		`CREATE TABLE IF NOT EXISTS context_manifests (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, budget_bytes INTEGER NOT NULL, truncated_count INTEGER NOT NULL DEFAULT 0, items_json TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, root_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, state TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(conversation_id, root_message_id))`,
@@ -280,6 +285,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS drafts (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', context_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE TABLE IF NOT EXISTS read_state (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), last_sequence INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE INDEX IF NOT EXISTS idx_read_state_actor ON read_state(actor_id, updated_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_message_revisions_message ON message_revisions(message_id, revision)`,
 		`CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, requested_by TEXT NOT NULL REFERENCES actors(id), capabilities_json TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'turn', tool TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', mcp_servers_json TEXT NOT NULL DEFAULT '[]', tools_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, expires_at TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '')`,
 		`CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(message_id UNINDEXED, conversation_id UNINDEXED, content)`,
 	}
@@ -288,7 +294,48 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("collaboration migration: %w", err)
 		}
 	}
+	// CREATE TABLE IF NOT EXISTS does not add columns to databases created by
+	// earlier versions. Keep upgrades explicit and idempotent so existing local
+	// collaboration history remains readable after a binary update.
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
+		{name: "edited_at", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "deleted_at", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "external_source", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "external_message_id", definition: "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := s.ensureColumn("messages", column.name, column.definition); err != nil {
+			return fmt.Errorf("collaboration migration: %w", err)
+		}
+	}
 	_, err := s.db.Exec(`INSERT INTO schema_meta(key, value) VALUES ('version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, schemaVersion)
+	return err
+}
+
+func (s *Store) ensureColumn(table, column, definition string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, columnType string
+		var notNull, pk int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return rows.Err()
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + definition)
 	return err
 }
 
@@ -582,14 +629,14 @@ func (s *Store) ListMessages(conversationID, actorID string, limit int) ([]Messa
 	if allowed == 0 {
 		return nil, fmt.Errorf("conversation access denied")
 	}
-	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, conversationID, limit)
+	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, edited_at, deleted_at, external_source, external_message_id FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, conversationID, limit)
 	if err != nil {
 		return nil, err
 	}
 	var result []Message
 	for rows.Next() {
 		var message Message
-		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt); err != nil {
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalMessageID); err != nil {
 			return nil, err
 		}
 		result = append(result, message)
@@ -906,7 +953,7 @@ func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	rows, err := s.db.Query(`SELECT m.id, m.conversation_id, m.thread_id, m.reply_to_id, m.actor_id, m.actor_kind, m.content, m.status, m.agent_turn_id, m.created_at FROM message_fts f JOIN messages m ON m.id = f.message_id JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE f.content MATCH ? ORDER BY m.created_at DESC LIMIT ?`, actorID, query, limit)
+	rows, err := s.db.Query(`SELECT m.id, m.conversation_id, m.thread_id, m.reply_to_id, m.actor_id, m.actor_kind, m.content, m.status, m.agent_turn_id, m.created_at, m.edited_at, m.deleted_at, m.external_source, m.external_message_id FROM message_fts f JOIN messages m ON m.id = f.message_id JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE f.content MATCH ? AND m.deleted_at = '' ORDER BY m.created_at DESC LIMIT ?`, actorID, query, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -914,7 +961,7 @@ func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
 	var result []Message
 	for rows.Next() {
 		var message Message
-		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt); err != nil {
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalMessageID); err != nil {
 			return nil, err
 		}
 		result = append(result, message)

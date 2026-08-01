@@ -1,7 +1,9 @@
 package web
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -171,6 +173,64 @@ func (s *server) handleDeleteCollaborationConversation(w http.ResponseWriter, r 
 	_ = s.chatMgr.DeleteChat(id)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "id": id})
+}
+
+func (s *server) handleEditCollaborationMessage(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid message", http.StatusBadRequest)
+		return
+	}
+	message, event, err := s.collab.EditMessage(r.PathValue("messageId"), localActorID, req.Content)
+	if err != nil {
+		status := collaborationMessageMutationStatus(err)
+		jsonError(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "event": event})
+}
+
+func (s *server) handleDeleteCollaborationMessage(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	message, event, err := s.collab.DeleteMessage(r.PathValue("messageId"), localActorID)
+	if err != nil {
+		status := collaborationMessageMutationStatus(err)
+		jsonError(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "event": event})
+}
+
+func (s *server) handleListCollaborationMessageRevisions(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	revisions, err := s.collab.ListMessageRevisions(r.PathValue("messageId"), localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), collaborationMessageMutationStatus(err))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(revisions)
+}
+
+func collaborationMessageMutationStatus(err error) int {
+	if errors.Is(err, sql.ErrNoRows) || strings.Contains(err.Error(), "not found") {
+		return http.StatusNotFound
+	}
+	if strings.Contains(err.Error(), "access denied") || strings.Contains(err.Error(), "requires author") {
+		return http.StatusForbidden
+	}
+	return http.StatusConflict
 }
 
 func (s *server) handleSetCollaborationReaction(w http.ResponseWriter, r *http.Request) {

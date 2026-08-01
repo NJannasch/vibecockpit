@@ -73,3 +73,61 @@ func localTestRequest(method, url string, body io.Reader) *http.Request {
 	r.RemoteAddr = "127.0.0.1:1234"
 	return r
 }
+
+func TestCollaborationMessageLifecycleEndpoints(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'unused'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ProviderPaths = map[string]string{"claude": fake}
+	handler, closeServer, err := NewServer(cfg, nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeServer()
+	create := httptest.NewRecorder()
+	handler.ServeHTTP(create, localTestRequest(http.MethodPost, "/api/collaboration/conversations", bytes.NewBufferString(`{"name":"Lifecycle room","kind":"channel","agentIds":["claude"]}`)))
+	if create.Code != http.StatusOK {
+		t.Fatalf("create status=%d body=%s", create.Code, create.Body.String())
+	}
+	var created struct {
+		Conversation struct {
+			ID string `json:"id"`
+		} `json:"conversation"`
+	}
+	if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil || created.Conversation.ID == "" {
+		t.Fatalf("create response=%s", create.Body.String())
+	}
+	id := created.Conversation.ID
+	message := httptest.NewRecorder()
+	handler.ServeHTTP(message, localTestRequest(http.MethodPost, "/api/collaboration/conversations/"+id+"/messages", bytes.NewBufferString(`{"content":"before edit"}`)))
+	if message.Code != http.StatusAccepted {
+		t.Fatalf("message status=%d body=%s", message.Code, message.Body.String())
+	}
+	var createdMessage struct {
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(message.Body.Bytes(), &createdMessage); err != nil || createdMessage.Message.ID == "" {
+		t.Fatalf("message response=%s", message.Body.String())
+	}
+	messageID := createdMessage.Message.ID
+	edit := httptest.NewRecorder()
+	handler.ServeHTTP(edit, localTestRequest(http.MethodPatch, "/api/collaboration/messages/"+messageID, bytes.NewBufferString(`{"content":"after edit"}`)))
+	if edit.Code != http.StatusOK || !bytes.Contains(edit.Body.Bytes(), []byte(`"editedAt"`)) {
+		t.Fatalf("edit status=%d body=%s", edit.Code, edit.Body.String())
+	}
+	revisions := httptest.NewRecorder()
+	handler.ServeHTTP(revisions, localTestRequest(http.MethodGet, "/api/collaboration/messages/"+messageID+"/revisions", nil))
+	if revisions.Code != http.StatusOK || !bytes.Contains(revisions.Body.Bytes(), []byte("before edit")) {
+		t.Fatalf("revisions status=%d body=%s", revisions.Code, revisions.Body.String())
+	}
+	remove := httptest.NewRecorder()
+	handler.ServeHTTP(remove, localTestRequest(http.MethodDelete, "/api/collaboration/messages/"+messageID, nil))
+	if remove.Code != http.StatusOK || !bytes.Contains(remove.Body.Bytes(), []byte(`"deletedAt"`)) {
+		t.Fatalf("delete status=%d body=%s", remove.Code, remove.Body.String())
+	}
+}

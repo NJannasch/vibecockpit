@@ -249,3 +249,47 @@ func TestStoreContextManifestRedactsAndPersists(t *testing.T) {
 		t.Fatalf("manifests=%+v err=%v", list, err)
 	}
 }
+
+func TestStoreMessageLifecycle(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.EnsureActor(Actor{ID: "agent-reviewer", Kind: "agent", Name: "Reviewer"}); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Lifecycle"}, []Membership{{ActorID: "local-user", Role: "owner"}, {ActorID: "agent-reviewer", Role: "bot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "old access key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, edited, err := s.EditMessage(m.ID, "local-user", "new access key")
+	if err != nil || edited.Kind != "message.edited" || updated.Content != "new access key" || updated.EditedAt == "" {
+		t.Fatalf("updated=%+v event=%+v err=%v", updated, edited, err)
+	}
+	revisions, err := s.ListMessageRevisions(m.ID, "local-user")
+	if err != nil || len(revisions) != 1 || revisions[0].Content != "old access key" || revisions[0].Kind != "edit" {
+		t.Fatalf("revisions after edit=%+v err=%v", revisions, err)
+	}
+	if hits, err := s.Search("local-user", "old", 20); err != nil || len(hits) != 0 {
+		t.Fatalf("old content remained searchable: hits=%+v err=%v", hits, err)
+	}
+	deleted, deletedEvent, err := s.DeleteMessage(m.ID, "local-user")
+	if err != nil || deletedEvent.Kind != "message.deleted" || deleted.Status != "deleted" || deleted.DeletedAt == "" {
+		t.Fatalf("deleted=%+v event=%+v err=%v", deleted, deletedEvent, err)
+	}
+	revisions, err = s.ListMessageRevisions(m.ID, "local-user")
+	if err != nil || len(revisions) != 2 || revisions[1].Content != "new access key" || revisions[1].Kind != "delete" {
+		t.Fatalf("revisions after delete=%+v err=%v", revisions, err)
+	}
+	if _, _, err := s.EditMessage(m.ID, "local-user", "resurrect"); err == nil {
+		t.Fatal("expected deleted message to be immutable")
+	}
+	if _, _, err := s.EditMessage(m.ID, "agent-reviewer", "unauthorized"); err == nil {
+		t.Fatal("expected bot member without admin role to be unauthorized")
+	}
+}

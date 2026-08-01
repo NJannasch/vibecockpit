@@ -34,6 +34,10 @@
   let contextSearching = $state(false);
   let requestedCapabilities = $state([]);
   let approvalBusy = $state({});
+  let editingMessage = $state(null);
+  let editInput = $state("");
+  let lifecycleBusy = $state({});
+  let revisionsByMessage = $state({});
   let draftSaveTimer = $state(null);
   let collaborationSocket = $state(null);
   let collaborationReconnectTimer = $state(null);
@@ -473,6 +477,66 @@
     } catch { /* keep the message view usable */ }
   }
 
+  function startEdit(message) {
+    if (!durableMode || !message?.id || message.actorId !== "local-user" || message.deletedAt) return;
+    editingMessage = message;
+    editInput = message.content || "";
+    setTimeout(() => document.querySelector(".chat-msg-edit textarea")?.focus(), 0);
+  }
+
+  function cancelEdit() {
+    editingMessage = null;
+    editInput = "";
+  }
+
+  async function saveEdit(message) {
+    const content = editInput.trim();
+    if (!content || !message?.id || lifecycleBusy[message.id]) return;
+    lifecycleBusy = { ...lifecycleBusy, [message.id]: true };
+    try {
+      await requestJSON(`/api/collaboration/messages/${encodeURIComponent(message.id)}`, {
+        method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ content }),
+      }, "Could not edit message");
+      cancelEdit();
+      activeChat = await fetchChat(activeChat.id);
+    } catch { /* keep the editor open so the user can retry */ }
+    finally {
+      const next = { ...lifecycleBusy };
+      delete next[message.id];
+      lifecycleBusy = next;
+    }
+  }
+
+  async function deleteMessage(message) {
+    if (!durableMode || !message?.id || message.actorId !== "local-user" || message.deletedAt || lifecycleBusy[message.id]) return;
+    if (!window.confirm("Delete this message? Its text will be removed from the conversation and search.")) return;
+    lifecycleBusy = { ...lifecycleBusy, [message.id]: true };
+    try {
+      await requestJSON(`/api/collaboration/messages/${encodeURIComponent(message.id)}`, { method: "DELETE" }, "Could not delete message");
+      if (editingMessage?.id === message.id) cancelEdit();
+      activeChat = await fetchChat(activeChat.id);
+    } catch { /* live state remains unchanged on failure */ }
+    finally {
+      const next = { ...lifecycleBusy };
+      delete next[message.id];
+      lifecycleBusy = next;
+    }
+  }
+
+  async function toggleRevisions(message) {
+    if (!durableMode || !message?.id) return;
+    if (revisionsByMessage[message.id]) {
+      const next = { ...revisionsByMessage };
+      delete next[message.id];
+      revisionsByMessage = next;
+      return;
+    }
+    try {
+      const revisions = await requestJSON(`/api/collaboration/messages/${encodeURIComponent(message.id)}/revisions`, {}, "Message history is unavailable");
+      revisionsByMessage = { ...revisionsByMessage, [message.id]: revisions };
+    } catch { /* keep history collapsed */ }
+  }
+
   function toggleCapability(capability) {
     requestedCapabilities = requestedCapabilities.includes(capability)
       ? requestedCapabilities.filter(value => value !== capability)
@@ -786,10 +850,23 @@
             {#if msg.replyToId}
               <div class="chat-msg-thread-ref">In thread · {msg.replyToId.slice(0, 10)}</div>
             {/if}
-            {#if msg.role === "assistant"}
+            {#if msg.deletedAt || msg.status === "deleted"}
+              <div class="chat-msg-deleted">Message deleted</div>
+            {:else if editingMessage?.id === msg.id}
+              <div class="chat-msg-edit">
+                <textarea bind:value={editInput} rows="3" aria-label="Edit message" onkeydown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); saveEdit(msg); } }}></textarea>
+                <div class="chat-msg-edit-actions">
+                  <button onclick={() => saveEdit(msg)} disabled={lifecycleBusy[msg.id] || !editInput.trim()}>Save</button>
+                  <button onclick={cancelEdit} disabled={lifecycleBusy[msg.id]}>Cancel</button>
+                </div>
+              </div>
+            {:else if msg.role === "assistant"}
               <div class="chat-msg-content">{@html renderMarkdown(msg.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->
             {:else}
               <div class="chat-msg-content">{msg.content}</div>
+            {/if}
+            {#if msg.editedAt && !msg.deletedAt}
+              <span class="chat-msg-edited">edited</span>
             {/if}
             {#if msg.context?.length}
               <div class="chat-msg-context">
@@ -823,7 +900,22 @@
             {/if}
             <div class="chat-msg-actions">
               <button class="chat-msg-reply" onclick={() => setReplyTo(msg)} aria-label="Reply to message" title="Reply to message">↩</button>
+              {#if durableMode && msg.actorId === "local-user" && !msg.deletedAt}
+                <button class="chat-msg-action" onclick={() => startEdit(msg)} aria-label="Edit message" title="Edit message">✎</button>
+                <button class="chat-msg-action chat-msg-delete" onclick={() => deleteMessage(msg)} aria-label="Delete message" title="Delete message">×</button>
+              {/if}
+              {#if durableMode && msg.id && (msg.editedAt || msg.deletedAt)}
+                <button class="chat-msg-action" onclick={() => toggleRevisions(msg)} aria-label="Show message history" title="Show message history">↺</button>
+              {/if}
             </div>
+            {#if revisionsByMessage[msg.id]}
+              <div class="chat-msg-revisions">
+                <strong>Message history</strong>
+                {#each revisionsByMessage[msg.id] as revision (revision.id)}
+                  <div class="chat-msg-revision"><span>{revision.kind}</span><small>{new Date(revision.createdAt).toLocaleString()}</small><p>{revision.content}</p></div>
+                {/each}
+              </div>
+            {/if}
           </div>
         {/each}
         {#if sending}
@@ -1111,6 +1203,14 @@
   .chat-msg-assistant { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 2px; }
   .chat-msg-role { font-size: .65rem; font-weight: 600; opacity: .7; margin-bottom: .2rem; text-transform: uppercase; letter-spacing: .3px; }
   .chat-msg-content { white-space: pre-wrap; word-break: break-word; }
+  .chat-msg-deleted { color: var(--text-muted); font-style: italic; }
+  .chat-msg-edited { display: inline-block; margin-top: .2rem; color: var(--text-muted); font-size: .62rem; font-style: italic; }
+  .chat-msg-edit { min-width: min(360px, 70vw); }
+  .chat-msg-edit textarea { width: 100%; min-height: 4rem; box-sizing: border-box; resize: vertical; border: 1px solid var(--primary); border-radius: var(--radius-sm); padding: .4rem; font: inherit; color: var(--text); background: var(--bg); }
+  .chat-msg-edit-actions { display: flex; gap: .35rem; justify-content: flex-end; margin-top: .35rem; }
+  .chat-msg-edit-actions button { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .2rem .45rem; background: var(--surface); color: var(--text); cursor: pointer; font-size: .7rem; }
+  .chat-msg-edit-actions button:first-child { border-color: var(--primary); color: var(--primary); }
+  .chat-msg-edit-actions button:disabled { opacity: .5; cursor: default; }
   .chat-msg-thread-ref { font-size: .65rem; color: var(--text-muted); margin-bottom: .25rem; }
   .chat-msg-reactions { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .3rem; }
   .chat-reaction { border: 1px solid var(--border); border-radius: 999px; padding: .08rem .3rem; color: var(--text-muted); font-size: .62rem; }
@@ -1119,6 +1219,13 @@
   .chat-msg-actions { display: flex; justify-content: flex-end; margin-top: .25rem; }
   .chat-msg-reply { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .85rem; opacity: .7; }
   .chat-msg-reply:hover { color: var(--primary); opacity: 1; }
+  .chat-msg-action { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .8rem; opacity: .7; }
+  .chat-msg-action:hover { color: var(--primary); opacity: 1; }
+  .chat-msg-delete:hover { color: var(--danger, #d14); }
+  .chat-msg-revisions { margin-top: .35rem; padding: .4rem; border-top: 1px solid var(--border); font-size: .68rem; color: var(--text-muted); }
+  .chat-msg-revision { margin-top: .3rem; padding-top: .25rem; border-top: 1px solid var(--border); }
+  .chat-msg-revision span { color: var(--primary); text-transform: uppercase; margin-right: .35rem; font-size: .58rem; }
+  .chat-msg-revision p { margin: .15rem 0 0; white-space: pre-wrap; word-break: break-word; color: var(--text); }
   .chat-msg-content :global(.chat-code) { background: var(--bg); padding: .4rem .6rem; border-radius: 4px; font-size: .78rem; overflow-x: auto; display: block; margin: .3rem 0; white-space: pre; }
   .chat-msg-content :global(.chat-inline-code) { background: var(--bg); padding: .1rem .3rem; border-radius: 3px; font-size: .8rem; }
   .chat-msg-content :global(.chat-h1) { font-size: 1rem; display: block; margin: .4rem 0 .2rem; }
