@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1322,6 +1323,19 @@ func (s *server) computeTaskSessionCost(sessionIDs []string) float64 {
 	return total
 }
 
+func (s *server) findBoardTask(taskID string) (*board.Board, *board.Task) {
+	boards, err := s.discoverBoards()
+	if err != nil {
+		return nil, nil
+	}
+	for _, b := range boards {
+		if task, _ := b.FindTask(taskID); task != nil {
+			return b, task
+		}
+	}
+	return nil, nil
+}
+
 func (s *server) enrichBoardCosts(boards []*board.Board) {
 	sessionCosts := s.getSessionCostMap()
 	for _, b := range boards {
@@ -1789,6 +1803,13 @@ func (s *server) handleAgentDiff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if b, task := s.findBoardTask(taskID); b != nil && task != nil {
+		preview := diff
+		if len(preview) > 6000 {
+			preview = preview[:6000] + "\n... [truncated]"
+		}
+		s.postPlannerLinkedOutcome(task, b.Name, "agent_diff", "Agent diff", taskID, "/agents/"+url.PathEscape(taskID), "Agent diff requested for "+task.Title+"\n\n"+preview, "available")
+	}
 	json.NewEncoder(w).Encode(map[string]string{"diff": diff})
 }
 
@@ -1799,6 +1820,9 @@ func (s *server) handleAgentMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if b, task := s.findBoardTask(taskID); b != nil && task != nil {
+		s.postPlannerLinkedOutcome(task, b.Name, "agent_merge", "Agent branch merged", taskID, "/agents/"+url.PathEscape(taskID), "Agent branch merged for "+task.Title, "completed")
+	}
 	json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 }
 

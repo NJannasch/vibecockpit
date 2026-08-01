@@ -1041,6 +1041,48 @@ func (s *server) handleBoardTaskMove(b *board.Board, task *board.Task, from, to 
 	}, localActorID)
 }
 
+func (s *server) postPlannerLinkedOutcome(task *board.Task, boardName, kind, title, entityID, route, content, status string) {
+	if s.collab == nil || task == nil || strings.TrimSpace(task.ChatConversationID) == "" {
+		return
+	}
+	conversation, members, err := s.collab.GetConversation(task.ChatConversationID, localActorID)
+	if err != nil {
+		return
+	}
+	actorID := "planner-" + boardName
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: actorID, Kind: "system", Name: "Planner · " + boardName}); err != nil {
+		return
+	}
+	found := false
+	for _, member := range members {
+		if member.ActorID == actorID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		_, _, _ = s.collab.AddMember(conversation.ID, localActorID, actorID, "bot")
+	}
+	rootID := task.ChatThreadID
+	if rootID == "" {
+		rootID = task.ChatMessageID
+	}
+	if rootID == "" {
+		return
+	}
+	message, _, err := s.collab.AddMessage(collaboration.Message{
+		ConversationID: conversation.ID, ThreadID: rootID, ReplyToID: rootID, ActorID: actorID, ActorKind: "system",
+		Content: sanitize.Text(strings.TrimSpace(content)), Status: status, ExternalSource: "planner", ExternalMessageID: entityID,
+		Context: []collaboration.ContextRef{{Kind: kind, EntityID: entityID, Label: title, Route: route, Source: "planner", Resolved: true, Authorized: true}},
+	})
+	if err != nil {
+		return
+	}
+	_, _, _ = s.collab.CreateArtifact(collaboration.Artifact{
+		ConversationID: conversation.ID, ThreadID: rootID, MessageID: message.ID, Kind: kind, Title: title, EntityID: entityID, Route: route, Summary: status,
+	}, localActorID)
+}
+
 func schedulerContextRefs(job scheduler.Job, taskID string) []collaboration.ContextRef {
 	refs := []collaboration.ContextRef{{Kind: "scheduler", EntityID: job.ID, Label: "Scheduled job · " + job.Name, Route: "/scheduler?job=" + url.QueryEscape(job.ID), Source: "scheduler", Snapshot: job.Cron, Resolved: true, Authorized: true}}
 	if taskID != "" {
