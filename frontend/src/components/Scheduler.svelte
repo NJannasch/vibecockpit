@@ -4,7 +4,7 @@
   import { modelsForTool as pickModels } from "../lib/models.js";
   import { createPoller } from "../lib/polling.js";
 
-  let { initialJob = "" } = $props();
+  let { initialJob = "", onchat } = $props();
   let jobs = $state([]);
   let boards = $state([]);
   let loading = $state(true);
@@ -318,6 +318,7 @@
             {#if job.lastStatus === "running"}
               <button class="btn-sm btn-danger" onclick={() => handleCancel(job.id)}>Cancel</button>
             {/if}
+            <button class="btn-sm" onclick={() => onchat?.(job)} title="Discuss this scheduled job in Chat">Chat</button>
             <button class="btn-sm" onclick={() => openEdit(job)}>Edit</button>
             <button class="btn-sm btn-danger-subtle" onclick={() => { deleteConfirm = job.id; }}>Delete</button>
           </div>

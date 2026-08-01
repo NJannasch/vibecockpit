@@ -5,7 +5,7 @@
   import { createPoller } from "../lib/polling.js";
   import { modelsForTool as pickModels } from "../lib/models.js";
 
-  let { sessions = [], initialBoard = "" } = $props();
+  let { sessions = [], initialBoard = "", onchat } = $props();
 
   let boards = $state([]);
   let activeBoard = $state(null);
@@ -849,6 +849,7 @@
           {/each}
         </select>
       {/if}
+      <button class="btn btn-sm" onclick={() => onchat?.(activeBoard, selectedTask)} title="Discuss this task in Chat">Chat</button>
       {#if selectedTask.status === "backlog" && selectedTask.tool}
         <button class="btn btn-sm btn-primary" onclick={() => runTask(selectedTask.id)} title="Spawn agent on this task">&#9654; Run</button>
       {/if}

@@ -353,7 +353,25 @@
       snapshot: [session.provider, session.model, session.projectPath].filter(Boolean).join(" · "),
     });
   }
+  function openBoardTaskChat(board, task) {
+    if (!board?.name || !task?.id) return;
+    openContextChat({
+      kind: "board_task", id: board.name + ":" + task.id,
+      label: task.title || task.id,
+      route: "/planner/" + encodeURIComponent(board.name) + "?task=" + encodeURIComponent(task.id),
+      snapshot: [task.status, task.priority, task.description, task.summary].filter(Boolean).join(" · "),
+    });
+  }
 
+  function openSchedulerChat(job) {
+    if (!job?.id) return;
+    openContextChat({
+      kind: "scheduled_job", id: job.id,
+      label: job.name || job.id,
+      route: "/scheduler?job=" + encodeURIComponent(job.id),
+      snapshot: [job.enabled ? "enabled" : "paused", job.cron, job.tool, job.project, job.prompt].filter(Boolean).join(" · "),
+    });
+  }
   function filterByProvider(providerName) {
     activeFilters.set({ provider: providerName });
     navigateTo("sessions", { provider: providerName });
@@ -840,7 +858,7 @@
 {:else if page === "planner"}
   <PageHeader title="Planner" subtitle="Plan and track agentic tasks" />
   <main>
-    <BoardView sessions={sessionList} initialBoard={plannerBoardFromPath()} />
+    <BoardView sessions={sessionList} initialBoard={plannerBoardFromPath()} onchat={openBoardTaskChat} />
   </main>
 {:else if page === "agents"}
   <PageHeader title="Agents" subtitle="Monitor spawned agents" />
@@ -860,7 +878,7 @@
 {:else if page === "scheduler"}
   <PageHeader title="Scheduler" subtitle="Cron-based agent jobs" />
   <main>
-    <Scheduler initialJob={schedulerJobFromPath()} />
+    <Scheduler initialJob={schedulerJobFromPath()} onchat={openSchedulerChat} />
   </main>
 {:else if page === "chat"}
   <PageHeader title="Chat" subtitle="Conversational AI with MCP tools" />
