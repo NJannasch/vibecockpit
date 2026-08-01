@@ -612,8 +612,14 @@ func (s *server) dispatchWatchersForMessage(conversationID string, message colla
 	if err != nil || len(legacy.Watchers) == 0 {
 		return
 	}
+	// A watcher always answers in the originating Slack-style thread. Root
+	// messages do not carry a thread ID yet, so use the durable message itself
+	// as the thread root rather than letting the response leak into the main
+	// timeline.
+	threadID := firstNonEmpty(message.ThreadID, message.ID)
+	replyToID := firstNonEmpty(message.ReplyToID, message.ID)
 	_, _ = s.chatMgr.SendMessageAsync(s.ctx, conversationID, chat.SendOpts{
-		Content: message.Content, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID, MessageID: message.ID,
+		Content: message.Content, ThreadID: threadID, ReplyToID: replyToID, MessageID: message.ID,
 		Tool: legacy.Tool, Model: legacy.Model, MCPServers: legacy.MCPServers,
 		Context: contextRefsForAgent(message.Context), Tools: legacy.Watchers,
 	})

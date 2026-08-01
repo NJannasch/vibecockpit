@@ -330,6 +330,17 @@ func TestSchedulerWatcherStartsDurableAgentTurn(t *testing.T) {
 	if err != nil || len(messages) < 1 || messages[0].ExternalSource != "scheduler" {
 		t.Fatalf("expected scheduler root message, messages=%+v err=%v", messages, err)
 	}
+	rootID := messages[0].ID
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		messages, err = s.collab.ListMessages(conversation.ID, localActorID, 20)
+		if err == nil && len(messages) == 2 && messages[1].ActorKind == "agent" {
+			if messages[1].ThreadID != rootID || messages[1].ReplyToID != rootID {
+				t.Fatalf("watcher reply escaped root thread: root=%s reply=%+v", rootID, messages[1])
+			}
+			return
+		}
+	}
+	t.Fatal("scheduled watcher reply did not arrive in the originating thread")
 }
 
 func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {

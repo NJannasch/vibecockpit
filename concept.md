@@ -10,7 +10,7 @@ and mobile chat; open/private channel visibility, discoverable channels, and exp
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
 Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, cross-adapter attachment semantics, and
-Playwright/accessibility/load verification. The first Telegram adapter worker now polls,
+Playwright/accessibility/load verification. Watcher-triggered replies now stay in the originating Slack-style thread even when the trigger is a root scheduler, external-adapter, or reaction message. The first Telegram adapter worker now polls,
 threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
