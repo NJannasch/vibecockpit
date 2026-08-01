@@ -266,8 +266,7 @@ causality evidence, external adapters, and broad automated UI/load verification.
   channel policy permits it; every action links back to the originating message,
   thread, agent run, trace, and audit record.
 - [x] Project resolved context links into durable artifact cards in the agent reply thread; the cards expose local routes for sessions, terminals, findings, tasks, and runs.
-- [ ] Stream richer agent progress and provider artifacts into the thread, including
-  tool-call summary, diff, terminal link, and “resume/stop/retry” actions. A failed run remains inspectable rather than becoming a chat error.
+- [x] Stream redacted provider progress lines and durable turn activity into the thread; provider-native tool-call summaries, diffs, and usage-based costs remain pending. Failed/interrupted turns retain retry and monitor actions.
 - [ ] Start with local persistence and existing HTTP/WebSocket contracts. Defer
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.

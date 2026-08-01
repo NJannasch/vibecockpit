@@ -1165,7 +1165,7 @@
             <strong>Agent work in progress</strong>
             <span class="chat-turn-detail">
               {#each activeChat.activeTurns.filter(t => t.status === "queued" || t.status === "running") as turn (turn.id)}
-                <span>{turn.status === "queued" ? "Queued" : "Working"} · {turn.tool}{turn.model ? " / " + turn.model : ""}</span>
+                <span>{turn.status === "queued" ? "Queued" : "Working"} · {turn.tool}{turn.model ? " / " + turn.model : ""}</span>{#if turn.progress}<small class="chat-turn-progress">{turn.progress}</small>{/if}
                 <button class="chat-turn-cancel" onclick={() => cancelTurn(turn)} title={`Stop ${turn.tool}`}>Stop</button>
               {/each}
             </span>
@@ -1358,7 +1358,7 @@
                   {#each threadHistory as turn (turn.id)}
                     <div class="chat-thread-turn-row">
                       <span class:chat-turn-state-active={turn.status === "running" || turn.status === "queued"} class:chat-turn-state-failed={turn.status === "failed" || turn.status === "interrupted"} class="chat-turn-state">{turn.status}</span>
-                      <span class="chat-thread-turn-main"><strong>{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</strong>{#if turn.error}<small>{turn.error}</small>{/if}</span>
+                      <span class="chat-thread-turn-main"><strong>{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</strong>{#if turn.progress}<small class="chat-thread-turn-progress">{turn.progress}</small>{/if}{#if turn.error}<small class="chat-thread-turn-error">{turn.error}</small>{/if}</span>
                       <span class="chat-thread-turn-duration">{turnDuration(turn)}</span>
                       {#if ["failed", "cancelled", "interrupted"].includes(turn.status)}
                         <button class="chat-thread-turn-action" onclick={() => prepareRetry(turn)}>Retry</button>
@@ -1374,7 +1374,7 @@
                 <span class="chat-turn-pulse" aria-hidden="true"></span>
                 <span>Agent {threadTurns.some(turn => turn.status === "running") ? "working" : "queued"}</span>
                 {#each threadTurns as turn (turn.id)}
-                  <span class="chat-thread-activity-detail">{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</span>
+                  <span class="chat-thread-activity-detail">{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</span>{#if turn.progress}<small class="chat-turn-progress">{turn.progress}</small>{/if}
                   <button class="chat-turn-cancel" onclick={() => cancelTurn(turn)} title={`Stop ${turn.tool}`}>Stop</button>
                 {/each}
               </div>
@@ -1638,6 +1638,7 @@
     background: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 16%, transparent);
     animation: chat-pulse 1.5s ease-in-out infinite;
   }
+  .chat-turn-progress { display: block; max-width: 42rem; margin-top: .15rem; color: var(--text-muted); font-size: .66rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-turn-detail { margin-left: .45rem; color: var(--text-muted); }
   .chat-turn-hint { margin-left: auto; color: var(--text-muted); font-size: .7rem; }
   .chat-turn-cancel { margin-left: .3rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .12rem .3rem; font: inherit; font-size: .62rem; cursor: pointer; }
@@ -1777,7 +1778,9 @@
   .chat-turn-state-failed { color: var(--danger, #ef4444); }
   .chat-thread-turn-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
   .chat-thread-turn-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chat-thread-turn-main small { overflow: hidden; color: var(--danger, #ef4444); text-overflow: ellipsis; white-space: nowrap; }
+  .chat-thread-turn-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-thread-turn-progress { color: var(--text-muted); }
+  .chat-thread-turn-error { color: var(--danger, #ef4444); }
   .chat-thread-turn-duration { color: var(--text-muted); white-space: nowrap; }
   .chat-thread-turn-action { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .15rem .3rem; cursor: pointer; font: inherit; font-size: .6rem; }
   .chat-thread-turn-action:hover { border-color: var(--primary); color: var(--primary); }

@@ -56,7 +56,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 			durableTurn := collaboration.Turn{
 				ID: turn.ID, ConversationID: chatID, MessageID: turn.MessageID,
 				AgentID: "agent-" + turn.Tool, Provider: turn.Tool, Model: turn.Model,
-				Status: turn.Status, Error: turn.Error, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+				Status: turn.Status, Error: turn.Error, Progress: turn.Progress, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 				StartedAt: turn.StartedAt, CompletedAt: turn.CompletedAt,
 			}
 			if turn.Status == "queued" {
@@ -104,6 +104,20 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				reactionKind = "cancelled"
 			}
 			_, _, _ = s.collab.SetReaction(turn.MessageID, "agent-"+turn.Tool, reactionKind)
+		})
+	}
+	if s.collab != nil {
+		s.chatMgr.SetTurnProgressObserver(func(chatID string, _ chat.Message, turn chat.Turn) {
+			if !s.collab.HasConversation(chatID) || turn.Progress == "" {
+				return
+			}
+			_, _, _ = s.collab.UpdateTurn(collaboration.Turn{
+				ID: turn.ID, ConversationID: chatID, MessageID: turn.MessageID,
+				AgentID: "agent-" + turn.Tool, Provider: turn.Tool, Model: turn.Model,
+				Status: turn.Status, Error: turn.Error, Progress: turn.Progress,
+				CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+				StartedAt: turn.StartedAt, CompletedAt: turn.CompletedAt,
+			})
 		})
 	}
 	s.terminals.SetEventHandler(func(event terminal.AuditEvent) {

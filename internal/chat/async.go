@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"vibecockpit/internal/sanitize"
 )
 
 type AsyncResponse struct {
@@ -104,7 +106,30 @@ func (m *Manager) executeTurn(item queuedTurn) {
 		t.Status = "running"
 		t.StartedAt = started.Format(time.RFC3339)
 	})
-	response, err := m.runAgentContext(ctx, m.chatDir(chatID), turn.Tool, turn.Model, m.buildAsyncPrompt(snapshot))
+	var progressMu sync.Mutex
+	var lastProgress string
+	var lastProgressAt time.Time
+	progress := func(value string) {
+		value = sanitize.Text(strings.TrimSpace(value))
+		if len(value) > 360 {
+			value = value[:360] + "..."
+		}
+		if value == "" {
+			return
+		}
+		now := time.Now()
+		progressMu.Lock()
+		if value == lastProgress || (!lastProgressAt.IsZero() && now.Sub(lastProgressAt) < 400*time.Millisecond) {
+			progressMu.Unlock()
+			return
+		}
+		lastProgress, lastProgressAt = value, now
+		progressMu.Unlock()
+		m.updateTurn(chatID, turn.ID, func(current *Turn) {
+			current.Progress = value
+		})
+	}
+	response, err := m.runAgentContext(ctx, m.chatDir(chatID), turn.Tool, turn.Model, m.buildAsyncPrompt(snapshot), progress)
 	completed := time.Now().UTC()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -218,9 +243,11 @@ func (m *Manager) updateTurn(chatID, turnID string, update func(*Turn)) {
 		return
 	}
 	var updated Turn
+	var previous Turn
 	var found bool
 	for i := range c.ActiveTurns {
 		if c.ActiveTurns[i].ID == turnID {
+			previous = c.ActiveTurns[i]
 			update(&c.ActiveTurns[i])
 			updated = c.ActiveTurns[i]
 			found = true
@@ -230,9 +257,17 @@ func (m *Manager) updateTurn(chatID, turnID string, update func(*Turn)) {
 		}
 	}
 	observer := m.turnObserver
+	progressObserver := m.progressObserver
 	m.mu.Unlock()
-	if found && observer != nil {
-		observer(chatID, Message{ID: updated.MessageID, Role: "user", AuthorID: "local-user", AuthorKind: "human", Status: "sent"}, updated)
+	if !found {
+		return
+	}
+	message := Message{ID: updated.MessageID, Role: "user", AuthorID: "local-user", AuthorKind: "human", Status: "sent"}
+	if observer != nil && updated.Status != previous.Status {
+		observer(chatID, message, updated)
+	}
+	if progressObserver != nil && updated.Progress != "" && updated.Progress != previous.Progress {
+		progressObserver(chatID, message, updated)
 	}
 }
 

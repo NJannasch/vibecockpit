@@ -77,3 +77,40 @@ func TestAsyncTurnsSerializePerAgent(t *testing.T) {
 		t.Fatalf("turn order=%v want=%v", got, want)
 	}
 }
+
+func TestAsyncTurnStreamsProgress(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'reading files\\n'\nsleep 0.6\nprintf 'finished review\\n'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ProviderPaths = map[string]string{"claude": fake}
+	m := NewManager(cfg)
+	chat, err := m.CreateChat("Progress", "claude", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress := make(chan string, 8)
+	m.SetTurnProgressObserver(func(_ string, _ Message, turn Turn) {
+		if turn.Progress != "" {
+			progress <- turn.Progress
+		}
+	})
+	if _, err := m.SendMessageAsync(context.Background(), chat.ID, SendOpts{Content: "review"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(3 * time.Second)
+	var got []string
+	for {
+		select {
+		case value := <-progress:
+			got = append(got, value)
+			if strings.Contains(value, "finished review") {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("progress updates did not arrive: %v", got)
+		}
+	}
+}

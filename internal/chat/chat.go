@@ -1,9 +1,12 @@
 package chat
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +52,7 @@ type Turn struct {
 	StartedAt   string `json:"startedAt,omitempty"`
 	CompletedAt string `json:"completedAt,omitempty"`
 	Error       string `json:"error,omitempty"`
+	Progress    string `json:"progress,omitempty"`
 }
 
 type Participant struct {
@@ -88,14 +92,15 @@ type SendOpts struct {
 }
 
 type Manager struct {
-	mu           sync.Mutex
-	chatsDir     string
-	cfg          *config.Config
-	turnMu       sync.Mutex
-	turnCancels  map[string]context.CancelFunc
-	turnQueues   map[string][]queuedTurn
-	turnRunning  map[string]bool
-	turnObserver func(string, Message, Turn)
+	mu               sync.Mutex
+	chatsDir         string
+	cfg              *config.Config
+	turnMu           sync.Mutex
+	turnCancels      map[string]context.CancelFunc
+	turnQueues       map[string][]queuedTurn
+	turnRunning      map[string]bool
+	turnObserver     func(string, Message, Turn)
+	progressObserver func(string, Message, Turn)
 }
 
 type queuedTurn struct {
@@ -279,6 +284,12 @@ func (m *Manager) SetTurnObserver(observer func(string, Message, Turn)) {
 	m.turnObserver = observer
 }
 
+func (m *Manager) SetTurnProgressObserver(observer func(string, Message, Turn)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.progressObserver = observer
+}
+
 func (m *Manager) SendMessage(id string, opts SendOpts) (*Message, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -410,10 +421,10 @@ func formatContext(refs []ContextRef) string {
 }
 
 func (m *Manager) runAgent(chatDir, tool, model, prompt string) (string, error) {
-	return m.runAgentContext(context.Background(), chatDir, tool, model, prompt)
+	return m.runAgentContext(context.Background(), chatDir, tool, model, prompt, nil)
 }
 
-func (m *Manager) runAgentContext(ctx context.Context, chatDir, tool, model, prompt string) (string, error) {
+func (m *Manager) runAgentContext(ctx context.Context, chatDir, tool, model, prompt string, progress func(string)) (string, error) {
 	tc := runner.ToolConfigFor(tool)
 	binPath := runner.ResolveBin(m.cfg, tool, tc.Bin)
 	if binPath == "" {
@@ -421,19 +432,52 @@ func (m *Manager) runAgentContext(ctx context.Context, chatDir, tool, model, pro
 	}
 
 	args := runner.BuildArgs(tc, model, prompt)
-
 	cmd := exec.CommandContext(ctx, binPath, args...)
 	cmd.Dir = chatDir
 	cmd.Env = runner.BuildEnvForChat(m.cfg, binPath)
-
-	out, err := cmd.CombinedOutput()
-	response := strings.TrimSpace(string(out))
-
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		return "", err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return "", err
+	}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+
+	var output bytes.Buffer
+	var outputMu sync.Mutex
+	record := func(reader io.Reader) {
+		scanner := bufio.NewScanner(reader)
+		scanner.Buffer(make([]byte, 4096), 256*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			outputMu.Lock()
+			output.WriteString(line)
+			output.WriteByte('\n')
+			outputMu.Unlock()
+			if progress != nil {
+				if trimmed := strings.TrimSpace(line); trimmed != "" {
+					progress(trimmed)
+				}
+			}
+		}
+	}
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go func() { defer readers.Done(); record(stdout) }()
+	go func() { defer readers.Done(); record(stderr) }()
+	waitErr := cmd.Wait()
+	readers.Wait()
+
+	response := strings.TrimSpace(output.String())
+	if waitErr != nil {
 		if response != "" {
 			return response, nil
 		}
-		return "", err
+		return "", waitErr
 	}
 	return response, nil
 }
