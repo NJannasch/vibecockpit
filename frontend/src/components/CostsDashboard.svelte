@@ -3,7 +3,7 @@
   import { requestJSON } from "../lib/api.js";
   import { onMount } from "svelte";
 
-  let { sessions, focusSessionId = "" } = $props();
+  let { sessions, focusSessionId = "", onchat } = $props();
 
   let agentCosts = $state({ task: 0, scheduled: 0, quick: 0, total: 0, count: 0 });
 
@@ -478,6 +478,9 @@
 </script>
 
 <div class="costs">
+  <div class="costs-handoff">
+    <button class="btn btn-sm" onclick={() => onchat?.()} title="Discuss this cost view in Chat">Discuss in Chat</button>
+  </div>
   <!-- Hero -->
   {#if heroRec}
     <div class="costs-hero">
@@ -844,6 +847,7 @@
 
 <style>
   .costs { max-width: 920px; margin: 0 auto; padding: 0 1rem 2rem; position: relative; }
+  .costs-handoff { display: flex; justify-content: flex-end; margin-bottom: .55rem; }
 
   /* Hero insight */
   .costs-hero {

@@ -384,6 +384,9 @@
 </script>
 
 <div class="harness-page">
+  <div class="harness-actions">
+    <button class="btn btn-sm" onclick={() => onchat?.()} title="Discuss harness activity in Chat">Discuss in Chat</button>
+  </div>
   {#if error}
     <div class="banner-error">{error} <button class="link-btn" onclick={() => { error = ""; }}>dismiss</button></div>
   {/if}
@@ -866,6 +869,7 @@
 
 <style>
   .harness-page { max-width: 1040px; margin: 0 auto; padding: 0 1rem 2.5rem; display: flex; flex-direction: column; gap: 1.1rem; }
+  .harness-actions { display: flex; justify-content: flex-end; margin-bottom: -.55rem; }
 
   .banner-error { background: var(--danger); color: #fff; padding: .5rem .8rem; border-radius: var(--radius-sm); font-size: .85rem; }
 

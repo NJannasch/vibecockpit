@@ -257,6 +257,7 @@
       <p class="inv-subtitle">Your vibe coding setup at a glance</p>
     </div>
     <div class="inv-header-right">
+      <button class="btn btn-sm" onclick={() => onchat?.()} title="Discuss inventory in Chat">Discuss in Chat</button>
       <input type="text" class="inv-search" placeholder="Search inventory..." bind:value={invSearch} />
       {#if inventory?.scanDurationMs}
         <span class="scan-time">{inventory.scanDurationMs}ms</span>

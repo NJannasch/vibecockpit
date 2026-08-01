@@ -372,6 +372,17 @@
       snapshot: [job.enabled ? "enabled" : "paused", job.cron, job.tool, job.project, job.prompt].filter(Boolean).join(" · "),
     });
   }
+  function openCostsChat() {
+    const focused = sessionList.find(session => session.id === costFocusFromPath());
+    if (focused) return openSessionChat(focused);
+    openContextChat({ kind: "costs", id: "overview", label: "Cost overview", route: "/costs", snapshot: `${sessionList.length} sessions · $${totalEstCost.toFixed(2)} estimated` });
+  }
+  function openHarnessChat() {
+    openContextChat({ kind: "harness", id: "overview", label: "Harness activity", route: "/harness", snapshot: "Dispatcher, monitored repositories, webhooks, playbooks, roles, and MCP servers" });
+  }
+  function openInventoryChat() {
+    openContextChat({ kind: "inventory", id: "overview", label: "Tool inventory", route: "/inventory", snapshot: "Installed tools, models, MCP servers, instructions, skills, memories, and sensitive files" });
+  }
   function filterByProvider(providerName) {
     activeFilters.set({ provider: providerName });
     navigateTo("sessions", { provider: providerName });
@@ -873,7 +884,7 @@
 {:else if page === "harness"}
   <PageHeader title="Harness" subtitle="Repos, dispatcher, roles & webhooks" />
   <main>
-    <HarnessView />
+    <HarnessView onchat={openHarnessChat} />
   </main>
 {:else if page === "scheduler"}
   <PageHeader title="Scheduler" subtitle="Cron-based agent jobs" />
@@ -895,12 +906,12 @@
 {:else if page === "costs"}
   <PageHeader title="Costs" subtitle={"~$" + (totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)) + " estimated across all sessions"} />
   <main>
-    <CostsDashboard sessions={sessionList} focusSessionId={costFocusFromPath()} />
+    <CostsDashboard sessions={sessionList} focusSessionId={costFocusFromPath()} onchat={openCostsChat} />
   </main>
 {:else if page === "inventory"}
   <PageHeader title="Inventory" subtitle="Tools, extensions, MCP servers, configs" />
   <main>
-    <ToolInventory />
+    <ToolInventory onchat={openInventoryChat} />
     {#if configData.enableScanner}
       {@render securityPage()}
     {/if}
