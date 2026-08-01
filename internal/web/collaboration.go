@@ -291,6 +291,52 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, "conversation not found", http.StatusNotFound)
 		return
 	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	idempotencyScope := "conversation:" + id + ":message"
+	messageID := collaboration.NewMessageID()
+	idempotencyReserved := false
+	if idempotencyKey != "" {
+		reserved, err := s.collab.ReserveIdempotency(idempotencyScope, idempotencyKey, messageID)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !reserved {
+			message, event, state, lookupErr := s.collab.LookupIdempotency(idempotencyScope, idempotencyKey, localActorID)
+			if lookupErr != nil {
+				jsonError(w, lookupErr.Error(), http.StatusConflict)
+				return
+			}
+			if state == "ready" {
+				response := map[string]any{"message": message, "event": event, "status": message.Status, "idempotent": true}
+				if approvals, err := s.collab.ListApprovals(id, localActorID); err == nil {
+					for _, approval := range approvals {
+						if approval.MessageID == message.ID {
+							response["approval"] = approval
+							break
+						}
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusAccepted)
+				_ = json.NewEncoder(w).Encode(response)
+				return
+			}
+			if state == "pending" {
+				jsonError(w, "a request with this Idempotency-Key is still being committed", http.StatusConflict)
+				return
+			}
+			reserved, err = s.collab.ReserveIdempotency(idempotencyScope, idempotencyKey, messageID)
+			if err != nil || !reserved {
+				if err == nil {
+					err = fmt.Errorf("request with this Idempotency-Key is already in progress")
+				}
+				jsonError(w, err.Error(), http.StatusConflict)
+				return
+			}
+		}
+		idempotencyReserved = true
+	}
 	var agentTargets []string
 	if legacyChat, chatErr := s.chatMgr.GetChat(id); chatErr == nil {
 		agentTargets = collaborationAgentTargets(legacyChat, req.Content, req.ReplyToID, req.Tools)
@@ -300,9 +346,11 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	capabilities, err := collaboration.NormalizeApprovalCapabilities(req.Capabilities)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
+		if idempotencyReserved {
+			_ = s.collab.ReleaseIdempotency(idempotencyScope, idempotencyKey, messageID)
+		}
 		return
 	}
-	messageID := collaboration.NewMessageID()
 	messageStatus := "sent"
 	if len(capabilities) > 0 && len(agentTargets) > 0 {
 		messageStatus = "waiting_approval"
@@ -313,8 +361,17 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		Context: req.Context,
 	})
 	if err != nil {
+		if idempotencyReserved {
+			_ = s.collab.ReleaseIdempotency(idempotencyScope, idempotencyKey, messageID)
+		}
 		jsonError(w, err.Error(), http.StatusConflict)
 		return
+	}
+	if idempotencyReserved {
+		if err := s.collab.FinalizeIdempotency(idempotencyScope, idempotencyKey, messageID, event.ID); err != nil {
+			jsonError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	if len(capabilities) > 0 && len(agentTargets) > 0 {
 		approval, approvalEvent, err := s.collab.CreateApproval(collaboration.Approval{

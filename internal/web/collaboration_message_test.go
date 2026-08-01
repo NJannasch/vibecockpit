@@ -131,3 +131,58 @@ func TestCollaborationMessageLifecycleEndpoints(t *testing.T) {
 		t.Fatalf("delete status=%d body=%s", remove.Code, remove.Body.String())
 	}
 }
+
+func TestCollaborationMessageIdempotencyPreventsDuplicateTurn(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nsleep 0.05\nprintf 'one reply'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ProviderPaths = map[string]string{"claude": fake}
+	handler, closeServer, err := NewServer(cfg, nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeServer()
+	create := httptest.NewRecorder()
+	handler.ServeHTTP(create, localTestRequest(http.MethodPost, "/api/collaboration/conversations", bytes.NewBufferString(`{"name":"Idempotent room","kind":"channel","agentIds":["claude"]}`)))
+	if create.Code != http.StatusOK {
+		t.Fatalf("create status=%d body=%s", create.Code, create.Body.String())
+	}
+	var created struct {
+		Conversation struct {
+			ID string `json:"id"`
+		} `json:"conversation"`
+	}
+	if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil || created.Conversation.ID == "" {
+		t.Fatalf("create response=%s", create.Body.String())
+	}
+	path := "/api/collaboration/conversations/" + created.Conversation.ID + "/messages"
+	first := localTestRequest(http.MethodPost, path, bytes.NewBufferString(`{"content":"@claude inspect"}`))
+	first.Header.Set("Idempotency-Key", "same-message-1")
+	response1 := httptest.NewRecorder()
+	handler.ServeHTTP(response1, first)
+	if response1.Code != http.StatusAccepted {
+		t.Fatalf("first status=%d body=%s", response1.Code, response1.Body.String())
+	}
+	second := localTestRequest(http.MethodPost, path, bytes.NewBufferString(`{"content":"@claude inspect"}`))
+	second.Header.Set("Idempotency-Key", "same-message-1")
+	response2 := httptest.NewRecorder()
+	handler.ServeHTTP(response2, second)
+	if response2.Code != http.StatusAccepted || !bytes.Contains(response2.Body.Bytes(), []byte(`"idempotent":true`)) {
+		t.Fatalf("duplicate status=%d body=%s", response2.Code, response2.Body.String())
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		get := httptest.NewRecorder()
+		handler.ServeHTTP(get, localTestRequest(http.MethodGet, "/api/collaboration/conversations/"+created.Conversation.ID, nil))
+		var snapshot struct {
+			Messages []struct{ ActorKind, Content string } `json:"messages"`
+			Turns    []struct{ Status string }             `json:"turns"`
+		}
+		if json.Unmarshal(get.Body.Bytes(), &snapshot) == nil && len(snapshot.Messages) == 2 && len(snapshot.Turns) == 1 && snapshot.Messages[1].Content == "one reply" {
+			return
+		}
+	}
+	t.Fatal("idempotent message produced duplicate or missing agent turn")
+}

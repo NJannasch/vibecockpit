@@ -584,7 +584,9 @@
       }
       if (context.length) body.context = durableMode ? context.map(ref => ({ ...ref, entityId: ref.entityId || ref.id })) : context;
       const endpoint = durableMode ? `/api/collaboration/conversations/${encodeURIComponent(activeChat.id)}/messages` : `/api/chats/${encodeURIComponent(activeChat.id)}/message`;
-      const result = await requestJSON(endpoint, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Chat request failed");
+      const idempotencyKey = durableMode ? (globalThis.crypto?.randomUUID?.() || `msg-${Date.now()}-${Math.random().toString(36).slice(2)}`) : "";
+      const headers = durableMode ? { ...JSON_HEADERS, "Idempotency-Key": idempotencyKey } : JSON_HEADERS;
+      const result = await requestJSON(endpoint, { method: "POST", headers, body: JSON.stringify(body) }, "Chat request failed");
       if (durableMode) {
         activeChat = await fetchChat(activeChat.id);
         await clearDurableDraft(activeChat.id);
