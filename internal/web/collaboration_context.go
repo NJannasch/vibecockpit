@@ -125,6 +125,37 @@ func (s *server) handleCollaborationContextSearch(w http.ResponseWriter, r *http
 			}
 		}
 	}
+	for _, run := range runner.GetActiveRuns() {
+		add(collaborationContextCandidate{
+			Kind: "agent_run", ID: run.TaskID,
+			Label: firstNonEmpty(run.TaskTitle, run.TaskID),
+			Route: "/agents/" + url.PathEscape(run.TaskID), Source: "agents",
+			Snapshot:     strings.TrimSpace(strings.Join([]string{run.Status, run.Tool, run.Model, run.Project, run.WorkDir}, " · ")),
+			Availability: run.Status,
+		})
+	}
+	if s.scheduler != nil {
+		for _, job := range s.scheduler.GetJobs() {
+			add(collaborationContextCandidate{
+				Kind: "scheduled_job", ID: job.ID,
+				Label: firstNonEmpty(job.Name, job.ID),
+				Route: "/scheduler?job=" + url.QueryEscape(job.ID), Source: "scheduler",
+				Snapshot:     strings.TrimSpace(strings.Join([]string{boolLabel(job.Enabled), job.Cron, job.Tool, job.Model, job.Project}, " · ")),
+				Availability: boolLabel(job.Enabled),
+			})
+		}
+	}
+	if s.terminals != nil {
+		for _, terminal := range s.terminals.List() {
+			add(collaborationContextCandidate{
+				Kind: "terminal", ID: terminal.ID,
+				Label: firstNonEmpty(terminal.Name, terminal.ProjectName, terminal.SessionID, terminal.ID),
+				Route: "/terminal?session=" + url.QueryEscape(terminal.SessionID), Source: "terminals",
+				Snapshot:     strings.TrimSpace(strings.Join([]string{terminal.Provider, terminal.ProjectName, terminal.Host, terminal.State}, " · ")),
+				Availability: terminal.State,
+			})
+		}
+	}
 	if query != "" {
 		if messages, err := s.collab.Search(localActorID, query, limit); err == nil {
 			for _, message := range messages {
@@ -313,6 +344,17 @@ func (s *server) resolveCollaborationContext(refs []collaboration.ContextRef) []
 				ref.Route = "/chat?conversation=" + url.QueryEscape(message.ConversationID)
 				ref.Snapshot = message.Content
 				ref.Availability = "available"
+			}
+		case "terminal":
+			if s.terminals != nil {
+				if terminal, ok := s.terminals.Get(id); ok {
+					ref.Authorized = true
+					ref.Source = "terminals"
+					ref.Label = firstNonEmpty(terminal.Name, terminal.ProjectName, terminal.SessionID, terminal.ID)
+					ref.Route = "/terminal?session=" + url.QueryEscape(terminal.SessionID)
+					ref.Snapshot = strings.TrimSpace(strings.Join([]string{terminal.Provider, terminal.ProjectName, terminal.Host, terminal.State}, " · "))
+					ref.Availability = terminal.State
+				}
 			}
 		case "inventory":
 			if inv != nil && (id == "current" || id == "overview") {

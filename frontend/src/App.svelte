@@ -48,6 +48,11 @@
   function schedulerJobFromPath() {
     return new URLSearchParams(window.location.search).get("job") || "";
   }
+  function terminalTargetFromPath() {
+    const params = new URLSearchParams(window.location.search);
+    const session = params.get("session") || "";
+    return session ? { id: session, provider: params.get("provider") || "" } : null;
+  }
   function plannerBoardFromPath() {
     return parseRoute(window.location).plannerBoard || new URLSearchParams(window.location.search).get("board") || "";
   }
@@ -264,6 +269,10 @@
       searchQuery.set(state.query);
     }
     if (page === "settings") settingsTab = parseRoute(window.location).settingsTab || "general";
+    if (page === "terminal") {
+      const target = terminalTargetFromPath();
+      if (target) terminalTarget = target;
+    }
   }
 
   function navigateTo(p, query = {}) {

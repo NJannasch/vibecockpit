@@ -63,7 +63,7 @@
   $effect(() => {
     const next = target;
     if (next?.id && next.id !== consumedTarget) {
-      const session = sessions.find((item) => item.id === next.id && item.provider === next.provider);
+      const session = sessions.find((item) => item.id === next.id && (!next.provider || item.provider === next.provider));
       if (session) {
         consumedTarget = next.id;
         openSession(session);
