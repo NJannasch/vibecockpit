@@ -433,6 +433,21 @@ func (s *server) createBehaviorFindingArtifacts(store *collaboration.Store, chat
 			Route:       "/behavior/traces/" + url.PathEscape(finding.Provider) + "/" + url.PathEscape(finding.SessionID) + "?finding=" + url.QueryEscape(finding.ID),
 			Sensitivity: sensitivity, Summary: summary,
 		}, localActorID)
+		// Findings can be watched like reactions and scheduled signals. The
+		// external ID makes this projection idempotent across repeated scans.
+		if _, err := store.FindMessageByExternal("finding", finding.ID, localActorID); err != nil {
+			_ = store.EnsureActor(collaboration.Actor{ID: "system-findings", Kind: "system", Name: "Behavior findings"})
+			findingMessage, _, messageErr := store.AddMessage(collaboration.Message{
+				ConversationID: chatID, ThreadID: reply.ThreadID, ReplyToID: reply.ID,
+				ActorID: "system-findings", ActorKind: "system",
+				Content: "Behavior finding detected · " + sanitize.Text(finding.Title) + "\n\nSeverity: " + sanitize.Text(finding.Severity) + "\n" + sanitize.Text(finding.Detail),
+				Status:  "needs_review", ExternalSource: "finding", ExternalMessageID: finding.ID,
+				Context: []collaboration.ContextRef{{Kind: "finding", EntityID: finding.ID, Label: finding.Title, Route: "/behavior/traces/" + url.PathEscape(finding.Provider) + "/" + url.PathEscape(finding.SessionID) + "?finding=" + url.QueryEscape(finding.ID), Source: "behavior", Sensitive: sensitivity == "sensitive", Resolved: true, Authorized: true}},
+			})
+			if messageErr == nil {
+				s.dispatchWatchersForMessage(chatID, findingMessage)
+			}
+		}
 	}
 }
 

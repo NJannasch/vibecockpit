@@ -10,7 +10,7 @@ and mobile chat; open/private channel visibility, discoverable channels, and exp
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions.
 
 Remaining work is provider-native resumable execution and usage-based billing, richer policy evidence
-and causality correlation, finding watcher triggers, external adapters, and
+and causality correlation, external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
@@ -1598,8 +1598,9 @@ can explain the complete chain from request to sensitive or external action.
   webhook outcomes are shipped.
   Board status transitions for Chat-created tasks are now projected as durable replies and Planner artifacts. Diff and merge actions now emit linked Planner outcome replies and Agent Monitor artifacts as well; acceptance and reviewer outcomes arrive from runner lifecycle events, and GitHub webhook outcomes arrive as source-attributed threaded replies with local Planner links.
 - [x] Let Scheduler post prompts and results into channels; jobs can target a durable Chat conversation and emit redacted prompt/result thread messages with scheduler-run artifacts.
-- [x] Add explicit message, human-reaction, schedule, and GitHub webhook watcher
-  rules for channels and groups; finding watcher triggers remain queued for the
+- [x] Add explicit message, human-reaction, schedule, GitHub webhook, and
+  Behavior finding watcher rules for channels and groups; richer per-trigger
+  filters remain queued for the
   automation slice.
 - [ ] Add team profiles and bounded parallel activation with cost previews.
 - [ ] Add agent-to-agent delegation with provenance and hop limits.
