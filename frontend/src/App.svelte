@@ -803,6 +803,7 @@
   <PageHeader title="Dashboard" subtitle={sessionList.length + " sessions · " + (activeSessionCount > 0 ? activeSessionCount + " active" : "none active")} />
   <main>
     <Dashboard
+      onchat={(item) => item?.taskId ? openAgentChat(item) : openSessionChat(item)}
       sessions={sessionList}
       onnavigate={navigateTo}
       onlaunch={(id, prov) => launch(id, prov)}
@@ -867,11 +868,11 @@
     <ChatView />
   </main>
 {:else if page === "memory"}
-  <Memory initialQuery={memoryRouteState().query} initialProvider={memoryRouteState().provider} initialProject={memoryRouteState().project} onlaunch={(id, prov) => launch(id, prov)} onwebterminal={(id, prov) => openWebTerminal(id, prov)} />
+  <Memory initialQuery={memoryRouteState().query} initialProvider={memoryRouteState().provider} initialProject={memoryRouteState().project} onlaunch={(id, prov) => launch(id, prov)} onwebterminal={(id, prov) => openWebTerminal(id, prov)} onchat={openSessionChat} />
 {:else if page === "terminal"}
   <PageHeader title="Terminal" subtitle="Persistent local and SSH sessions" />
   <main>
-    <TerminalWorkspace sessions={sessionList} target={terminalTarget} />
+    <TerminalWorkspace sessions={sessionList} target={terminalTarget} onchat={openSessionChat} />
   </main>
 {:else if page === "costs"}
   <PageHeader title="Costs" subtitle={"~$" + (totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)) + " estimated across all sessions"} />

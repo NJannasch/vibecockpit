@@ -9,7 +9,7 @@
   import { providerLabels, providerColors, relativeTime } from "../lib/utils.js";
   import { requestJSON } from "../lib/api.js";
 
-  let { onlaunch, onwebterminal, initialQuery = "", initialProvider = "", initialProject = "" } = $props();
+  let { onlaunch, onwebterminal, onchat, initialQuery = "", initialProvider = "", initialProject = "" } = $props();
 
   let query = $state("");
   let providerFilter = $state(""); // comma-separated, "" = all
@@ -86,6 +86,7 @@
       drawer = { ...drawer, messages: [], loading: false };
     }
   }
+  function openChat(result) { onchat?.({ id: result.sessionId, provider: result.provider, summary: result.summary, projectName: result.projectName, projectPath: result.projectPath }); }
 
   function closeDrawer() {
     drawer = null;
@@ -467,6 +468,7 @@
       <button class="btn btn-primary" onclick={() => launchInTerminal(drawer.result)}>
         Open in terminal
       </button>
+      <button class="btn" onclick={() => openChat(drawer.result)}>Discuss in Chat</button>
       <button class="btn" onclick={() => onwebterminal?.(drawer.result.sessionId, drawer.result.provider)}>Web terminal</button>
     </footer>
   </div>

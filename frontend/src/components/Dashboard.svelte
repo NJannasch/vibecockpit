@@ -4,7 +4,7 @@
   import { fetchBoards, requestJSON } from "../lib/api.js";
   import { createPoller } from "../lib/polling.js";
 
-  let { sessions, onnavigate, onlaunch, onfilterby, mcpEnabled = false } = $props();
+  let { sessions, onnavigate, onlaunch, onfilterby, onchat, mcpEnabled = false } = $props();
   let mcpHintDismissed = $state(localStorage.getItem("vc-mcp-hint-dismissed") === "1");
 
   function dismissMcpHint() {
@@ -133,6 +133,7 @@
           {#if run.logPath}
             <button class="btn btn-sm" onclick={() => viewLog(run.taskId)} title="View output">Log</button>
           {/if}
+          <button class="btn btn-sm" onclick={() => onchat?.(run)} title="Discuss this agent run in Chat">Chat</button>
           {#if run.status === "running"}
             <button class="btn btn-sm btn-danger" onclick={() => stopAgent(run.taskId)} title="Stop agent">Stop</button>
           {/if}
@@ -171,12 +172,13 @@
         <div class="dash-card">
           <h3 class="dash-card-title">Active sessions</h3>
           {#each activeSessions as s (s.id)}
-            <button class="active-row" onclick={() => onlaunch(s.id, s.provider)}>
+            <div class="active-row" role="button" tabindex="0" onclick={() => onlaunch(s.id, s.provider)} onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onlaunch(s.id, s.provider); } }}>
               <span class="active-dot" style="background:{color(s.provider)}"></span>
               <span class="active-project">{s.projectName || "untitled"}</span>
               <span class="active-meta">{displayName(s.provider)}</span>
+              <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); onchat?.(s); }} title="Discuss this session in Chat">Chat</button>
               {#if s.estCostUsd > 0}<span class="active-cost">~${s.estCostUsd.toFixed(0)}</span>{/if}
-            </button>
+            </div>
           {/each}
         </div>
       {/if}
@@ -237,13 +239,14 @@
             <button class="dash-link" onclick={() => onnavigate("sessions")}>All &rarr;</button>
           </div>
           {#each dashboardData.recentSessions.slice(0, 6) as s (s.id)}
-            <button class="recent-row" onclick={() => onlaunch(s.id, s.provider)}>
+            <div class="recent-row" role="button" tabindex="0" onclick={() => onlaunch(s.id, s.provider)} onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onlaunch(s.id, s.provider); } }}>
               <span class="recent-dot" style="background:{color(s.provider)}"></span>
               <span class="recent-project">{s.projectName || "untitled"}</span>
               <span class="recent-summary">{truncate(s.summary || s.firstPrompt || "", 40)}</span>
               {#if s.isActive}<span class="recent-badge">active</span>{/if}
+              <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); onchat?.(s); }} title="Discuss this session in Chat">Chat</button>
               <span class="recent-time">{relativeTime(s.modified)}</span>
-            </button>
+            </div>
           {/each}
         </div>
       {/if}

@@ -4,7 +4,7 @@
   import "@xterm/xterm/css/xterm.css";
   import { createTerminal, fetchTerminals, closeTerminal, updateTerminal } from "../lib/api.js";
 
-  let { sessions = [], target = null } = $props();
+  let { sessions = [], target = null, onchat } = $props();
   let consumedTarget = "";
   let terminals = $state([]);
   let activeId = $state("");
@@ -58,6 +58,7 @@
       error = err?.message || "Could not open terminal";
     }
   }
+  function discussTerminal(item) { onchat?.({ id: item.sessionId || item.id, provider: item.provider, summary: item.name || item.projectName || item.sessionId, projectName: item.projectName, projectPath: item.projectPath }); }
 
   $effect(() => {
     const next = target;
@@ -198,6 +199,7 @@
       {#if closingId === item.id}
         <div class="terminal-actions" role="menu">
           <button onclick={() => { rename(item.id, item.name || item.projectName || item.sessionId); closingId = ""; }}>Rename</button>
+          <button onclick={() => { discussTerminal(item); closingId = ""; }}>Chat</button>
           <button onclick={() => { move(item.id, -1); closingId = ""; }} title="Move tab left">←</button>
           <button onclick={() => { move(item.id, 1); closingId = ""; }} title="Move tab right">→</button>
           <button onclick={() => { close(item.id, false); closingId = ""; }}>Detach</button>
