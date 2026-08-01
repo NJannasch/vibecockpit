@@ -15,6 +15,12 @@ Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
 
+Approval handoffs are durable and retry-safe: decisions persist a resume claim,
+completed turn, or retryable failure, and server restarts recover claims that
+were interrupted before the agent turn was queued. This is a local handoff
+re-run, not provider-native mid-tool suspension; the latter still requires an
+approval-aware execution boundary.
+
 ## Summary
 
 VibeCockpit should grow from a dashboard that observes and launches agents into a
@@ -1562,7 +1568,9 @@ an agent run, and back to the exact trace without copying identifiers manually.
 ### Phase 5: Approvals, policy, and causality
 
 - [ ] Add agent and channel capability policies with conservative defaults.
-- [ ] Add durable approval requests and resumable turn execution.
+- [x] Add durable approval requests and retry-safe resume handoffs. Provider-native
+  mid-tool suspension remains explicitly out of scope until the execution
+  boundary can enforce it.
 - [ ] Provide allow-once, allow-turn, exact channel rule, edit-scope, and deny
   decisions with expiry and audit records.
 - [ ] Integrate write, network, GitHub, sensitive-read, secret-use, merge, push,

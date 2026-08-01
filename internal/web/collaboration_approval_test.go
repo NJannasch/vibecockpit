@@ -60,6 +60,18 @@ func TestCollaborationApprovalResumesAgentTurn(t *testing.T) {
 	if decision.Code != http.StatusOK {
 		t.Fatalf("decision status=%d body=%s", decision.Code, decision.Body.String())
 	}
+	retry := httptest.NewRecorder()
+	handler.ServeHTTP(retry, localTestRequest(http.MethodPost, "/api/collaboration/approvals/"+pending.Approval.ID+"/decision", bytes.NewBufferString(`{"decision":"approved"}`)))
+	if retry.Code != http.StatusAccepted {
+		t.Fatalf("idempotent decision status=%d body=%s", retry.Code, retry.Body.String())
+	}
+	var retryBody struct {
+		Approval struct{ ResumeState string } `json:"approval"`
+		Status   string                       `json:"status"`
+	}
+	if err := json.Unmarshal(retry.Body.Bytes(), &retryBody); err != nil || retryBody.Approval.ResumeState != "resumed" || retryBody.Status != "resumed" {
+		t.Fatalf("idempotent decision response=%s", retry.Body.String())
+	}
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		get := httptest.NewRecorder()
 		handler.ServeHTTP(get, localTestRequest(http.MethodGet, "/api/collaboration/conversations/"+id, nil))

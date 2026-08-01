@@ -217,6 +217,17 @@ func TestStoreApprovalLifecycle(t *testing.T) {
 	if err != nil || event.Kind != "approval.decided" || decided.State != ApprovalApproved {
 		t.Fatalf("decided=%+v event=%+v err=%v", decided, event, err)
 	}
+	claimed, _, didClaim, err := s.ClaimApprovalResume(approval.ID, "local-user")
+	if err != nil || !didClaim || claimed.ResumeState != ApprovalResumeStarting {
+		t.Fatalf("claim=%+v didClaim=%v err=%v", claimed, didClaim, err)
+	}
+	if _, _, didClaim, err := s.ClaimApprovalResume(approval.ID, "local-user"); err != nil || didClaim {
+		t.Fatalf("duplicate claim didClaim=%v err=%v", didClaim, err)
+	}
+	resumed, _, err := s.MarkApprovalResumed(approval.ID, "local-user", "turn-approved")
+	if err != nil || resumed.ResumeState != ApprovalResumeResumed || resumed.ResumeTurnID != "turn-approved" {
+		t.Fatalf("resumed=%+v err=%v", resumed, err)
+	}
 	message, err := s.GetMessage(m.ID, "local-user")
 	if err != nil || message.Status != ApprovalApproved {
 		t.Fatalf("message=%+v err=%v", message, err)

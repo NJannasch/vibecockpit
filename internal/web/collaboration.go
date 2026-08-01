@@ -602,17 +602,50 @@ func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *htt
 	}
 	approval, event, err := s.collab.DecideApproval(r.PathValue("id"), localActorID, req.Decision)
 	if err != nil {
-		status := http.StatusConflict
-		if strings.Contains(err.Error(), "no rows") {
-			status = http.StatusNotFound
+		// A browser retry can arrive after the decision committed but before the
+		// response reached it. Treat an already-approved request as resumable
+		// state, not as a second decision.
+		if strings.Contains(err.Error(), "approval is already approved") {
+			approval, err = s.collab.GetApproval(r.PathValue("id"), localActorID)
+			if err != nil {
+				jsonError(w, err.Error(), http.StatusConflict)
+				return
+			}
+		} else {
+			status := http.StatusConflict
+			if strings.Contains(err.Error(), "no rows") {
+				status = http.StatusNotFound
+			}
+			jsonError(w, err.Error(), status)
+			return
 		}
-		jsonError(w, err.Error(), status)
-		return
 	}
 	response := map[string]any{"approval": approval, "event": event}
 	if approval.State == collaboration.ApprovalApproved {
+		claimedApproval, resumeEvent, claimed, err := s.collab.ClaimApprovalResume(approval.ID, localActorID)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusConflict)
+			return
+		}
+		approval = claimedApproval
+		response["approval"] = approval
+		if resumeEvent.ID != "" {
+			response["resumeEvent"] = resumeEvent
+		}
+		if !claimed {
+			response["status"] = map[string]string{
+				collaboration.ApprovalResumeStarting: "resuming",
+				collaboration.ApprovalResumeResumed:  "resumed",
+				collaboration.ApprovalResumeFailed:   "resume_failed",
+			}[approval.ResumeState]
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(response)
+			return
+		}
 		message, err := s.collab.GetMessage(approval.MessageID, localActorID)
 		if err != nil {
+			_, _, _ = s.collab.MarkApprovalResumeFailed(approval.ID, localActorID, err.Error())
 			jsonError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -622,11 +655,18 @@ func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *htt
 			Tool: approval.Tool, Model: approval.Model, MCPServers: approval.MCPServers, Context: legacyContext, Tools: approval.Tools,
 		})
 		if err != nil {
+			_, _, _ = s.collab.MarkApprovalResumeFailed(approval.ID, localActorID, err.Error())
 			jsonError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if resumed, resumeEvent, markErr := s.collab.MarkApprovalResumed(approval.ID, localActorID, result.Turn.ID); markErr == nil {
+			approval = resumed
+			response["approval"] = approval
+			response["resumeEvent"] = resumeEvent
+		}
 		response["turn"] = result.Turn
 		response["turns"] = result.Turns
+		response["status"] = "resumed"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(response)

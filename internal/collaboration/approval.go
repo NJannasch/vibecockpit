@@ -122,7 +122,7 @@ func (s *Store) CreateApproval(approval Approval) (Approval, Event, error) {
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, approval.ConversationID, approval.RequestedBy).Scan(&allowed); err != nil || allowed == 0 {
 		return approval, Event{}, errors.New("conversation access denied")
 	}
-	if _, err := tx.Exec(`INSERT INTO approvals(id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, approval.ID, approval.ConversationID, approval.ThreadID, approval.MessageID, approval.RequestedBy, string(capabilities), approval.Reason, approval.State, approval.Scope, approval.Tool, approval.Model, string(servers), string(tools), approval.CreatedAt, approval.ExpiresAt, approval.DecidedAt, approval.DecidedBy); err != nil {
+	if _, err := tx.Exec(`INSERT INTO approvals(id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by, resume_state, resume_turn_id, resumed_at, resume_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, approval.ID, approval.ConversationID, approval.ThreadID, approval.MessageID, approval.RequestedBy, string(capabilities), approval.Reason, approval.State, approval.Scope, approval.Tool, approval.Model, string(servers), string(tools), approval.CreatedAt, approval.ExpiresAt, approval.DecidedAt, approval.DecidedBy, approval.ResumeState, approval.ResumeTurnID, approval.ResumedAt, approval.ResumeError); err != nil {
 		return approval, Event{}, err
 	}
 	event, err := appendEventTx(tx, "approval.created", approval.ConversationID, approval.ThreadID, approval.RequestedBy, approval)
@@ -138,7 +138,7 @@ func (s *Store) CreateApproval(approval Approval) (Approval, Event, error) {
 
 func (s *Store) GetApproval(id, actorID string) (Approval, error) {
 	var approval Approval
-	if err := scanApproval(s.db.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by FROM approvals WHERE id = ?`, id), &approval); err != nil {
+	if err := scanApproval(s.db.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by, resume_state, resume_turn_id, resumed_at, resume_error FROM approvals WHERE id = ?`, id), &approval); err != nil {
 		return Approval{}, err
 	}
 	if err := s.requireMembership(approval.ConversationID, actorID); err != nil {
@@ -151,7 +151,7 @@ func (s *Store) ListApprovals(conversationID, actorID string) ([]Approval, error
 	if err := s.requireMembership(conversationID, actorID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by FROM approvals WHERE conversation_id = ? ORDER BY created_at, id`, conversationID)
+	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by, resume_state, resume_turn_id, resumed_at, resume_error FROM approvals WHERE conversation_id = ? ORDER BY created_at, id`, conversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (s *Store) DecideApproval(id, actorID, decision string) (Approval, Event, e
 	}
 	defer tx.Rollback()
 	var approval Approval
-	if err := scanApproval(tx.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by FROM approvals WHERE id = ?`, id), &approval); err != nil {
+	if err := scanApproval(tx.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by, resume_state, resume_turn_id, resumed_at, resume_error FROM approvals WHERE id = ?`, id), &approval); err != nil {
 		return Approval{}, Event{}, err
 	}
 	var allowed int
@@ -223,9 +223,138 @@ func (s *Store) DecideApproval(id, actorID, decision string) (Approval, Event, e
 	return approval, event, nil
 }
 
+const (
+	ApprovalResumeStarting = "starting"
+	ApprovalResumeResumed  = "resumed"
+	ApprovalResumeFailed   = "failed"
+)
+
+// ClaimApprovalResume makes the post-approval handoff idempotent. Only one
+// request can transition an approved approval into starting; retries observe
+// the existing state instead of launching another agent turn.
+func (s *Store) ClaimApprovalResume(id, actorID string) (Approval, Event, bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Approval{}, Event{}, false, err
+	}
+	defer tx.Rollback()
+	var approval Approval
+	if err := scanApproval(tx.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by, resume_state, resume_turn_id, resumed_at, resume_error FROM approvals WHERE id = ?`, id), &approval); err != nil {
+		return Approval{}, Event{}, false, err
+	}
+	var allowed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, approval.ConversationID, actorID).Scan(&allowed); err != nil || allowed == 0 {
+		return Approval{}, Event{}, false, errors.New("conversation access denied")
+	}
+	if approval.State != ApprovalApproved {
+		return approval, Event{}, false, fmt.Errorf("approval is %s", approval.State)
+	}
+	if approval.ResumeState == ApprovalResumeStarting || approval.ResumeState == ApprovalResumeResumed {
+		return approval, Event{}, false, nil
+	}
+	approval.ResumeState, approval.ResumeError = ApprovalResumeStarting, ""
+	if _, err := tx.Exec(`UPDATE approvals SET resume_state = ?, resume_error = ? WHERE id = ? AND state = ? AND resume_state IN (?, ?)`, approval.ResumeState, approval.ResumeError, id, ApprovalApproved, "", ApprovalResumeFailed); err != nil {
+		return Approval{}, Event{}, false, err
+	}
+	event, err := appendEventTx(tx, "approval.resume_started", approval.ConversationID, approval.ThreadID, actorID, approval)
+	if err != nil {
+		return Approval{}, Event{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Approval{}, Event{}, false, err
+	}
+	s.emitEvent(event)
+	return approval, event, true, nil
+}
+
+func (s *Store) MarkApprovalResumed(id, actorID, turnID string) (Approval, Event, error) {
+	turnID = strings.TrimSpace(turnID)
+	if turnID == "" {
+		return Approval{}, Event{}, errors.New("turn id is required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Approval{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var approval Approval
+	if err := scanApproval(tx.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by, resume_state, resume_turn_id, resumed_at, resume_error FROM approvals WHERE id = ?`, id), &approval); err != nil {
+		return Approval{}, Event{}, err
+	}
+	var allowed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, approval.ConversationID, actorID).Scan(&allowed); err != nil || allowed == 0 {
+		return Approval{}, Event{}, errors.New("conversation access denied")
+	}
+	if approval.State != ApprovalApproved {
+		return Approval{}, Event{}, fmt.Errorf("approval is %s", approval.State)
+	}
+	if approval.ResumeState == ApprovalResumeResumed {
+		return approval, Event{}, nil
+	}
+	approval.ResumeState, approval.ResumeTurnID, approval.ResumedAt, approval.ResumeError = ApprovalResumeResumed, turnID, now(), ""
+	if _, err := tx.Exec(`UPDATE approvals SET resume_state = ?, resume_turn_id = ?, resumed_at = ?, resume_error = ? WHERE id = ? AND state = ?`, approval.ResumeState, approval.ResumeTurnID, approval.ResumedAt, approval.ResumeError, id, ApprovalApproved); err != nil {
+		return Approval{}, Event{}, err
+	}
+	event, err := appendEventTx(tx, "approval.resumed", approval.ConversationID, approval.ThreadID, actorID, approval)
+	if err != nil {
+		return Approval{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Approval{}, Event{}, err
+	}
+	s.emitEvent(event)
+	return approval, event, nil
+}
+
+func (s *Store) MarkApprovalResumeFailed(id, actorID, resumeError string) (Approval, Event, error) {
+	resumeError = strings.TrimSpace(resumeError)
+	if len(resumeError) > 1000 {
+		resumeError = resumeError[:1000] + "..."
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Approval{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var approval Approval
+	if err := scanApproval(tx.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by, resume_state, resume_turn_id, resumed_at, resume_error FROM approvals WHERE id = ?`, id), &approval); err != nil {
+		return Approval{}, Event{}, err
+	}
+	var allowed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, approval.ConversationID, actorID).Scan(&allowed); err != nil || allowed == 0 {
+		return Approval{}, Event{}, errors.New("conversation access denied")
+	}
+	if approval.ResumeState != ApprovalResumeStarting {
+		return approval, Event{}, nil
+	}
+	approval.ResumeState, approval.ResumeError = ApprovalResumeFailed, resumeError
+	if _, err := tx.Exec(`UPDATE approvals SET resume_state = ?, resume_error = ? WHERE id = ? AND state = ? AND resume_state = ?`, approval.ResumeState, approval.ResumeError, id, ApprovalApproved, ApprovalResumeStarting); err != nil {
+		return Approval{}, Event{}, err
+	}
+	event, err := appendEventTx(tx, "approval.resume_failed", approval.ConversationID, approval.ThreadID, actorID, approval)
+	if err != nil {
+		return Approval{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Approval{}, Event{}, err
+	}
+	s.emitEvent(event)
+	return approval, event, nil
+}
+
+// RecoverApprovalResumes makes a process crash visible and retryable.
+func (s *Store) RecoverApprovalResumes() (int, error) {
+	result, err := s.db.Exec(`UPDATE approvals SET resume_state = ?, resume_error = ? WHERE state = ? AND resume_state = ?`, ApprovalResumeFailed, "server restarted before approval resume completed", ApprovalApproved, ApprovalResumeStarting)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := result.RowsAffected()
+	return int(n), nil
+}
+
 func scanApproval(scanner interface{ Scan(...any) error }, approval *Approval) error {
 	var capabilitiesJSON, serversJSON, toolsJSON string
-	if err := scanner.Scan(&approval.ID, &approval.ConversationID, &approval.ThreadID, &approval.MessageID, &approval.RequestedBy, &capabilitiesJSON, &approval.Reason, &approval.State, &approval.Scope, &approval.Tool, &approval.Model, &serversJSON, &toolsJSON, &approval.CreatedAt, &approval.ExpiresAt, &approval.DecidedAt, &approval.DecidedBy); err != nil {
+	if err := scanner.Scan(&approval.ID, &approval.ConversationID, &approval.ThreadID, &approval.MessageID, &approval.RequestedBy, &capabilitiesJSON, &approval.Reason, &approval.State, &approval.Scope, &approval.Tool, &approval.Model, &serversJSON, &toolsJSON, &approval.CreatedAt, &approval.ExpiresAt, &approval.DecidedAt, &approval.DecidedBy, &approval.ResumeState, &approval.ResumeTurnID, &approval.ResumedAt, &approval.ResumeError); err != nil {
 		return err
 	}
 	if err := json.Unmarshal([]byte(capabilitiesJSON), &approval.Capabilities); err != nil {

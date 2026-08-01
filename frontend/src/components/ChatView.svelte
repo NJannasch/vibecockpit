@@ -91,6 +91,18 @@
     return chat?.visibility === "open" ? "open" : "private";
   }
 
+  function approvalLabel(approval) {
+    if (approval?.state === "pending") return "Approval needed";
+    if (approval?.state === "approved" && approval?.resumeState === "starting") return "Approved - resuming";
+    if (approval?.state === "approved" && approval?.resumeState === "resumed") return "Approved - agent resumed";
+    if (approval?.state === "approved" && approval?.resumeState === "failed") return "Approved - resume failed";
+    return `Approval ${approval?.state || "unknown"}`;
+  }
+
+  function approvalCanRetry(approval) {
+    return approval?.state === "approved" && approval?.resumeState === "failed";
+  }
+
   function visibilityIcon(chat) {
     if (chat?.kind === "dm") return "@";
     if (chat?.visibility === "open") return chat.kind === "group" ? "◉" : "#";
@@ -1179,15 +1191,18 @@
           {#each activeChat.approvals as approval (approval.id)}
             <div class="chat-approval" class:chat-approval-pending={approval.state === "pending"}>
               <div class="chat-approval-main">
-                <strong>{approval.state === "pending" ? "Approval needed" : `Approval ${approval.state}`}</strong>
-                <span>{approval.capabilities?.join(" · ")}</span>
+                <strong>{approvalLabel(approval)}</strong>
+                <span>{approval.capabilities?.join(" / ")}</span>
                 {#if approval.reason}<small>{approval.reason}</small>{/if}
+                {#if approval.resumeError}<small class="chat-approval-error">{approval.resumeError}</small>{/if}
               </div>
               {#if approval.state === "pending"}
                 <div class="chat-approval-actions">
                   <button class="chat-approval-approve" onclick={() => decideApproval(approval, "approved")} disabled={approvalBusy[approval.id]}>Approve</button>
                   <button class="chat-approval-deny" onclick={() => decideApproval(approval, "denied")} disabled={approvalBusy[approval.id]}>Deny</button>
                 </div>
+              {:else if approvalCanRetry(approval)}
+                <button class="chat-approval-approve" onclick={() => decideApproval(approval, "approved")} disabled={approvalBusy[approval.id]}>Retry resume</button>
               {:else if approval.decidedAt}
                 <time>{new Date(approval.decidedAt).toLocaleString()}</time>
               {/if}
@@ -1381,12 +1396,14 @@
             {/if}
             {#each (activeChat.approvals || []).filter(approval => approval.threadId === activeThreadID) as approval (approval.id)}
               <div class="chat-thread-approval" class:chat-approval-pending={approval.state === "pending"}>
-                <div><strong>{approval.state === "pending" ? "Approval needed" : `Approval ${approval.state}`}</strong><small>{approval.capabilities?.join(" · ")}{approval.reason ? ` · ${approval.reason}` : ""}</small></div>
+                <div><strong>{approvalLabel(approval)}</strong><small>{approval.capabilities?.join(" / ")}{approval.reason ? ` - ${approval.reason}` : ""}</small>{#if approval.resumeError}<small class="chat-approval-error">{approval.resumeError}</small>{/if}</div>
                 {#if approval.state === "pending"}
                   <span class="chat-approval-actions">
                     <button class="chat-approval-approve" onclick={() => decideApproval(approval, "approved")} disabled={approvalBusy[approval.id]}>Approve</button>
                     <button class="chat-approval-deny" onclick={() => decideApproval(approval, "denied")} disabled={approvalBusy[approval.id]}>Deny</button>
                   </span>
+                {:else if approvalCanRetry(approval)}
+                  <button class="chat-approval-approve" onclick={() => decideApproval(approval, "approved")} disabled={approvalBusy[approval.id]}>Retry resume</button>
                 {:else if approval.decidedAt}<time>{new Date(approval.decidedAt).toLocaleString()}</time>{/if}
               </div>
             {/each}
@@ -1649,6 +1666,7 @@
   .chat-approval-main { display: flex; flex-direction: column; gap: .12rem; min-width: 0; flex: 1; }
   .chat-approval-main span { color: var(--primary); font-size: .65rem; text-transform: uppercase; letter-spacing: .03em; }
   .chat-approval-main small, .chat-approval time { color: var(--text-muted); font-size: .65rem; }
+  .chat-approval-error { color: var(--danger, #ef4444) !important; }
   .chat-approval-actions { display: flex; gap: .3rem; flex-shrink: 0; }
   .chat-approval-actions button { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .22rem .45rem; font: inherit; font-size: .68rem; cursor: pointer; }
   .chat-approval-approve { color: var(--success, #22c55e); background: color-mix(in srgb, var(--success, #22c55e) 8%, var(--surface)); }
