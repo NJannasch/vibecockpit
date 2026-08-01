@@ -53,9 +53,11 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 			if !s.collab.HasConversation(chatID) {
 				return
 			}
+			turn = s.enrichChatTurnTelemetry(turn)
 			durableTurn := collaboration.Turn{
 				ID: turn.ID, ConversationID: chatID, MessageID: turn.MessageID,
 				AgentID: "agent-" + turn.Tool, Provider: turn.Tool, Model: turn.Model,
+				Project: turn.Project, SessionID: turn.SessionID, CostUSD: turn.CostUSD,
 				Status: turn.Status, Error: turn.Error, Progress: turn.Progress, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 				StartedAt: turn.StartedAt, CompletedAt: turn.CompletedAt,
 			}
@@ -114,6 +116,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 			_, _, _ = s.collab.UpdateTurn(collaboration.Turn{
 				ID: turn.ID, ConversationID: chatID, MessageID: turn.MessageID,
 				AgentID: "agent-" + turn.Tool, Provider: turn.Tool, Model: turn.Model,
+				Project: turn.Project, SessionID: turn.SessionID, CostUSD: turn.CostUSD,
 				Status: turn.Status, Error: turn.Error, Progress: turn.Progress,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 				StartedAt: turn.StartedAt, CompletedAt: turn.CompletedAt,
@@ -124,6 +127,35 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 		s.auditLog.Log("terminal."+event.Kind, map[string]any{"initiator": "web", "terminal": event.Info}, nil, 1)
 	})
 	return s
+}
+
+// enrichChatTurnTelemetry correlates a completed local harness turn with the
+// existing provider session index. The session cost is intentionally labeled
+// as an estimate: direct subprocess execution does not expose provider-native
+// billing events or a per-turn token ledger.
+func (s *server) enrichChatTurnTelemetry(turn chat.Turn) chat.Turn {
+	if s.sessionCache == nil || strings.TrimSpace(turn.Project) == "" {
+		return turn
+	}
+	started, _ := time.Parse(time.RFC3339, turn.StartedAt)
+	var best provider.Session
+	found := false
+	for _, session := range s.sessionCache.getSessions(false) {
+		if session.Provider != turn.Tool || session.ProjectPath != turn.Project || session.EstCostUSD <= 0 {
+			continue
+		}
+		if !started.IsZero() && !session.Modified.IsZero() && session.Modified.Before(started) {
+			continue
+		}
+		if !found || session.Modified.After(best.Modified) {
+			best, found = session, true
+		}
+	}
+	if found {
+		turn.SessionID = best.ID
+		turn.CostUSD = best.EstCostUSD
+	}
+	return turn
 }
 
 func createCollaborationArtifacts(store *collaboration.Store, chatID string, reply chat.Message, trigger collaboration.Message, turn collaboration.Turn) {

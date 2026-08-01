@@ -633,6 +633,11 @@
     openContextRef({ route: "/agents" });
   }
 
+  function openTurnSession(turn) {
+    if (!turn?.sessionId) return;
+    openContextRef({ route: `/sessions?session=${encodeURIComponent(turn.sessionId)}` });
+  }
+
   async function joinConversation(id) {
     if (!id) return;
     try {
@@ -1373,11 +1378,12 @@
                   {#each threadHistory as turn (turn.id)}
                     <div class="chat-thread-turn-row">
                       <span class:chat-turn-state-active={turn.status === "running" || turn.status === "queued"} class:chat-turn-state-failed={turn.status === "failed" || turn.status === "interrupted"} class="chat-turn-state">{turn.status}</span>
-                      <span class="chat-thread-turn-main"><strong>{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</strong>{#if turn.progress}<small class="chat-thread-turn-progress">{turn.progress}</small>{/if}{#if turn.error}<small class="chat-thread-turn-error">{turn.error}</small>{/if}</span>
+                      <span class="chat-thread-turn-main"><strong>{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</strong>{#if turn.costUsd > 0}<small class="chat-thread-turn-cost">~${turn.costUsd.toFixed(2)} session estimate</small>{/if}{#if turn.progress}<small class="chat-thread-turn-progress">{turn.progress}</small>{/if}{#if turn.error}<small class="chat-thread-turn-error">{turn.error}</small>{/if}</span>
                       <span class="chat-thread-turn-duration">{turnDuration(turn)}</span>
                       {#if ["failed", "cancelled", "interrupted"].includes(turn.status)}
                         <button class="chat-thread-turn-action" onclick={() => prepareRetry(turn)}>Retry</button>
                       {/if}
+                      {#if turn.sessionId}<button class="chat-thread-turn-action" onclick={() => openTurnSession(turn)} title="Open correlated provider session">Session</button>{/if}
                       <button class="chat-thread-turn-action" onclick={openAgentMonitor} title="Open Agent Monitor">Monitor</button>
                     </div>
                   {/each}
@@ -1798,6 +1804,7 @@
   .chat-thread-turn-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-thread-turn-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-thread-turn-progress { color: var(--text-muted); }
+  .chat-thread-turn-cost { color: var(--warning, #f59e0b); font-size: .65rem; }
   .chat-thread-turn-error { color: var(--danger, #ef4444); }
   .chat-thread-turn-duration { color: var(--text-muted); white-space: nowrap; }
   .chat-thread-turn-action { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .15rem .3rem; cursor: pointer; font: inherit; font-size: .6rem; }

@@ -117,18 +117,21 @@ type Message struct {
 }
 
 type Turn struct {
-	ID             string `json:"id"`
-	ConversationID string `json:"conversationId"`
-	MessageID      string `json:"messageId"`
-	AgentID        string `json:"agentId"`
-	Provider       string `json:"provider"`
-	Model          string `json:"model,omitempty"`
-	Status         string `json:"status"`
-	Error          string `json:"error,omitempty"`
-	CreatedAt      string `json:"createdAt"`
-	StartedAt      string `json:"startedAt,omitempty"`
-	CompletedAt    string `json:"completedAt,omitempty"`
-	Progress       string `json:"progress,omitempty"`
+	ID             string  `json:"id"`
+	ConversationID string  `json:"conversationId"`
+	MessageID      string  `json:"messageId"`
+	AgentID        string  `json:"agentId"`
+	Provider       string  `json:"provider"`
+	Model          string  `json:"model,omitempty"`
+	Project        string  `json:"project,omitempty"`
+	SessionID      string  `json:"sessionId,omitempty"`
+	CostUSD        float64 `json:"costUsd,omitempty"`
+	Status         string  `json:"status"`
+	Error          string  `json:"error,omitempty"`
+	CreatedAt      string  `json:"createdAt"`
+	StartedAt      string  `json:"startedAt,omitempty"`
+	CompletedAt    string  `json:"completedAt,omitempty"`
+	Progress       string  `json:"progress,omitempty"`
 }
 
 type Event struct {
@@ -290,7 +293,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS context_manifests (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, budget_bytes INTEGER NOT NULL, truncated_count INTEGER NOT NULL DEFAULT 0, items_json TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, root_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, state TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(conversation_id, root_message_id))`,
 		`CREATE TABLE IF NOT EXISTS reactions (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), kind TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, actor_id, kind))`,
-		`CREATE TABLE IF NOT EXISTS agent_turns (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id), agent_id TEXT NOT NULL REFERENCES actors(id), provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', progress TEXT NOT NULL DEFAULT "", created_at TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT '', completed_at TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS agent_turns (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id), agent_id TEXT NOT NULL REFERENCES actors(id), provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '', cost_usd REAL NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', progress TEXT NOT NULL DEFAULT "", created_at TEXT NOT NULL, started_at TEXT NOT NULL DEFAULT '', completed_at TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, version INTEGER NOT NULL, conversation_id TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL, created_at TEXT NOT NULL, payload_json TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS idempotency (scope TEXT NOT NULL, key TEXT NOT NULL, event_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (scope, key))`,
 		`CREATE INDEX IF NOT EXISTS idx_memberships_actor ON memberships(actor_id)`,
@@ -328,6 +331,9 @@ func (s *Store) migrate() error {
 		name       string
 		definition string
 	}{
+		{name: "project", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "session_id", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "cost_usd", definition: "REAL NOT NULL DEFAULT 0"},
 		{name: "progress", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.ensureColumn("agent_turns", column.name, column.definition); err != nil {
@@ -890,7 +896,7 @@ func (s *Store) RecoverInFlightTurns() (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.Query(`SELECT id, conversation_id, message_id, agent_id, provider, model, status, error, progress, created_at, started_at, completed_at FROM agent_turns WHERE status IN ('queued', 'running') ORDER BY created_at, id`)
+	rows, err := tx.Query(`SELECT id, conversation_id, message_id, agent_id, provider, model, project, session_id, cost_usd, status, error, progress, created_at, started_at, completed_at FROM agent_turns WHERE status IN ('queued', 'running') ORDER BY created_at, id`)
 	if err != nil {
 		return 0, err
 	}
@@ -898,7 +904,7 @@ func (s *Store) RecoverInFlightTurns() (int, error) {
 	var interruptedEvents []Event
 	for rows.Next() {
 		var turn Turn
-		if err := rows.Scan(&turn.ID, &turn.ConversationID, &turn.MessageID, &turn.AgentID, &turn.Provider, &turn.Model, &turn.Status, &turn.Error, &turn.Progress, &turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt); err != nil {
+		if err := rows.Scan(&turn.ID, &turn.ConversationID, &turn.MessageID, &turn.AgentID, &turn.Provider, &turn.Model, &turn.Project, &turn.SessionID, &turn.CostUSD, &turn.Status, &turn.Error, &turn.Progress, &turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -939,7 +945,7 @@ func (s *Store) ListTurns(conversationID, actorID string) ([]Turn, error) {
 	if allowed == 0 {
 		return nil, fmt.Errorf("conversation access denied")
 	}
-	rows, err := s.db.Query(`SELECT id, conversation_id, message_id, agent_id, provider, model, status, error, progress, created_at, started_at, completed_at FROM agent_turns WHERE conversation_id = ? ORDER BY created_at, id`, conversationID)
+	rows, err := s.db.Query(`SELECT id, conversation_id, message_id, agent_id, provider, model, project, session_id, cost_usd, status, error, progress, created_at, started_at, completed_at FROM agent_turns WHERE conversation_id = ? ORDER BY created_at, id`, conversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -947,7 +953,7 @@ func (s *Store) ListTurns(conversationID, actorID string) ([]Turn, error) {
 	var result []Turn
 	for rows.Next() {
 		var turn Turn
-		if err := rows.Scan(&turn.ID, &turn.ConversationID, &turn.MessageID, &turn.AgentID, &turn.Provider, &turn.Model, &turn.Status, &turn.Error, &turn.Progress, &turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt); err != nil {
+		if err := rows.Scan(&turn.ID, &turn.ConversationID, &turn.MessageID, &turn.AgentID, &turn.Provider, &turn.Model, &turn.Project, &turn.SessionID, &turn.CostUSD, &turn.Status, &turn.Error, &turn.Progress, &turn.CreatedAt, &turn.StartedAt, &turn.CompletedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, turn)
@@ -1089,7 +1095,7 @@ func (s *Store) CreateTurn(turn Turn) (Turn, Event, error) {
 		return turn, Event{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO agent_turns(id, conversation_id, message_id, agent_id, provider, model, status, error, progress, created_at, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, turn.ID, turn.ConversationID, turn.MessageID, turn.AgentID, turn.Provider, turn.Model, turn.Status, turn.Error, turn.Progress, turn.CreatedAt, turn.StartedAt, turn.CompletedAt); err != nil {
+	if _, err := tx.Exec(`INSERT INTO agent_turns(id, conversation_id, message_id, agent_id, provider, model, project, session_id, cost_usd, status, error, progress, created_at, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, turn.ID, turn.ConversationID, turn.MessageID, turn.AgentID, turn.Provider, turn.Model, turn.Project, turn.SessionID, turn.CostUSD, turn.Status, turn.Error, turn.Progress, turn.CreatedAt, turn.StartedAt, turn.CompletedAt); err != nil {
 		return turn, Event{}, err
 	}
 	event, err := appendEventTx(tx, "agent_turn.queued", turn.ConversationID, "", turn.AgentID, turn)
@@ -1112,7 +1118,7 @@ func (s *Store) UpdateTurn(turn Turn) (Turn, Event, error) {
 		return turn, Event{}, err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE agent_turns SET status = ?, error = ?, progress = ?, started_at = ?, completed_at = ? WHERE id = ?`, turn.Status, turn.Error, turn.Progress, turn.StartedAt, turn.CompletedAt, turn.ID)
+	result, err := tx.Exec(`UPDATE agent_turns SET project = ?, session_id = ?, cost_usd = ?, status = ?, error = ?, progress = ?, started_at = ?, completed_at = ? WHERE id = ?`, turn.Project, turn.SessionID, turn.CostUSD, turn.Status, turn.Error, turn.Progress, turn.StartedAt, turn.CompletedAt, turn.ID)
 	if err != nil {
 		return turn, Event{}, err
 	}

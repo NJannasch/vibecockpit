@@ -49,6 +49,8 @@ type Turn struct {
 	Tool        string `json:"tool"`
 	Model       string `json:"model,omitempty"`
 	Project     string `json:"project,omitempty"`
+	SessionID   string `json:"sessionId,omitempty"`
+	CostUSD     float64 `json:"costUsd,omitempty"`
 	StartedAt   string `json:"startedAt,omitempty"`
 	CompletedAt string `json:"completedAt,omitempty"`
 	Error       string `json:"error,omitempty"`

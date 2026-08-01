@@ -9,8 +9,8 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread.
 
-Remaining work is provider-native resumable execution
-and costs, richer policy and causality evidence, external adapters, and
+Remaining work is provider-native resumable execution and billing,
+richer policy and causality evidence, external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
@@ -1534,7 +1534,7 @@ and the conversation UI is useful before agent execution is connected.
 - [ ] Add the `TurnExecutor` adapter over the current Harness and runner.
 - [ ] Translate tracker state, logs, costs, sessions, and completion into turn
   events and normal agent-authored response messages.
-- [x] Add eye/claimed reaction, durable activity history, stop, retry, and Open in Agent Monitor actions. Provider-native tool-call streaming and costs remain pending.
+- [x] Add eye/claimed reaction, durable activity history, stop, retry, Open in Agent Monitor actions, and estimated session cost/session links. Provider-native tool-call streaming and billing remain pending.
 - [ ] Remove the global synchronous lock from the current Chat request path.
 - [ ] Add tests for simultaneous DMs, several agents in one channel, queued
   messages, provider failures, process crashes, cancellation, and restart recovery.
