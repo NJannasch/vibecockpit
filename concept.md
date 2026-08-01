@@ -955,12 +955,12 @@ that may evolve after the core flow works.
 | TD-09 | Agent output | Return a structured run result while teeing bounded output to the existing log | Blocking |
 | TD-10 | Recovery | Persist queue state; mark uncertain in-flight turns interrupted after restart | Blocking |
 | TD-11 | Context | Registry of typed providers with Search and Resolve contracts | Early |
-| TD-12 | Activation | DM, mention, reply, and explicit Ask agent rules only | Early |
+| TD-12 | Activation | DM, mention, reply, explicit watchers, and bounded external-event activation | Early |
 | TD-13 | Approval | Preflight capability approval first; tool-level suspension requires a gateway spike | Early |
 | TD-14 | Migration | Idempotent import from current chat directories, originals retained | Early |
 | TD-15 | Attachments | Local metadata and bounded files with redaction and size limits | Early |
 | TD-16 | Search | Permission-aware SQLite FTS over messages and display snapshots | Early |
-| TD-17 | External adapters | Preserve external IDs now; implement adapters later | Deferred |
+| TD-17 | External adapters | Durable inbound mappings and outbox now; platform workers later | Early |
 | TD-18 | Multiple humans | Add real human identities only with a stronger authentication model | Deferred |
 | TD-19 | Signed events | No signing or Nostr requirement for the local release | Deferred |
 
@@ -997,7 +997,7 @@ Required tables:
 | `attachments` | File metadata, storage path, media type, hash, and sensitivity |
 | `read_state` | Last-read message or event sequence per actor and conversation |
 | `events` | Ordered versioned collaboration event envelope |
-| `external_mappings` | Future adapter message and conversation IDs |
+| `external_mappings` | Adapter-to-conversation bindings used by inbound and outbound bridges |
 
 Required constraints and indexes:
 
@@ -1420,7 +1420,7 @@ Acceptance criteria:
 | COL-019 | Causality chain and influence findings | COL-008, COL-018 |
 | COL-020 | Playwright DM, group, reconnect, approval, and mobile suite | Incremental |
 | COL-021 | Retention, backup, export, integrity, and performance tests | Core stable |
-| COL-022 | Telegram adapter using external mappings | Local release stable |
+| COL-022 | Inbound/outbound adapter bridge using external mappings; Telegram worker pending | Local release stable |
 
 The first reviewable milestone is COL-001 through COL-009. The first useful
 product milestone adds COL-010 through COL-014. Channels and multi-agent rooms
