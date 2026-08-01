@@ -839,6 +839,8 @@
 
   const capabilityLabels = { write: "Write files", network: "Network / API", github: "GitHub changes", "sensitive-read": "Sensitive reads", terminal: "Terminal access", destructive: "Destructive actions" };
   const capabilityNames = Object.keys(capabilityLabels);
+  const watcherEventLabels = { message: "Messages", reaction: "Reactions", schedule: "Schedules", webhook: "GitHub / webhook", finding: "Behavior findings" };
+  const watcherEventNames = Object.keys(watcherEventLabels);
 
   function policyList(kind) {
     return activeChat?.policy?.[kind] || [];
@@ -864,13 +866,32 @@
     const next = current.includes(capability) ? current.filter(value => value !== capability) : [...current, capability];
     const otherKind = kind === "requireApproval" ? "denied" : "requireApproval";
     const other = policyList(otherKind).filter(value => value !== capability);
-    void saveConversationPolicy({ requireApproval: kind === "requireApproval" ? next : other, denied: kind === "requireApproval" ? other : next, watchers: policyList("watchers") });
+    void saveConversationPolicy({ requireApproval: kind === "requireApproval" ? next : other, denied: kind === "requireApproval" ? other : next, watchers: policyList("watchers"), watcherEvents: policyList("watcherEvents") });
   }
 
   function toggleConversationWatcher(agent) {
     const current = policyList("watchers");
     const next = current.includes(agent) ? current.filter(value => value !== agent) : [...current, agent];
-    void saveConversationPolicy({ requireApproval: policyList("requireApproval"), denied: policyList("denied"), watchers: next });
+    void saveConversationPolicy({ requireApproval: policyList("requireApproval"), denied: policyList("denied"), watchers: next, watcherEvents: policyList("watcherEvents") });
+  }
+
+  function watcherEventEnabled(event) {
+    const current = policyList("watcherEvents");
+    return current.length === 0 || current.includes(event);
+  }
+
+  function toggleWatcherEvent(event) {
+    const current = policyList("watcherEvents");
+    const selected = current.length === 0 ? [...watcherEventNames] : [...current];
+    if (selected.includes(event)) {
+      if (selected.length === 1) return;
+      selected.splice(selected.indexOf(event), 1);
+    } else {
+      selected.push(event);
+    }
+    selected.sort();
+    const next = selected.length === watcherEventNames.length ? [] : selected;
+    void saveConversationPolicy({ requireApproval: policyList("requireApproval"), denied: policyList("denied"), watchers: policyList("watchers"), watcherEvents: next });
   }
 
   async function decideApproval(approval, decision) {
@@ -1256,7 +1277,7 @@
           <div class="chat-policy-columns">
             <div><span class="chat-policy-label">Require approval</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("requireApproval").includes(capability)} onchange={() => toggleConversationPolicy("requireApproval", capability)} disabled={policyBusy || policyList("denied").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
             <div><span class="chat-policy-label">Deny completely</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("denied").includes(capability)} onchange={() => toggleConversationPolicy("denied", capability)} disabled={policyBusy || policyList("requireApproval").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
-            <div><span class="chat-policy-label">Always watch</span><span class="chat-policy-help">Messages, reactions, schedules, GitHub events, and findings</span>{#each (activeChat.agentTools || []) as agent (agent)}<label><input type="checkbox" checked={policyList("watchers").includes(agent)} onchange={() => toggleConversationWatcher(agent)} disabled={policyBusy} /> {agent}</label>{/each}{#if !(activeChat.agentTools || []).length}<span class="chat-policy-empty">Link an agent to enable watching.</span>{/if}</div>
+            <div><span class="chat-policy-label">Always watch</span><span class="chat-policy-help">Choose which linked agents may respond automatically.</span>{#each (activeChat.agentTools || []) as agent (agent)}<label><input type="checkbox" checked={policyList("watchers").includes(agent)} onchange={() => toggleConversationWatcher(agent)} disabled={policyBusy} /> {agent}</label>{/each}{#if !(activeChat.agentTools || []).length}<span class="chat-policy-empty">Link an agent to enable watching.</span>{/if}<span class="chat-policy-label chat-policy-events-label">Trigger on</span><span class="chat-policy-help">Empty selection means every event.</span><div class="chat-policy-events">{#each watcherEventNames as event (event)}<label><input type="checkbox" checked={watcherEventEnabled(event)} onchange={() => toggleWatcherEvent(event)} disabled={policyBusy || !(activeChat.agentTools || []).length} /> {watcherEventLabels[event]}</label>{/each}</div></div>
           </div>
           {#if policyError}<p class="chat-policy-error" role="alert">{policyError}</p>{/if}
         </div>
@@ -1957,6 +1978,8 @@
   .chat-policy-label { margin-bottom: .1rem; color: var(--text); font-size: .65rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
   .chat-policy-empty { color: var(--text-muted); font-size: .67rem; }
   .chat-policy-help { color: var(--text-muted); font-size: .62rem; margin-bottom: .08rem; }
+  .chat-policy-events-label { margin-top: .35rem; }
+  .chat-policy-events { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .2rem .5rem; }
   .chat-policy-error { margin: 0; color: var(--danger, #ef4444); font-size: .67rem; }
   .chat-participants { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
   .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }

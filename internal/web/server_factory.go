@@ -453,7 +453,7 @@ func (s *server) createBehaviorFindingArtifacts(store *collaboration.Store, chat
 				Context: []collaboration.ContextRef{{Kind: "finding", EntityID: finding.ID, Label: finding.Title, Route: "/behavior/traces/" + url.PathEscape(finding.Provider) + "/" + url.PathEscape(finding.SessionID) + "?finding=" + url.QueryEscape(finding.ID), Source: "behavior", Sensitive: sensitivity == "sensitive", Resolved: true, Authorized: true}},
 			})
 			if messageErr == nil {
-				s.dispatchWatchersForMessage(chatID, findingMessage)
+				s.dispatchWatchersForMessage(chatID, findingMessage, "finding")
 			}
 		}
 	}

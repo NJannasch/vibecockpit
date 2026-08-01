@@ -10,7 +10,7 @@ and mobile chat; open/private channel visibility, discoverable channels, and exp
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
 Remaining work is provider-native resumable execution and usage-based billing, richer policy evidence
-and causality correlation, outbound external adapters, and
+and causality correlation, platform delivery workers for external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
@@ -955,7 +955,7 @@ that may evolve after the core flow works.
 | TD-09 | Agent output | Return a structured run result while teeing bounded output to the existing log | Blocking |
 | TD-10 | Recovery | Persist queue state; mark uncertain in-flight turns interrupted after restart | Blocking |
 | TD-11 | Context | Registry of typed providers with Search and Resolve contracts | Early |
-| TD-12 | Activation | DM, mention, reply, explicit watchers, and bounded external-event activation | Early |
+| TD-12 | Activation | DM, mention, reply, explicit watchers, bounded external-event activation, and typed watcher event filters | Early |
 | TD-13 | Approval | Preflight capability approval first; tool-level suspension requires a gateway spike | Early |
 | TD-14 | Migration | Idempotent import from current chat directories, originals retained | Early |
 | TD-15 | Attachments | Local metadata and bounded files with redaction and size limits | Early |
@@ -1420,7 +1420,7 @@ Acceptance criteria:
 | COL-019 | Causality chain and influence findings | COL-008, COL-018 |
 | COL-020 | Playwright DM, group, reconnect, approval, and mobile suite | Incremental |
 | COL-021 | Retention, backup, export, integrity, and performance tests | Core stable |
-| COL-022 | Inbound/outbound adapter bridge using external mappings; Telegram worker pending | Local release stable |
+| COL-022 | Inbound/outbound adapter bridge using external mappings and protected outbox; Telegram worker pending | Local release stable |
 
 The first reviewable milestone is COL-001 through COL-009. The first useful
 product milestone adds COL-010 through COL-014. Channels and multi-agent rooms
@@ -1608,9 +1608,9 @@ can explain the complete chain from request to sensitive or external action.
   Board status transitions for Chat-created tasks are now projected as durable replies and Planner artifacts. Diff and merge actions now emit linked Planner outcome replies and Agent Monitor artifacts as well; acceptance and reviewer outcomes arrive from runner lifecycle events, and GitHub webhook outcomes arrive as source-attributed threaded replies with local Planner links.
 - [x] Let Scheduler post prompts and results into channels; jobs can target a durable Chat conversation and emit redacted prompt/result thread messages with scheduler-run artifacts.
 - [x] Add explicit message, human-reaction, schedule, GitHub webhook, and
-  Behavior finding watcher rules for channels and groups; richer per-trigger
-  filters remain queued for the
-  automation slice.
+  Behavior finding watcher rules for channels and groups; watcher event-type
+  filters for message, reaction, schedule, webhook, and finding triggers are
+  shipped. Richer expression/predicate filters remain queued for the automation slice.
 - [ ] Add team profiles and bounded parallel activation with cost previews.
 - [ ] Add agent-to-agent delegation with provenance and hop limits.
 - [ ] Add cross-model review flows that preserve separate runs and evidence.

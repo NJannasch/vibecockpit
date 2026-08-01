@@ -41,7 +41,7 @@ func collaborationAgentTargets(c *chat.Chat, content, replyToID string, explicit
 	for _, tool := range explicit {
 		add(tool)
 	}
-	if c.Kind == "channel" || c.Kind == "group" {
+	if (c.Kind == "channel" || c.Kind == "group") && watcherEventEnabled(c.WatcherEvents, "message") {
 		for _, tool := range c.Watchers {
 			add(tool)
 		}
@@ -68,4 +68,17 @@ func collaborationAgentTargets(c *chat.Chat, content, replyToID string, explicit
 		add(c.AgentTools[0])
 	}
 	return result
+}
+
+func watcherEventEnabled(events []string, event string) bool {
+	if len(events) == 0 {
+		return true
+	}
+	event = strings.ToLower(strings.TrimSpace(event))
+	for _, configured := range events {
+		if strings.EqualFold(configured, event) {
+			return true
+		}
+	}
+	return false
 }

@@ -488,18 +488,24 @@ func TestConversationPolicyDefaultsAndOwnerUpdate(t *testing.T) {
 	if len(conversation.Policy.RequireApproval) != len(approvalCapabilityNames) || len(conversation.Policy.Denied) != 0 {
 		t.Fatalf("unexpected conservative default: %+v", conversation.Policy)
 	}
-	policy, event, err := s.UpdateConversationPolicy(conversation.ID, "local-user", CapabilityPolicy{RequireApproval: []string{"write"}, Denied: []string{"network"}, Watchers: []string{"codex", "codex"}})
+	policy, event, err := s.UpdateConversationPolicy(conversation.ID, "local-user", CapabilityPolicy{RequireApproval: []string{"write"}, Denied: []string{"network"}, Watchers: []string{"codex", "codex"}, WatcherEvents: []string{"finding", "message", "message"}})
 	if err != nil || event.Kind != "conversation.policy.updated" {
 		t.Fatalf("policy=%+v event=%+v err=%v", policy, event, err)
 	}
 	if _, blocked := policy.ApprovalCapabilities([]string{"write", "network"}); len(blocked) != 1 || blocked[0] != "network" {
 		t.Fatalf("policy gate mismatch: %+v", policy)
 	}
+	if !policy.Watches("finding") || policy.Watches("reaction") || len(policy.WatcherEvents) != 2 {
+		t.Fatalf("watcher event filter mismatch: %+v", policy)
+	}
+	if _, _, err := s.UpdateConversationPolicy(conversation.ID, "local-user", CapabilityPolicy{WatcherEvents: []string{"unknown"}}); err == nil {
+		t.Fatal("unknown watcher event should be rejected")
+	}
 	if _, _, err := s.UpdateConversationPolicy(conversation.ID, "guest", CapabilityPolicy{}); err == nil {
 		t.Fatal("non-owner should not update policy")
 	}
 	loaded, _, err := s.GetConversation(conversation.ID, "local-user")
-	if err != nil || len(loaded.Policy.RequireApproval) != 1 || loaded.Policy.RequireApproval[0] != "write" || len(loaded.Policy.Denied) != 1 || len(loaded.Policy.Watchers) != 1 || loaded.Policy.Watchers[0] != "codex" {
+	if err != nil || len(loaded.Policy.RequireApproval) != 1 || loaded.Policy.RequireApproval[0] != "write" || len(loaded.Policy.Denied) != 1 || len(loaded.Policy.Watchers) != 1 || loaded.Policy.Watchers[0] != "codex" || len(loaded.Policy.WatcherEvents) != 2 || loaded.Policy.WatcherEvents[0] != "finding" {
 		t.Fatalf("policy was not persisted: %+v err=%v", loaded.Policy, err)
 	}
 }

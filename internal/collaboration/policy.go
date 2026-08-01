@@ -17,7 +17,12 @@ type CapabilityPolicy struct {
 	Denied          []string `json:"denied,omitempty"`
 	// Watchers receive new root messages in a channel or group without an
 	// explicit mention. They are still limited to the conversation's members.
-	Watchers []string `json:"watchers,omitempty"`
+	Watchers      []string `json:"watchers,omitempty"`
+	WatcherEvents []string `json:"watcherEvents,omitempty"`
+}
+
+var watcherEventNames = map[string]struct{}{
+	"message": {}, "reaction": {}, "schedule": {}, "webhook": {}, "finding": {},
 }
 
 func DefaultCapabilityPolicy() CapabilityPolicy {
@@ -47,7 +52,46 @@ func NormalizeCapabilityPolicy(policy CapabilityPolicy) (CapabilityPolicy, error
 			return CapabilityPolicy{}, fmt.Errorf("capability %q cannot be both required and denied", capability)
 		}
 	}
-	return CapabilityPolicy{RequireApproval: requireApproval, Denied: denied, Watchers: normalizeWatchers(policy.Watchers)}, nil
+	watcherEvents, err := normalizeWatcherEvents(policy.WatcherEvents)
+	if err != nil {
+		return CapabilityPolicy{}, fmt.Errorf("watcherEvents: %w", err)
+	}
+	return CapabilityPolicy{RequireApproval: requireApproval, Denied: denied, Watchers: normalizeWatchers(policy.Watchers), WatcherEvents: watcherEvents}, nil
+}
+
+func normalizeWatcherEvents(values []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if value == "" {
+			continue
+		}
+		if _, ok := watcherEventNames[value]; !ok {
+			return nil, fmt.Errorf("unknown event %q", value)
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result, nil
+}
+
+// Watches reports whether an event type should activate the configured watcher roster.
+func (p CapabilityPolicy) Watches(event string) bool {
+	if len(p.WatcherEvents) == 0 {
+		return true
+	}
+	event = strings.ToLower(strings.TrimSpace(event))
+	for _, configured := range p.WatcherEvents {
+		if configured == event {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeWatchers(values []string) []string {

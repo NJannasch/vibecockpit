@@ -73,20 +73,21 @@ type Participant struct {
 }
 
 type Chat struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Tool         string        `json:"tool"`
-	Model        string        `json:"model"`
-	Project      string        `json:"project,omitempty"`
-	MCPServers   []string      `json:"mcpServers,omitempty"`
-	Messages     []Message     `json:"messages"`
-	Kind         string        `json:"kind,omitempty"`
-	Participants []Participant `json:"participants,omitempty"`
-	AgentTools   []string      `json:"agentTools,omitempty"`
-	Watchers     []string      `json:"watchers,omitempty"`
-	ActiveTurns  []Turn        `json:"activeTurns,omitempty"`
-	CreatedAt    string        `json:"createdAt"`
-	UpdatedAt    string        `json:"updatedAt"`
+	ID            string        `json:"id"`
+	Name          string        `json:"name"`
+	Tool          string        `json:"tool"`
+	Model         string        `json:"model"`
+	Project       string        `json:"project,omitempty"`
+	MCPServers    []string      `json:"mcpServers,omitempty"`
+	Messages      []Message     `json:"messages"`
+	Kind          string        `json:"kind,omitempty"`
+	Participants  []Participant `json:"participants,omitempty"`
+	AgentTools    []string      `json:"agentTools,omitempty"`
+	Watchers      []string      `json:"watchers,omitempty"`
+	WatcherEvents []string      `json:"watcherEvents,omitempty"`
+	ActiveTurns   []Turn        `json:"activeTurns,omitempty"`
+	CreatedAt     string        `json:"createdAt"`
+	UpdatedAt     string        `json:"updatedAt"`
 }
 
 type SendOpts struct {
@@ -216,6 +217,33 @@ func (m *Manager) SetAgentWatchers(id string, watchers []string) error {
 		c.Watchers = append(c.Watchers, watcher)
 	}
 	sort.Strings(c.Watchers)
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return m.saveChat(c)
+}
+
+// SetWatcherEvents updates the durable event filter for the watcher roster.
+// An empty list means all supported event types for backward compatibility.
+func (m *Manager) SetWatcherEvents(id string, events []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.loadChat(id)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(events))
+	c.WatcherEvents = c.WatcherEvents[:0]
+	for _, event := range events {
+		event = strings.ToLower(strings.TrimSpace(event))
+		if event == "" {
+			continue
+		}
+		if _, ok := seen[event]; ok {
+			continue
+		}
+		seen[event] = struct{}{}
+		c.WatcherEvents = append(c.WatcherEvents, event)
+	}
+	sort.Strings(c.WatcherEvents)
 	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	return m.saveChat(c)
 }

@@ -22,6 +22,14 @@ func TestCollaborationAgentTargets(t *testing.T) {
 	if got := collaborationAgentTargets(base, "hello everyone", "", nil); len(got) != 1 || got[0] != "codex" {
 		t.Fatalf("watcher activation=%v", got)
 	}
+	base.WatcherEvents = []string{"reaction"}
+	if got := collaborationAgentTargets(base, "hello everyone", "", nil); len(got) != 0 {
+		t.Fatalf("message watcher filter ignored: %v", got)
+	}
+	base.WatcherEvents = []string{"message"}
+	if got := collaborationAgentTargets(base, "hello everyone", "", nil); len(got) != 1 || got[0] != "codex" {
+		t.Fatalf("message watcher filter activation=%v", got)
+	}
 	dm := &chat.Chat{Kind: "dm", AgentTools: []string{"kimi"}}
 	if got := collaborationAgentTargets(dm, "hello", "", nil); len(got) != 1 || got[0] != "kimi" {
 		t.Fatalf("DM activation=%v", got)

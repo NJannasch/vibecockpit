@@ -174,6 +174,7 @@ func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r 
 		return
 	}
 	_ = s.chatMgr.SetAgentWatchers(conversation.ID, conversation.Policy.Watchers)
+	_ = s.chatMgr.SetWatcherEvents(conversation.ID, conversation.Policy.WatcherEvents)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"conversation": conversation, "event": event})
 }
@@ -195,7 +196,10 @@ func (s *server) syncCollaborationAgentRoster(conversationID string) error {
 	if err := s.chatMgr.SetAgentTools(conversationID, tools); err != nil {
 		return err
 	}
-	return s.chatMgr.SetAgentWatchers(conversationID, conversation.Policy.Watchers)
+	if err := s.chatMgr.SetAgentWatchers(conversationID, conversation.Policy.Watchers); err != nil {
+		return err
+	}
+	return s.chatMgr.SetWatcherEvents(conversationID, conversation.Policy.WatcherEvents)
 }
 
 func (s *server) handleCreateCollaborationTask(w http.ResponseWriter, r *http.Request) {
@@ -318,6 +322,7 @@ func (s *server) handleUpdateCollaborationPolicy(w http.ResponseWriter, r *http.
 		return
 	}
 	_ = s.chatMgr.SetAgentWatchers(r.PathValue("id"), policy.Watchers)
+	_ = s.chatMgr.SetWatcherEvents(r.PathValue("id"), policy.WatcherEvents)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"policy": policy, "event": event})
 }
@@ -563,7 +568,7 @@ func (s *server) dispatchReactionWatchers(messageID string, reaction collaborati
 		return
 	}
 	conversation, _, err := s.collab.GetConversation(original.ConversationID, localActorID)
-	if err != nil || (conversation.Kind != "channel" && conversation.Kind != "group") {
+	if err != nil || (conversation.Kind != "channel" && conversation.Kind != "group") || !conversation.Policy.Watches("reaction") {
 		return
 	}
 	legacy, err := s.chatMgr.GetChat(conversation.ID)
@@ -582,15 +587,19 @@ func (s *server) dispatchReactionWatchers(messageID string, reaction collaborati
 	if err != nil {
 		return
 	}
-	s.dispatchWatchersForMessage(conversation.ID, trigger)
+	s.dispatchWatchersForMessage(conversation.ID, trigger, "reaction")
 }
 
 // dispatchWatchersForMessage feeds a durable system or human signal through
 // the same Chat turn path as an authored message. This keeps scheduled,
 // reaction, and integration events in the originating thread instead of
 // creating a second automation pathway with different policy semantics.
-func (s *server) dispatchWatchersForMessage(conversationID string, message collaboration.Message) {
+func (s *server) dispatchWatchersForMessage(conversationID string, message collaboration.Message, eventType string) {
 	if s.collab == nil || s.chatMgr == nil {
+		return
+	}
+	conversation, _, err := s.collab.GetConversation(conversationID, localActorID)
+	if err != nil || !conversation.Policy.Watches(eventType) {
 		return
 	}
 	legacy, err := s.chatMgr.GetChat(conversationID)
@@ -872,7 +881,7 @@ func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *ht
 		jsonError(w, err.Error(), http.StatusConflict)
 		return
 	}
-	s.dispatchWatchersForMessage(conversation.ID, message)
+	s.dispatchWatchersForMessage(conversation.ID, message, "message")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "event": event, "externalConversationId": req.ExternalConversation})
@@ -1179,7 +1188,7 @@ func (s *server) handleSchedulerRunEvent(event scheduler.RunEvent) {
 			s.schedulerThreadsMu.Lock()
 			s.schedulerThreads[event.TaskID] = message.ID
 			s.schedulerThreadsMu.Unlock()
-			s.dispatchWatchersForMessage(conversation.ID, message)
+			s.dispatchWatchersForMessage(conversation.ID, message, "schedule")
 		}
 		return
 	}
@@ -1409,7 +1418,7 @@ func (s *server) postPlannerLinkedOutcome(task *board.Task, boardName, kind, tit
 		ConversationID: conversation.ID, ThreadID: rootID, MessageID: message.ID, Kind: kind, Title: title, EntityID: entityID, Route: route, Summary: status,
 	}, localActorID)
 	if source == "github" {
-		s.dispatchWatchersForMessage(conversation.ID, message)
+		s.dispatchWatchersForMessage(conversation.ID, message, "webhook")
 	}
 }
 
