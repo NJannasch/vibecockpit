@@ -693,9 +693,11 @@
       const idempotencyKey = durableMode ? (globalThis.crypto?.randomUUID?.() || `msg-${Date.now()}-${Math.random().toString(36).slice(2)}`) : "";
       const headers = durableMode ? { ...JSON_HEADERS, "Idempotency-Key": idempotencyKey } : JSON_HEADERS;
       const result = await requestJSON(endpoint, { method: "POST", headers, body: JSON.stringify(body) }, "Chat request failed");
+      const shouldOpenAgentThread = durableMode && !threadTargetIDForPayload && (result.turn || result.approval || activeChat.agentTools?.length);
       if (durableMode) {
         activeChat = await fetchChat(activeChat.id);
         await clearDurableDraft(activeChat.id);
+        if (shouldOpenAgentThread && result.message?.id) activeThreadID = result.message.id;
       } else {
         const queued = result.message || result;
         activeChat.messages = activeChat.messages.map((m, index) => index === activeChat.messages.length - 1 ? queued : m);
