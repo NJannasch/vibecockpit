@@ -108,6 +108,9 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				}
 				if triggerMessage, messageErr := s.collab.GetMessage(turn.MessageID, localActorID); messageErr == nil {
 					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn, s.providerEventsForTurn(turn))
+					if session, ok := s.providerSessionForTurn(turn); ok {
+						createUsageArtifact(s.collab, chatID, message, durableTurn, session)
+					}
 				}
 			}
 			_, _, _ = s.collab.UpdateTurn(durableTurn)
@@ -170,9 +173,9 @@ func (s *server) enrichChatTurnTelemetry(turn chat.Turn) chat.Turn {
 	return turn
 }
 
-func (s *server) providerEventsForTurn(turn chat.Turn) []provider.Event {
+func (s *server) providerSessionForTurn(turn chat.Turn) (provider.Session, bool) {
 	if s.sessionCache == nil || len(s.providers) == 0 || strings.TrimSpace(turn.Tool) == "" {
-		return nil
+		return provider.Session{}, false
 	}
 	var started time.Time
 	if turn.StartedAt != "" {
@@ -202,7 +205,19 @@ func (s *server) providerEventsForTurn(turn chat.Turn) []provider.Event {
 		}
 	}
 	if session.ID == "" {
+		return provider.Session{}, false
+	}
+	return session, true
+}
+
+func (s *server) providerEventsForTurn(turn chat.Turn) []provider.Event {
+	session, ok := s.providerSessionForTurn(turn)
+	if !ok {
 		return nil
+	}
+	var started time.Time
+	if turn.StartedAt != "" {
+		started, _ = time.Parse(time.RFC3339Nano, turn.StartedAt)
 	}
 	for _, candidate := range s.providers {
 		if candidate.Name() != session.Provider {
@@ -337,7 +352,7 @@ func createCollaborationArtifacts(store *collaboration.Store, chatID string, rep
 		if _, _, err := store.CreateArtifact(collaboration.Artifact{
 			ConversationID: chatID, ThreadID: message.ThreadID, MessageID: message.ID, TurnID: turn.ID,
 			Kind: "session", Title: "Provider session", EntityID: turn.SessionID,
-			Route: "/sessions?session=" + url.QueryEscape(turn.SessionID), Summary: summary,
+			Route: "/sessions?q=" + url.QueryEscape(turn.SessionID), Summary: summary,
 		}, localActorID); err != nil {
 			fmt.Fprintf(os.Stderr, "collaboration session artifact projection failed: %v\n", err)
 		}
@@ -370,6 +385,27 @@ func createCollaborationArtifacts(store *collaboration.Store, chatID string, rep
 			fmt.Fprintf(os.Stderr, "collaboration artifact projection failed: %v\n", err)
 		}
 	}
+}
+
+func createUsageArtifact(store *collaboration.Store, chatID string, reply chat.Message, turn collaboration.Turn, session provider.Session) {
+	if store == nil || session.ID == "" || session.Tokens.TotalTokens == 0 {
+		return
+	}
+	summary := fmt.Sprintf("%d total tokens", session.Tokens.TotalTokens)
+	if session.Tokens.InputTokens > 0 || session.Tokens.OutputTokens > 0 {
+		summary = fmt.Sprintf("%d input · %d output · %d total", session.Tokens.InputTokens, session.Tokens.OutputTokens, session.Tokens.TotalTokens)
+	}
+	if session.Tokens.CacheReadTokens > 0 || session.Tokens.CacheWriteTokens > 0 {
+		summary += fmt.Sprintf(" · cache %d read / %d write", session.Tokens.CacheReadTokens, session.Tokens.CacheWriteTokens)
+	}
+	if session.EstCostUSD > 0 {
+		summary += fmt.Sprintf(" · ~$%.4f estimated", session.EstCostUSD)
+	}
+	_, _, _ = store.CreateArtifact(collaboration.Artifact{
+		ConversationID: chatID, ThreadID: reply.ThreadID, MessageID: reply.ID, TurnID: turn.ID,
+		Kind: "usage", Title: "Usage evidence", EntityID: session.ID,
+		Route: "/costs?session=" + url.QueryEscape(session.ID), Summary: summary,
+	}, localActorID)
 }
 
 // NewServer constructs the application handler without binding a listener or

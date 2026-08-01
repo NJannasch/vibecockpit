@@ -522,3 +522,39 @@ func TestLiveToolActivityPostsIntoOriginThread(t *testing.T) {
 		t.Fatalf("unexpected live activity messages: %+v", messages)
 	}
 }
+
+func TestUsageArtifactPersistsTokenEvidence(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, err := collaboration.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	conversation, _, err := store.CreateConversation(collaboration.Conversation{Kind: "dm", Name: "Usage evidence"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureActor(collaboration.Actor{ID: "agent-kimi", Kind: "agent", Name: "Kimi"}); err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := store.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Summarize the session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, _, err := store.CreateTurn(collaboration.Turn{ID: "turn-usage", ConversationID: conversation.ID, MessageID: root.ID, AgentID: "agent-kimi", Provider: "kimi", Status: "responded"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, _, err := store.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-kimi", ActorKind: "agent", Content: "Done", Status: "responded", AgentTurnID: turn.ID, ThreadID: root.ID, ReplyToID: root.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createUsageArtifact(store, conversation.ID, chat.Message{ID: reply.ID, ThreadID: root.ID}, turn, provider.Session{ID: "session-kimi", Tokens: provider.TokenUsage{InputTokens: 120, OutputTokens: 30, TotalTokens: 150, CacheReadTokens: 12}, EstCostUSD: 0.0042})
+	artifacts, err := store.ListArtifacts(conversation.ID, localActorID)
+	if err != nil || len(artifacts) != 1 {
+		t.Fatalf("artifacts=%+v err=%v", artifacts, err)
+	}
+	if artifacts[0].Kind != "usage" || !strings.Contains(artifacts[0].Summary, "120 input") || !strings.Contains(artifacts[0].Summary, "$0.0042") || !strings.Contains(artifacts[0].Route, "/costs?session=session-kimi") {
+		t.Fatalf("unexpected usage artifact: %+v", artifacts[0])
+	}
+}

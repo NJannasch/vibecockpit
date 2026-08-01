@@ -694,7 +694,13 @@
 
   function openTurnSession(turn) {
     if (!turn?.sessionId) return;
-    openContextRef({ route: `/sessions?session=${encodeURIComponent(turn.sessionId)}` });
+    openContextRef({ route: `/sessions?q=${encodeURIComponent(turn.sessionId)}` });
+  }
+
+  function openTurnTerminal(turn) {
+    if (!turn?.sessionId) return;
+    const provider = turn.provider || turn.tool || "";
+    openContextRef({ route: `/terminal?session=${encodeURIComponent(turn.sessionId)}${provider ? `&provider=${encodeURIComponent(provider)}` : ""}` });
   }
 
   async function joinConversation(id) {
@@ -1524,7 +1530,7 @@
                       {#if ["failed", "cancelled", "interrupted"].includes(turn.status)}
                         <button class="chat-thread-turn-action" onclick={() => prepareRetry(turn)}>Retry</button>
                       {/if}
-                      {#if turn.sessionId}<button class="chat-thread-turn-action" onclick={() => openTurnSession(turn)} title="Open correlated provider session">Session</button>{/if}
+                      {#if turn.sessionId}<button class="chat-thread-turn-action" onclick={() => openTurnSession(turn)} title="Open correlated provider session">Session</button><button class="chat-thread-turn-action" onclick={() => openTurnTerminal(turn)} title="Resume this session in a web terminal">Terminal</button>{/if}
                       <button class="chat-thread-turn-action" onclick={openAgentMonitor} title="Open Agent Monitor">Monitor</button>
                     </div>
                   {/each}
