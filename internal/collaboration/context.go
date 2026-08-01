@@ -25,6 +25,19 @@ type ContextManifestItem struct {
 	Reason     string `json:"reason,omitempty"`
 }
 
+type ContextBacklink struct {
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	EntityID       string `json:"entityId"`
+	Label          string `json:"label"`
+	ConversationID string `json:"conversationId"`
+	ThreadID       string `json:"threadId,omitempty"`
+	MessageID      string `json:"messageId"`
+	TurnID         string `json:"turnId,omitempty"`
+	Route          string `json:"route,omitempty"`
+	CreatedAt      string `json:"createdAt"`
+}
+
 type ContextManifest struct {
 	ID             string                `json:"id"`
 	ConversationID string                `json:"conversationId"`
@@ -199,12 +212,21 @@ func (s *Store) CreateContextManifest(manifest ContextManifest) (ContextManifest
 		return manifest, Event{}, err
 	}
 	defer tx.Rollback()
-	var actorID string
-	if err := tx.QueryRow(`SELECT actor_id FROM messages WHERE id = ? AND conversation_id = ?`, manifest.MessageID, manifest.ConversationID).Scan(&actorID); err != nil {
+	var actorID, threadID string
+	if err := tx.QueryRow(`SELECT actor_id, thread_id FROM messages WHERE id = ? AND conversation_id = ?`, manifest.MessageID, manifest.ConversationID).Scan(&actorID, &threadID); err != nil {
 		return manifest, Event{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO context_manifests(id, conversation_id, message_id, turn_id, created_at, budget_bytes, truncated_count, items_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, manifest.ID, manifest.ConversationID, manifest.MessageID, manifest.TurnID, manifest.CreatedAt, manifest.BudgetBytes, manifest.TruncatedCount, string(items)); err != nil {
 		return manifest, Event{}, err
+	}
+	for _, item := range manifest.Items {
+		if item.EntityID == "" || item.Kind == "message" || item.Kind == "scope" || !item.Authorized {
+			continue
+		}
+		backlink := ContextBacklink{ID: newID("backlink"), Kind: item.Kind, EntityID: item.EntityID, Label: item.Label, ConversationID: manifest.ConversationID, ThreadID: threadID, MessageID: manifest.MessageID, TurnID: manifest.TurnID, Route: item.Route, CreatedAt: manifest.CreatedAt}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO context_backlinks(id, kind, entity_id, label, conversation_id, thread_id, message_id, turn_id, route, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, backlink.ID, backlink.Kind, backlink.EntityID, backlink.Label, backlink.ConversationID, backlink.ThreadID, backlink.MessageID, backlink.TurnID, backlink.Route, backlink.CreatedAt); err != nil {
+			return manifest, Event{}, err
+		}
 	}
 	event, err := appendEventTx(tx, "context.manifest.created", manifest.ConversationID, "", actorID, manifest)
 	if err != nil {
@@ -246,6 +268,29 @@ func (s *Store) GetContextManifest(id, actorID string) (ContextManifest, error) 
 		return ContextManifest{}, err
 	}
 	return manifest, nil
+}
+
+func (s *Store) ListContextBacklinks(kind, entityID, actorID string, limit int) ([]ContextBacklink, error) {
+	if strings.TrimSpace(kind) == "" || strings.TrimSpace(entityID) == "" {
+		return nil, errors.New("backlink kind and entity id are required")
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.db.Query(`SELECT b.id, b.kind, b.entity_id, b.label, b.conversation_id, b.thread_id, b.message_id, b.turn_id, b.route, b.created_at FROM context_backlinks b JOIN memberships m ON m.conversation_id = b.conversation_id AND m.actor_id = ? WHERE b.kind = ? AND b.entity_id = ? ORDER BY b.created_at DESC, b.id DESC LIMIT ?`, actorID, strings.ToLower(strings.TrimSpace(kind)), strings.TrimSpace(entityID), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ContextBacklink, 0)
+	for rows.Next() {
+		var backlink ContextBacklink
+		if err := rows.Scan(&backlink.ID, &backlink.Kind, &backlink.EntityID, &backlink.Label, &backlink.ConversationID, &backlink.ThreadID, &backlink.MessageID, &backlink.TurnID, &backlink.Route, &backlink.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, backlink)
+	}
+	return result, rows.Err()
 }
 
 func scanContextManifest(scanner interface{ Scan(...any) error }) (ContextManifest, error) {

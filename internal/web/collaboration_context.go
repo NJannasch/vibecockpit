@@ -369,6 +369,25 @@ func (s *server) resolveCollaborationContext(refs []collaboration.ContextRef) []
 	return resolved
 }
 
+func (s *server) handleCollaborationBacklinks(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	entityID := strings.TrimSpace(r.URL.Query().Get("id"))
+	backlinks, err := s.collab.ListContextBacklinks(kind, entityID, localActorID, queryLimit(r, 50))
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "no rows") {
+			status = http.StatusNotFound
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"backlinks": backlinks, "kind": kind, "id": entityID})
+}
+
 func (s *server) contextInventory() *inventory.Inventory {
 	if s.inventoryCache != nil && (s.inventoryCachedAt.IsZero() || time.Since(s.inventoryCachedAt) < s.inventoryTTL) {
 		return s.inventoryCache

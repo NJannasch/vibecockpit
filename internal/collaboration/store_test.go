@@ -255,6 +255,10 @@ func TestStoreContextManifestRedactsAndPersists(t *testing.T) {
 	if err != nil || len(list) != 1 || len(list[0].Items) != 3 {
 		t.Fatalf("manifests=%+v err=%v", list, err)
 	}
+	backlinks, err := s.ListContextBacklinks("inventory", "tools", "local-user", 10)
+	if err != nil || len(backlinks) != 1 || backlinks[0].MessageID != m.ID || backlinks[0].TurnID != "turn-1" {
+		t.Fatalf("backlinks=%+v err=%v", backlinks, err)
+	}
 }
 
 func TestContextManifestPreservesResolutionStatus(t *testing.T) {

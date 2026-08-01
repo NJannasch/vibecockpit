@@ -288,6 +288,8 @@ func (s *Store) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_turns_state ON agent_turns(status, conversation_id, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_threads_conversation ON threads(conversation_id, updated_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_context_manifests_conversation ON context_manifests(conversation_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS context_backlinks (id TEXT PRIMARY KEY, kind TEXT NOT NULL, entity_id TEXT NOT NULL, label TEXT NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, turn_id TEXT NOT NULL, route TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(kind, entity_id, conversation_id, message_id, turn_id))`,
+		`CREATE INDEX IF NOT EXISTS idx_context_backlinks_entity ON context_backlinks(kind, entity_id, created_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_events_conversation ON events(conversation_id, sequence)`,
 		`CREATE TABLE IF NOT EXISTS drafts (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', context_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE TABLE IF NOT EXISTS read_state (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), last_sequence INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,

@@ -29,6 +29,7 @@
   let contextQuery = $state("");
   let pendingContext = $state(null);
   let contextCandidates = $state([]);
+  let threadBacklinks = $state([]);
   let attachedContext = $state([]);
   let replyTo = $state(null);
   let activeThreadID = $state("");
@@ -179,15 +180,54 @@
     return message.id === threadRootID(message.threadId);
   }
 
+  async function loadThreadBacklinks(threadID) {
+    if (!durableMode || !activeChat || !threadID) {
+      threadBacklinks = [];
+      return;
+    }
+    const root = activeChat.messages?.find(message => message.id === threadRootID(threadID));
+    const refs = (root?.context || []).filter(ref => ref.kind && (ref.entityId || ref.id));
+    if (!refs.length) {
+      threadBacklinks = [];
+      return;
+    }
+    const responses = await Promise.all(refs.map(async ref => {
+      const entityID = ref.entityId || ref.id;
+      try {
+        const data = await requestJSON("/api/collaboration/backlinks?kind=" + encodeURIComponent(ref.kind) + "&id=" + encodeURIComponent(entityID) + "&limit=12", {}, "Backlinks are unavailable");
+        return data.backlinks || [];
+      } catch {
+        return [];
+      }
+    }));
+    const seen = new Set();
+    threadBacklinks = responses.flat().filter(backlink => {
+      if (seen.has(backlink.id)) return false;
+      seen.add(backlink.id);
+      return true;
+    }).slice(0, 24);
+  }
+
+  async function openBacklink(backlink) {
+    if (!backlink?.conversationId) return;
+    if (activeChat?.id !== backlink.conversationId) {
+      await selectChat(backlink.conversationId);
+    }
+    activeThreadID = backlink.threadId || backlink.messageId || "";
+    await loadThreadBacklinks(activeThreadID);
+  }
+
   function openThread(message) {
     const threadID = threadIDFor(message);
     if (!threadID) return;
     activeThreadID = threadID;
+    void loadThreadBacklinks(threadID);
   }
 
   function setReplyTo(message) {
     replyTo = message;
     activeThreadID = threadIDFor(message);
+    void loadThreadBacklinks(activeThreadID);
     setTimeout(() => document.querySelector(".chat-input")?.focus(), 0);
   }
 
@@ -318,7 +358,10 @@
     await selectChat(result.conversationId);
     const target = activeChat?.messages?.find(message => message.id === result.id);
     if (target) openThread(target);
-    else activeThreadID = result.threadId || result.id || "";
+    else {
+      activeThreadID = result.threadId || result.id || "";
+      void loadThreadBacklinks(activeThreadID);
+    }
     chatSearchQuery = "";
     chatSearchResults = [];
   }
@@ -336,6 +379,7 @@
     memberPickerOpen = false;
     memberError = "";
     activeThreadID = "";
+    threadBacklinks = [];
     approvalReason = "";
     mentionQuery = null;
     requestedCapabilities = [];
@@ -702,7 +746,10 @@
       if (durableMode) {
         activeChat = await fetchChat(activeChat.id);
         await clearDurableDraft(activeChat.id);
-        if (shouldOpenAgentThread && result.message?.id) activeThreadID = result.message.id;
+        if (shouldOpenAgentThread && result.message?.id) {
+          activeThreadID = result.message.id;
+          void loadThreadBacklinks(activeThreadID);
+        }
       } else {
         const queued = result.message || result;
         activeChat.messages = activeChat.messages.map((m, index) => index === activeChat.messages.length - 1 ? queued : m);
@@ -1243,6 +1290,20 @@
               </div>
             {/each}
           {/if}
+            {#if threadBacklinks.length}
+              <details class="chat-thread-backlinks" open>
+                <summary>Related work · {threadBacklinks.length}</summary>
+                <div class="chat-thread-backlink-list">
+                  {#each threadBacklinks as backlink (backlink.id)}
+                    <button class="chat-thread-backlink" onclick={() => openBacklink(backlink)}>
+                      <span class="chat-context-kind">{backlink.kind}</span>
+                      <span><strong>{backlink.label}</strong><small>{backlink.conversationId === activeChat.id ? "This conversation" : backlink.conversationId}</small></span>
+                      <span aria-hidden="true">↗</span>
+                    </button>
+                  {/each}
+                </div>
+              </details>
+            {/if}
           <div class="chat-thread-replies">
             {#if threadReplies().length === 0}
               <div class="chat-thread-empty">No replies yet. Send a message below to start this thread.</div>
@@ -1564,6 +1625,14 @@
   .chat-thread-activity { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; margin: .35rem .7rem; padding: .45rem .55rem; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: .68rem; }
   .chat-thread-activity-detail { color: var(--text-muted); }
   .chat-thread-approval { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .35rem .7rem; padding: .5rem; border: 1px solid var(--border); background: var(--surface); font-size: .68rem; }
+  .chat-thread-backlinks { margin: .35rem .7rem .55rem; border: 1px solid var(--border); background: var(--bg); }
+  .chat-thread-backlinks summary { padding: .42rem .5rem; color: var(--text-muted); cursor: pointer; font-size: .68rem; font-weight: 700; }
+  .chat-thread-backlink-list { display: flex; flex-direction: column; gap: .2rem; padding: 0 .35rem .35rem; }
+  .chat-thread-backlink { display: flex; align-items: center; gap: .35rem; width: 100%; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); cursor: pointer; font: inherit; padding: .3rem .35rem; text-align: left; }
+  .chat-thread-backlink:hover { border-color: var(--primary); background: var(--surface); }
+  .chat-thread-backlink > span:nth-child(2) { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
+  .chat-thread-backlink strong { overflow: hidden; font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-thread-backlink small { color: var(--text-muted); font-size: .6rem; }
   .chat-thread-replies { flex: 1; min-height: 0; overflow-y: auto; padding: .2rem .7rem .8rem; }
   .chat-thread-message { padding: .65rem 0; border-bottom: 1px solid var(--border); }
   .chat-thread-author { display: flex; align-items: baseline; gap: .35rem; color: var(--text); font-size: .68rem; font-weight: 650; }
