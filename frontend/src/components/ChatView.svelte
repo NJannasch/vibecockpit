@@ -195,6 +195,12 @@
     const key = contextKey(ref);
     attachedContext = attachedContext.filter(existing => contextKey(existing) !== key);
   }
+  function openContextRef(ref) {
+    const route = String(ref?.route || "");
+    if (!route.startsWith("/") || route.startsWith("//")) return;
+    history.pushState({}, "", route);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }
 
   async function searchContext() {
     const query = contextQuery.trim();
@@ -995,7 +1001,10 @@
             {/if}
             {#if msg.context?.length}
               <div class="chat-msg-context">
-                {#each msg.context as ref (contextKey(ref))}<span>{ref.kind} · {ref.label}</span>{/each}
+                {#each msg.context as ref (contextKey(ref))}
+                  {#if ref.route}<button class="chat-msg-context-ref" onclick={() => openContextRef(ref)} title="Open attached context">{ref.kind} · {ref.label} ↗</button>
+                  {:else}<span>{ref.kind} · {ref.label}</span>{/if}
+                {/each}
               </div>
             {/if}
             {#if msg.receivedContext?.length}
@@ -1114,9 +1123,10 @@
         {#if attachedContext.length > 0}
           <div class="chat-context-chips" aria-label="Attached context">
             {#each attachedContext as ref (contextKey(ref))}
-              <button class="chat-context-chip" onclick={() => removeContext(ref)} title="Remove context">
-                <span>{ref.kind}</span> {ref.label} <b aria-hidden="true">×</b>
-              </button>
+              <span class="chat-context-chip-wrap">
+                <button class="chat-context-chip" onclick={() => removeContext(ref)} title="Remove context"><span>{ref.kind}</span> {ref.label} <b aria-hidden="true">×</b></button>
+                {#if ref.route}<button class="chat-context-chip-open" onclick={() => openContextRef(ref)} title="Open context source" aria-label={`Open ${ref.label}`}>↗</button>{/if}
+              </span>
             {/each}
           </div>
         {/if}
@@ -1304,6 +1314,9 @@
     50% { opacity: .35; transform: scale(.85); }
   }
   .chat-msg-context { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .45rem; }
+  .chat-msg-context-ref { border: 1px solid var(--border); border-radius: 999px; padding: .16rem .38rem; background: var(--bg); color: var(--text-muted); cursor: pointer; font: inherit; font-size: .65rem; }
+  .chat-msg-context-ref:hover { border-color: var(--primary); color: var(--text); }
+  .chat-context-chip-wrap { display: inline-flex; align-items: stretch; }
   .chat-msg-context span, .chat-context-chip {
     border: 1px solid var(--border); border-radius: 999px; padding: .16rem .38rem;
     background: var(--bg); color: var(--text-muted); font-size: .65rem;
