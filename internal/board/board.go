@@ -69,35 +69,38 @@ type TaskDefaults struct {
 }
 
 type Task struct {
-	ID          string   `yaml:"id" json:"id"`
-	Title       string   `yaml:"title" json:"title"`
-	Status      string   `yaml:"status" json:"status"`
-	Priority    string   `yaml:"priority,omitempty" json:"priority,omitempty"`
-	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
-	Acceptance  []string `yaml:"acceptance,omitempty" json:"acceptance,omitempty"`
-	Tool        string   `yaml:"tool,omitempty" json:"tool,omitempty"`
-	Model       string   `yaml:"model,omitempty" json:"model,omitempty"`
-	ClaimedBy   string   `yaml:"claimed_by,omitempty" json:"claimedBy,omitempty"`
-	Sessions    []string `yaml:"sessions,omitempty" json:"sessions,omitempty"`
-	Started     string   `yaml:"started,omitempty" json:"started,omitempty"`
-	Completed   string   `yaml:"completed,omitempty" json:"completed,omitempty"`
-	Cost        float64  `yaml:"cost,omitempty" json:"cost,omitempty"`
-	CostAtStart float64  `yaml:"cost_at_start,omitempty" json:"costAtStart,omitempty"`
-	CostAtEnd   float64  `yaml:"cost_at_end,omitempty" json:"costAtEnd,omitempty"`
-	Summary     string   `yaml:"summary,omitempty" json:"summary,omitempty"`
+	ID          string         `yaml:"id" json:"id"`
+	Title       string         `yaml:"title" json:"title"`
+	Status      string         `yaml:"status" json:"status"`
+	Priority    string         `yaml:"priority,omitempty" json:"priority,omitempty"`
+	Description string         `yaml:"description,omitempty" json:"description,omitempty"`
+	Acceptance  []string       `yaml:"acceptance,omitempty" json:"acceptance,omitempty"`
+	Tool        string         `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Model       string         `yaml:"model,omitempty" json:"model,omitempty"`
+	ClaimedBy   string         `yaml:"claimed_by,omitempty" json:"claimedBy,omitempty"`
+	Sessions    []string       `yaml:"sessions,omitempty" json:"sessions,omitempty"`
+	Started     string         `yaml:"started,omitempty" json:"started,omitempty"`
+	Completed   string         `yaml:"completed,omitempty" json:"completed,omitempty"`
+	Cost        float64        `yaml:"cost,omitempty" json:"cost,omitempty"`
+	CostAtStart float64        `yaml:"cost_at_start,omitempty" json:"costAtStart,omitempty"`
+	CostAtEnd   float64        `yaml:"cost_at_end,omitempty" json:"costAtEnd,omitempty"`
+	Summary     string         `yaml:"summary,omitempty" json:"summary,omitempty"`
 	CreatedBy   string         `yaml:"created_by,omitempty" json:"createdBy,omitempty"`
 	CreatedAt   string         `yaml:"created_at,omitempty" json:"createdAt,omitempty"`
 	UpdatedAt   string         `yaml:"updated_at,omitempty" json:"updatedAt,omitempty"`
 	History     []HistoryEntry `yaml:"history,omitempty" json:"history,omitempty"`
 
-	MaxIterations int      `yaml:"max_iterations,omitempty" json:"maxIterations,omitempty"`
-	Iterations    int      `yaml:"iterations,omitempty" json:"iterations,omitempty"`
+	MaxIterations int `yaml:"max_iterations,omitempty" json:"maxIterations,omitempty"`
+	Iterations    int `yaml:"iterations,omitempty" json:"iterations,omitempty"`
 
 	// External sync (e.g. GitHub issue/PR this task mirrors) and role
 	// preset used when dispatched by the harness.
-	ExternalRef string `yaml:"external_ref,omitempty" json:"externalRef,omitempty"`
-	ExternalURL string `yaml:"external_url,omitempty" json:"externalUrl,omitempty"`
-	Role        string `yaml:"role,omitempty" json:"role,omitempty"`
+	ExternalRef        string `yaml:"external_ref,omitempty" json:"externalRef,omitempty"`
+	ExternalURL        string `yaml:"external_url,omitempty" json:"externalUrl,omitempty"`
+	Role               string `yaml:"role,omitempty" json:"role,omitempty"`
+	ChatConversationID string `yaml:"chat_conversation_id,omitempty" json:"chatConversationId,omitempty"`
+	ChatMessageID      string `yaml:"chat_message_id,omitempty" json:"chatMessageId,omitempty"`
+	ChatThreadID       string `yaml:"chat_thread_id,omitempty" json:"chatThreadId,omitempty"`
 
 	// Future fields — parsed but not acted on yet
 	Instructions []any    `yaml:"instructions,omitempty" json:"instructions,omitempty"`

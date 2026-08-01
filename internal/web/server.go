@@ -63,6 +63,8 @@ type server struct {
 	scheduler          *scheduler.Scheduler
 	schedulerThreadsMu sync.Mutex
 	schedulerThreads   map[string]string
+	previousBoardMove  func(b *board.Board, t *board.Task, from, to string)
+	boardHookInstalled bool
 	chatMgr            *chat.Manager
 	collab             *collaboration.Store
 	collabHub          *collaborationHub
@@ -117,6 +119,10 @@ func (s *server) Close() error {
 			if err := s.memIndex.Close(); err != nil && firstErr == nil {
 				firstErr = err
 			}
+		}
+		if s.boardHookInstalled {
+			board.OnMove = s.previousBoardMove
+			s.boardHookInstalled = false
 		}
 		if s.collabHub != nil {
 			s.collabHub.close()
@@ -273,7 +279,17 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 	sched.Start()
 	s.ghSync.Start()
 	s.dispatcher.Start()
+	originalBoardMove := board.OnMove
 	harness.RegisterHooks(s.cfg)
+	harnessMove := board.OnMove
+	s.previousBoardMove = originalBoardMove
+	s.boardHookInstalled = true
+	board.OnMove = func(b *board.Board, t *board.Task, from, to string) {
+		if harnessMove != nil {
+			harnessMove(b, t, from, to)
+		}
+		s.handleBoardTaskMove(b, t, from, to)
+	}
 	if err := harness.EnsureRoleFiles(); err != nil {
 		fmt.Fprintf(os.Stderr, "harness: could not write role prompt files: %v\n", err)
 	}

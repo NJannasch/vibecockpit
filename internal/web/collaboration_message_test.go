@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"vibecockpit/internal/board"
 	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/config"
 	"vibecockpit/internal/runner"
@@ -292,5 +293,32 @@ func TestSchedulerRunProjectsIntoChatThread(t *testing.T) {
 	artifacts, err := s.collab.ListArtifacts(conversation.ID, localActorID)
 	if err != nil || len(artifacts) != 1 || artifacts[0].Kind != "scheduler_run" || artifacts[0].EntityID != "job-daily-report-1" {
 		t.Fatalf("missing scheduler artifact: %+v err=%v", artifacts, err)
+	}
+}
+
+func TestPlannerStatusProjectsIntoChatThread(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Planner work"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Implement the release checklist"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &board.Task{ID: "release", Title: "Release checklist", ChatConversationID: conversation.ID, ChatMessageID: root.ID, ChatThreadID: root.ID}
+	s.handleBoardTaskMove(&board.Board{Name: "release-board"}, task, "backlog", "in-progress")
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 2 || messages[1].ThreadID != root.ID || !strings.Contains(messages[1].Content, "backlog → in-progress") {
+		t.Fatalf("unexpected planner thread messages: %+v", messages)
+	}
+	artifacts, err := s.collab.ListArtifacts(conversation.ID, localActorID)
+	if err != nil || len(artifacts) != 1 || artifacts[0].Kind != "board_task_status" {
+		t.Fatalf("missing planner status artifact: %+v err=%v", artifacts, err)
 	}
 }

@@ -256,10 +256,17 @@ func (s *server) handleCreateCollaborationTask(w http.ResponseWriter, r *http.Re
 			description += line
 		}
 	}
+	threadID := message.ThreadID
+	if threadID == "" {
+		threadID = messageID
+	}
 	b.AddTask(title, req.Priority, description)
 	task := &b.Tasks[len(b.Tasks)-1]
 	task.Tool, task.Model, task.Role, task.Acceptance = req.Tool, req.Model, req.Role, req.Acceptance
 	task.CreatedBy = "chat"
+	task.ChatConversationID = conversationID
+	task.ChatMessageID = messageID
+	task.ChatThreadID = threadID
 	if req.Template != "" {
 		tmpl, templateErr := s.templateByName(req.Template)
 		if templateErr != nil {
@@ -273,10 +280,6 @@ func (s *server) handleCreateCollaborationTask(w http.ResponseWriter, r *http.Re
 		return
 	}
 	route := "/planner/" + url.PathEscape(b.Name) + "?task=" + url.QueryEscape(task.ID)
-	threadID := message.ThreadID
-	if threadID == "" {
-		threadID = messageID
-	}
 	artifact, artifactEvent, artifactErr := s.collab.CreateArtifact(collaboration.Artifact{
 		ConversationID: conversationID, MessageID: messageID, ThreadID: threadID,
 		Kind: "board_task", Title: task.Title, EntityID: b.Name + ":" + task.ID, Route: route,
@@ -981,6 +984,60 @@ func (s *server) handleSchedulerRunEvent(event scheduler.RunEvent) {
 		ConversationID: conversation.ID, ThreadID: rootID, MessageID: message.ID, Kind: "scheduler_run",
 		Title: "Scheduled run", EntityID: event.TaskID, Route: "/scheduler?job=" + url.QueryEscape(event.Job.ID),
 		Summary: event.Job.Name + " · " + status,
+	}, localActorID)
+}
+
+func (s *server) handleBoardTaskMove(b *board.Board, task *board.Task, from, to string) {
+	if s.collab == nil || b == nil || task == nil || from == to || strings.TrimSpace(task.ChatConversationID) == "" {
+		return
+	}
+	conversation, members, err := s.collab.GetConversation(task.ChatConversationID, localActorID)
+	if err != nil {
+		return
+	}
+	actorID := "planner-" + b.Name
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: actorID, Kind: "system", Name: "Planner · " + b.Name}); err != nil {
+		return
+	}
+	found := false
+	for _, member := range members {
+		if member.ActorID == actorID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		_, _, _ = s.collab.AddMember(conversation.ID, localActorID, actorID, "bot")
+	}
+	rootID := task.ChatThreadID
+	if rootID == "" {
+		rootID = task.ChatMessageID
+	}
+	if rootID == "" {
+		return
+	}
+	status := "sent"
+	if to == "done" {
+		status = "completed"
+	} else if to == "review" || to == "failed" {
+		status = "needs_review"
+	}
+	content := "Planner task updated · " + sanitize.Text(task.Title) + "\n\nStatus: " + from + " → " + to
+	if task.Summary != "" {
+		content += "\nSummary: " + sanitize.Text(task.Summary)
+	}
+	message, _, err := s.collab.AddMessage(collaboration.Message{
+		ConversationID: conversation.ID, ThreadID: rootID, ReplyToID: rootID, ActorID: actorID, ActorKind: "system",
+		Content: content, Status: status, ExternalSource: "planner", ExternalMessageID: b.Name + ":" + task.ID + ":" + to,
+		Context: []collaboration.ContextRef{{Kind: "board_task", EntityID: b.Name + ":" + task.ID, Label: "Planner task · " + task.Title, Route: "/planner/" + url.PathEscape(b.Name) + "?task=" + url.QueryEscape(task.ID), Source: "planner", Resolved: true, Authorized: true}},
+	})
+	if err != nil {
+		return
+	}
+	_, _, _ = s.collab.CreateArtifact(collaboration.Artifact{
+		ConversationID: conversation.ID, ThreadID: rootID, MessageID: message.ID, Kind: "board_task_status",
+		Title: "Planner task status", EntityID: b.Name + ":" + task.ID + ":" + to, Route: "/planner/" + url.PathEscape(b.Name) + "?task=" + url.QueryEscape(task.ID),
+		Summary: from + " → " + to,
 	}, localActorID)
 }
 

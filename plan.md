@@ -276,3 +276,5 @@ Recommended first slice is complete on `feat/harness`: channels and threads, typ
 The next structured-work slice is also shipped: a thread Task action creates a Planner task from the root message and typed context, then persists a board-task artifact for navigation back to Planner.
 
 Scheduled jobs now have the same durable bridge: a job can target a Chat conversation, post its prompt as a root message, and post its redacted result as a threaded reply with a Scheduler artifact backlink.
+
+Chat-created Planner tasks now retain structured conversation origin fields. Board status transitions are projected into the source thread as Planner status replies and artifacts; richer acceptance, diff, merge, and GitHub outcome projection remains next.
