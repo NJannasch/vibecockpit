@@ -33,6 +33,22 @@ type Delivery struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// WebhookEvent is a structured external outcome emitted after a GitHub
+// payload has been applied to a board task.
+type WebhookEvent struct {
+	Event       string `json:"event"`
+	Action      string `json:"action,omitempty"`
+	BoardName   string `json:"boardName"`
+	TaskID      string `json:"taskId"`
+	TaskTitle   string `json:"taskTitle,omitempty"`
+	ExternalRef string `json:"externalRef,omitempty"`
+	ExternalURL string `json:"externalUrl,omitempty"`
+	Detail      string `json:"detail,omitempty"`
+	Status      int    `json:"status"`
+}
+
+type WebhookObserver func(WebhookEvent)
+
 // WebhookReceiver accepts inbound webhooks declared in config
 // (webhooks:), verifies their HMAC signature, and routes events onto
 // the configured board.
@@ -41,10 +57,29 @@ type WebhookReceiver struct {
 
 	mu         sync.Mutex
 	deliveries []Delivery // ring buffer, oldest first
+	observer   WebhookObserver
 }
 
 func NewWebhookReceiver(cfg *config.Config) *WebhookReceiver {
 	return &WebhookReceiver{cfg: cfg}
+}
+
+// SetEventObserver installs a synchronous observer for successfully applied
+// external events. The receiver remains responsible for parsing and storage;
+// observers only receive the normalized task outcome.
+func (w *WebhookReceiver) SetEventObserver(observer WebhookObserver) {
+	w.mu.Lock()
+	w.observer = observer
+	w.mu.Unlock()
+}
+
+func (w *WebhookReceiver) notify(event WebhookEvent) {
+	w.mu.Lock()
+	observer := w.observer
+	w.mu.Unlock()
+	if observer != nil {
+		observer(event)
+	}
 }
 
 // Deliveries returns the most recent deliveries, newest first.
@@ -194,8 +229,8 @@ type ghIssueCommentEvent struct {
 // arrives in the same shape issues do, so both route through one
 // mention handler.
 type ghPRReviewCommentEvent struct {
-	Action string       `json:"action"`
-	PR     ghEventIssue `json:"pull_request"`
+	Action  string       `json:"action"`
+	PR      ghEventIssue `json:"pull_request"`
 	Comment struct {
 		Body string `json:"body"`
 		URL  string `json:"html_url"`
@@ -222,7 +257,7 @@ func (w *WebhookReceiver) handleGitHub(wc *config.WebhookConfig, event string, b
 		if err := json.Unmarshal(body, &ev); err != nil {
 			return http.StatusBadRequest, "invalid issues payload"
 		}
-		return w.upsertEvent(wc.Board, ev.Repo.FullName, ev.Issue.Number,
+		return w.upsertEvent(wc.Board, event, ev.Action, ev.Repo.FullName, ev.Issue.Number,
 			ev.Issue.Title, ev.Issue.URL, ev.Issue.Body, ev.Action == "closed")
 	case "pull_request":
 		var ev ghPREvent
@@ -230,7 +265,7 @@ func (w *WebhookReceiver) handleGitHub(wc *config.WebhookConfig, event string, b
 			return http.StatusBadRequest, "invalid pull_request payload"
 		}
 		closed := ev.Action == "closed"
-		return w.upsertEvent(wc.Board, ev.Repo.FullName, ev.PR.Number,
+		return w.upsertEvent(wc.Board, event, ev.Action, ev.Repo.FullName, ev.PR.Number,
 			ev.PR.Title, ev.PR.URL, "", closed)
 	case "check_suite":
 		var ev ghCheckSuiteEvent
@@ -240,7 +275,7 @@ func (w *WebhookReceiver) handleGitHub(wc *config.WebhookConfig, event string, b
 		if ev.Action != "completed" || ev.Suite.Conclusion != "failure" {
 			return http.StatusOK, "ignored (not a failure)"
 		}
-		return w.createFixerTask(wc.Board, &ev)
+		return w.createFixerTask(wc.Board, event, &ev)
 	case "issue_comment":
 		var ev ghIssueCommentEvent
 		if err := json.Unmarshal(body, &ev); err != nil {
@@ -249,7 +284,7 @@ func (w *WebhookReceiver) handleGitHub(wc *config.WebhookConfig, event string, b
 		if ev.Action != "created" || !strings.Contains(ev.Comment.Body, "@vibecockpit") {
 			return http.StatusOK, "ignored (no mention)"
 		}
-		return w.handleMention(wc.Board, ev.Repo.FullName, ev.Issue, ev.Comment.Body, ev.Comment.URL)
+		return w.handleMention(wc.Board, event, ev.Repo.FullName, ev.Issue, ev.Comment.Body, ev.Comment.URL)
 	case "pull_request_review_comment":
 		var ev ghPRReviewCommentEvent
 		if err := json.Unmarshal(body, &ev); err != nil {
@@ -258,7 +293,7 @@ func (w *WebhookReceiver) handleGitHub(wc *config.WebhookConfig, event string, b
 		if ev.Action != "created" || !strings.Contains(ev.Comment.Body, "@vibecockpit") {
 			return http.StatusOK, "ignored (no mention)"
 		}
-		return w.handleMention(wc.Board, ev.Repo.FullName, ev.PR, ev.Comment.Body, ev.Comment.URL)
+		return w.handleMention(wc.Board, event, ev.Repo.FullName, ev.PR, ev.Comment.Body, ev.Comment.URL)
 	case "ping":
 		return http.StatusOK, "pong"
 	default:
@@ -268,7 +303,7 @@ func (w *WebhookReceiver) handleGitHub(wc *config.WebhookConfig, event string, b
 
 // upsertEvent mirrors an issues/pull_request event into the board and
 // fires the rule engine for task creation/updates.
-func (w *WebhookReceiver) upsertEvent(boardName, repo string, number int,
+func (w *WebhookReceiver) upsertEvent(boardName, event, action, repo string, number int,
 	title, url, bodyText string, closed bool) (int, string) {
 	if repo == "" || number == 0 {
 		return http.StatusBadRequest, "payload missing repo or number"
@@ -291,15 +326,17 @@ func (w *WebhookReceiver) upsertEvent(boardName, repo string, number int,
 	}
 	t, _ := b.FindTaskByExternalRef(ExternalRef(repo, number))
 	FireEvent(w.cfg, "webhook.received", b, t, 0)
+	detail := fmt.Sprintf("updated task for %s#%d", repo, number)
 	if created {
-		return http.StatusOK, fmt.Sprintf("created task for %s#%d", repo, number)
+		detail = fmt.Sprintf("created task for %s#%d", repo, number)
 	}
-	return http.StatusOK, fmt.Sprintf("updated task for %s#%d", repo, number)
+	w.notify(WebhookEvent{Event: event, Action: action, BoardName: boardName, TaskID: t.ID, TaskTitle: t.Title, ExternalRef: t.ExternalRef, ExternalURL: t.ExternalURL, Detail: detail, Status: http.StatusOK})
+	return http.StatusOK, detail
 }
 
 // createFixerTask turns a failing check_suite into a claimed fixer
 // task, deduped per failing commit.
-func (w *WebhookReceiver) createFixerTask(boardName string, ev *ghCheckSuiteEvent) (int, string) {
+func (w *WebhookReceiver) createFixerTask(boardName, event string, ev *ghCheckSuiteEvent) (int, string) {
 	b, err := w.board(boardName)
 	if err != nil {
 		return http.StatusInternalServerError, err.Error()
@@ -330,7 +367,9 @@ func (w *WebhookReceiver) createFixerTask(boardName string, ev *ghCheckSuiteEven
 		return http.StatusInternalServerError, "save board: " + err.Error()
 	}
 	FireEvent(w.cfg, "webhook.received", b, t, 0)
-	return http.StatusOK, "created fixer task " + t.ID
+	detail := "created fixer task " + t.ID
+	w.notify(WebhookEvent{Event: event, Action: ev.Action, BoardName: boardName, TaskID: t.ID, TaskTitle: t.Title, ExternalRef: t.ExternalRef, ExternalURL: t.ExternalURL, Detail: detail, Status: http.StatusOK})
+	return http.StatusOK, detail
 }
 
 // handleMention reacts to "@vibecockpit" in an issue or PR comment:
@@ -339,7 +378,7 @@ func (w *WebhookReceiver) createFixerTask(boardName string, ev *ghCheckSuiteEven
 // after the mention applies that playbook, e.g.:
 //
 //	@vibecockpit /ci-fixer please look at this
-func (w *WebhookReceiver) handleMention(boardName, repo string, item ghEventIssue,
+func (w *WebhookReceiver) handleMention(boardName, event, repo string, item ghEventIssue,
 	commentBody, commentURL string) (int, string) {
 	b, err := w.board(boardName)
 	if err != nil {
@@ -379,7 +418,9 @@ func (w *WebhookReceiver) handleMention(boardName, repo string, item ghEventIssu
 	}
 	t, _ := b.FindTaskByExternalRef(ref)
 	FireEvent(w.cfg, "webhook.received", b, t, 0)
-	return http.StatusOK, "handled mention"
+	detail := "handled mention"
+	w.notify(WebhookEvent{Event: event, Action: "created", BoardName: boardName, TaskID: t.ID, TaskTitle: t.Title, ExternalRef: t.ExternalRef, ExternalURL: t.ExternalURL, Detail: detail, Status: http.StatusOK})
+	return http.StatusOK, detail
 }
 
 // mentionPlaybook extracts an optional "/playbook" token directly

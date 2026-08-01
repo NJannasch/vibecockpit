@@ -279,4 +279,4 @@ The next structured-work slice is also shipped: a thread Task action creates a P
 
 Scheduled jobs now have the same durable bridge: a job can target a Chat conversation, post its prompt as a root message, and post its redacted result as a threaded reply with a Scheduler artifact backlink.
 
-Chat-created Planner tasks now retain structured conversation origin fields. Board status transitions are projected into the source thread as Planner status replies and artifacts; diff and merge actions also emit linked Agent Monitor outcome artifacts. Review and GitHub-specific outcomes remain next; acceptance outcomes are now projected from runner checks into the source thread and artifact.
+Chat-created Planner tasks now retain structured conversation origin fields. Board status transitions are projected into the source thread as Planner status replies and artifacts; diff and merge actions also emit linked Agent Monitor outcome artifacts. Review outcomes remain next; acceptance outcomes are projected from runner checks, and GitHub webhook outcomes now arrive as source-attributed replies and artifacts in the originating thread.

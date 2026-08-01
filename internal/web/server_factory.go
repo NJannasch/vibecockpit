@@ -50,6 +50,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 	}
 	s.scheduler.SetRunObserver(s.handleSchedulerRunEvent)
 	runner.SetRunObserver(s.handleRunnerRunEvent)
+	s.webhooks.SetEventObserver(s.handleGitHubWebhookEvent)
 	s.migrateLegacyChats()
 	if s.collab != nil {
 		s.chatMgr.SetTurnObserver(func(chatID string, message chat.Message, turn chat.Turn) {

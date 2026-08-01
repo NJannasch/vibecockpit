@@ -1073,6 +1073,37 @@ func (s *server) handleBoardTaskMove(b *board.Board, task *board.Task, from, to 
 	}, localActorID)
 }
 
+func (s *server) handleGitHubWebhookEvent(event harness.WebhookEvent) {
+	if strings.TrimSpace(event.TaskID) == "" {
+		return
+	}
+	b, task := s.findBoardTask(event.TaskID)
+	if b == nil || task == nil || strings.TrimSpace(task.ChatConversationID) == "" {
+		return
+	}
+	status := "sent"
+	if event.Status >= 400 {
+		status = "failed"
+	}
+	title := "GitHub " + event.Event
+	if event.Action != "" {
+		title += " · " + event.Action
+	}
+	content := title
+	if detail := strings.TrimSpace(sanitize.Text(event.Detail)); detail != "" {
+		content += " · " + detail
+	}
+	if ref := strings.TrimSpace(sanitize.Text(event.ExternalRef)); ref != "" {
+		content += "\n\nRef: " + ref
+	}
+	if externalURL := strings.TrimSpace(sanitize.Text(event.ExternalURL)); externalURL != "" {
+		content += "\nGitHub: " + externalURL
+	}
+	route := "/planner/" + url.PathEscape(b.Name) + "?task=" + url.QueryEscape(event.TaskID)
+	entityID := event.Event + ":" + event.TaskID + ":" + event.Action
+	s.postPlannerLinkedOutcome(task, b.Name, "github_event", title, entityID, route, content, status)
+}
+
 func (s *server) postPlannerLinkedOutcome(task *board.Task, boardName, kind, title, entityID, route, content, status string) {
 	if s.collab == nil || task == nil || strings.TrimSpace(task.ChatConversationID) == "" {
 		return
@@ -1081,8 +1112,16 @@ func (s *server) postPlannerLinkedOutcome(task *board.Task, boardName, kind, tit
 	if err != nil {
 		return
 	}
-	actorID := "planner-" + boardName
-	if err := s.collab.EnsureActor(collaboration.Actor{ID: actorID, Kind: "system", Name: "Planner · " + boardName}); err != nil {
+	source := "planner"
+	actorPrefix := "planner"
+	actorName := "Planner · "
+	if strings.HasPrefix(kind, "github") {
+		source = "github"
+		actorPrefix = "github"
+		actorName = "GitHub · "
+	}
+	actorID := actorPrefix + "-" + boardName
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: actorID, Kind: "system", Name: actorName + boardName}); err != nil {
 		return
 	}
 	found := false
@@ -1104,8 +1143,8 @@ func (s *server) postPlannerLinkedOutcome(task *board.Task, boardName, kind, tit
 	}
 	message, _, err := s.collab.AddMessage(collaboration.Message{
 		ConversationID: conversation.ID, ThreadID: rootID, ReplyToID: rootID, ActorID: actorID, ActorKind: "system",
-		Content: sanitize.Text(strings.TrimSpace(content)), Status: status, ExternalSource: "planner", ExternalMessageID: entityID,
-		Context: []collaboration.ContextRef{{Kind: kind, EntityID: entityID, Label: title, Route: route, Source: "planner", Resolved: true, Authorized: true}},
+		Content: sanitize.Text(strings.TrimSpace(content)), Status: status, ExternalSource: source, ExternalMessageID: entityID,
+		Context: []collaboration.ContextRef{{Kind: kind, EntityID: entityID, Label: title, Route: route, Source: source, Resolved: true, Authorized: true}},
 	})
 	if err != nil {
 		return

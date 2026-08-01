@@ -15,6 +15,7 @@ import (
 	"vibecockpit/internal/board"
 	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/config"
+	"vibecockpit/internal/harness"
 	"vibecockpit/internal/runner"
 	"vibecockpit/internal/scheduler"
 )
@@ -356,5 +357,47 @@ func TestPlannerAcceptanceProjectsIntoChatThread(t *testing.T) {
 	artifacts, err := s.collab.ListArtifacts(conversation.ID, localActorID)
 	if err != nil || len(artifacts) != 1 || artifacts[0].Kind != "acceptance" || !strings.Contains(artifacts[0].Route, "acceptance-board") {
 		t.Fatalf("missing acceptance artifact: %+v err=%v", artifacts, err)
+	}
+}
+
+func TestGitHubWebhookProjectsIntoChatThread(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "GitHub work"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Investigate the failing check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := board.CreateBoard("github-board", ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.AddTask("Fix CI", "high", "")
+	task := &b.Tasks[len(b.Tasks)-1]
+	task.ID = "github-task"
+	task.ExternalRef = "github-ci:acme/app"
+	task.ExternalURL = "https://github.com/acme/app/actions/runs/42"
+	task.ChatConversationID = conversation.ID
+	task.ChatMessageID = root.ID
+	task.ChatThreadID = root.ID
+	if err := b.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s.handleGitHubWebhookEvent(harness.WebhookEvent{Event: "check_suite", Action: "completed", BoardName: b.Name, TaskID: task.ID, TaskTitle: task.Title, ExternalRef: task.ExternalRef, ExternalURL: task.ExternalURL, Detail: "created fixer task github-task", Status: 200})
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) != 2 {
+		t.Fatalf("unexpected GitHub messages: %+v err=%v", messages, err)
+	}
+	reply := messages[1]
+	if reply.ThreadID != root.ID || reply.ReplyToID != root.ID || reply.ExternalSource != "github" || !strings.Contains(reply.Content, "GitHub check_suite") || !strings.Contains(reply.Content, "created fixer task") {
+		t.Fatalf("unexpected GitHub reply: %+v", reply)
+	}
+	artifacts, err := s.collab.ListArtifacts(conversation.ID, localActorID)
+	if err != nil || len(artifacts) != 1 || artifacts[0].Kind != "github_event" || !strings.Contains(artifacts[0].Route, "github-board") {
+		t.Fatalf("missing GitHub artifact: %+v err=%v", artifacts, err)
 	}
 }

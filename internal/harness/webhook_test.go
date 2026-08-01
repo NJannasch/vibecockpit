@@ -357,3 +357,22 @@ func TestDeliveryRingBuffer(t *testing.T) {
 		t.Errorf("newest delivery = %q", ds[0].Detail)
 	}
 }
+
+func TestWebhookObserverReceivesNormalizedOutcome(t *testing.T) {
+	w, b := setupWebhook(t, "")
+	var got WebhookEvent
+	w.SetEventObserver(func(event WebhookEvent) { got = event })
+	status, detail := postEvent(t, w, "gh", "issues", "", issuesOpenedPayload)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s)", status, detail)
+	}
+	if got.Event != "issues" || got.Action != "opened" || got.BoardName != "test" || got.ExternalRef != "github:o/r#42" || got.TaskID == "" {
+		t.Fatalf("observer event = %+v", got)
+	}
+	if got.ExternalURL != "https://github.com/o/r/issues/42" || got.Status != http.StatusOK {
+		t.Fatalf("observer links/status = %+v", got)
+	}
+	if task, _ := reloadBoard(t, b).FindTaskByExternalRef(got.ExternalRef); task == nil || task.ID != got.TaskID {
+		t.Fatalf("observer task %q not present", got.TaskID)
+	}
+}
