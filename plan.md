@@ -268,7 +268,7 @@ correlation wording.
   channel policy permits it; every action links back to the originating message,
   thread, agent run, trace, and audit record.
 - [x] Project resolved context links into durable artifact cards in the agent reply thread; the cards expose local routes for sessions, terminals, findings, tasks, and runs.
-- [x] Stream redacted provider progress lines and durable turn activity into the thread; completed turns add redacted provider-native tool-call artifacts linked to Behavior traces, and running turns now project redacted tool-call replies into the originating thread; completed turns also attach provider token-count and estimated-cost evidence when available, while resumable execution, diffs, and usage-based billing remain pending. Failed/interrupted turns retain retry and monitor actions.
+- [x] Stream redacted provider progress lines and durable turn activity into the thread; completed turns add redacted provider-native tool-call artifacts linked to Behavior traces, and running turns now project redacted tool-call replies into the originating thread; completed turns also attach provider token-count and estimated-cost evidence plus matching Behavior findings when available, while resumable execution, diffs, and usage-based billing remain pending. Failed/interrupted turns retain retry and monitor actions.
 - [ ] Start with local persistence and existing HTTP/WebSocket contracts. Defer
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.

@@ -1417,7 +1417,7 @@
                 {#each msg.artifacts as artifact (artifact.id)}
                   <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
                     <span class="chat-artifact-kind">{artifact.kind}</span>
-                    <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}</span>
+                    <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
                     <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
                   </button>
                 {/each}
@@ -1509,7 +1509,7 @@
                   {#each root.artifacts as artifact (artifact.id)}
                     <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
                       <span class="chat-artifact-kind">{artifact.kind}</span>
-                      <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}</span>
+                      <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
                       <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
                     </button>
                   {/each}
@@ -1592,7 +1592,7 @@
                       {#each reply.artifacts as artifact (artifact.id)}
                         <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
                           <span class="chat-artifact-kind">{artifact.kind}</span>
-                          <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}</span>
+                          <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}{#if artifact.sensitivity === "sensitive"}<small class="chat-artifact-sensitive">Sensitive evidence</small>{/if}</span>
                           <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
                         </button>
                       {/each}
@@ -1903,6 +1903,7 @@
   .chat-artifact-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
   .chat-artifact-main strong { overflow: hidden; font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
   .chat-artifact-main small { overflow: hidden; color: var(--text-muted); font-size: .62rem; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-artifact-sensitive { color: var(--warning, #f59e0b) !important; font-weight: 650; }
   .chat-artifact-open { color: var(--text-muted); font-size: .75rem; }
   .chat-approval-reason { width: 100%; box-sizing: border-box; margin-bottom: .45rem; padding: .35rem .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: .7rem; }
   .chat-received-context-item small { width: 100%; color: var(--text-muted); white-space: pre-wrap; word-break: break-word; }

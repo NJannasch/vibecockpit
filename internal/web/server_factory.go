@@ -110,6 +110,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn, s.providerEventsForTurn(turn))
 					if session, ok := s.providerSessionForTurn(turn); ok {
 						createUsageArtifact(s.collab, chatID, message, durableTurn, session)
+						s.createBehaviorFindingArtifacts(s.collab, chatID, message, durableTurn, session)
 					}
 				}
 			}
@@ -406,6 +407,33 @@ func createUsageArtifact(store *collaboration.Store, chatID string, reply chat.M
 		Kind: "usage", Title: "Usage evidence", EntityID: session.ID,
 		Route: "/costs?session=" + url.QueryEscape(session.ID), Summary: summary,
 	}, localActorID)
+}
+
+func (s *server) createBehaviorFindingArtifacts(store *collaboration.Store, chatID string, reply chat.Message, turn collaboration.Turn, session provider.Session) {
+	if s == nil || s.behavior == nil || store == nil || session.ID == "" {
+		return
+	}
+	findings, err := s.behavior.Findings(500)
+	if err != nil {
+		return
+	}
+	for _, finding := range findings {
+		if finding.Provider != session.Provider || finding.SessionID != session.ID || finding.ID == "" {
+			continue
+		}
+		sensitivity := "normal"
+		lowerType := strings.ToLower(finding.Type + " " + finding.Title)
+		if strings.Contains(lowerType, "sensitive") || strings.Contains(lowerType, "secret") {
+			sensitivity = "sensitive"
+		}
+		summary := finding.Severity + " · " + sanitize.Text(finding.Detail)
+		_, _, _ = store.CreateArtifact(collaboration.Artifact{
+			ConversationID: chatID, ThreadID: reply.ThreadID, MessageID: reply.ID, TurnID: turn.ID,
+			Kind: "finding", Title: finding.Title, EntityID: finding.ID,
+			Route:       "/behavior/traces/" + url.PathEscape(finding.Provider) + "/" + url.PathEscape(finding.SessionID) + "?finding=" + url.QueryEscape(finding.ID),
+			Sensitivity: sensitivity, Summary: summary,
+		}, localActorID)
+	}
 }
 
 // NewServer constructs the application handler without binding a listener or
