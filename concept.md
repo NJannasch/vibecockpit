@@ -1506,15 +1506,15 @@ usable in the prototype without exposing provider-level configuration by default
 
 ### Phase 1: Durable local collaboration core
 
-- [ ] Add `internal/collaboration` models, SQLite migrations, projections, event
+- [x] Add `internal/collaboration` models, SQLite migrations, projections, event
   append, and transactional operations.
-- [ ] Add actors, agent profiles, conversations, memberships, threads, messages,
+- [x] Add actors, agent profiles, conversations, memberships, threads, messages,
   replies, reactions, context references, and read positions.
-- [ ] Enable WAL, foreign keys, busy timeout, database integrity checks, and clean
+- [x] Enable WAL, foreign keys, busy timeout, database integrity checks, and clean
   shutdown through the server-owned lifecycle.
-- [ ] Add permission-aware conversation and message queries.
-- [ ] Add FTS for messages and conversation metadata.
-- [ ] Add unit tests for migrations, membership isolation, reply integrity,
+- [x] Add permission-aware conversation and message queries.
+- [x] Add FTS for messages and conversation metadata.
+- [x] Add unit tests for migrations, membership isolation, reply integrity,
   idempotency, edits, deletion, pagination, and FTS authorization.
 
 Exit criteria: persistent conversations can be created, queried, searched, and
@@ -1522,15 +1522,15 @@ reopened after restart without running an agent.
 
 ### Phase 2: Live conversation UI
 
-- [ ] Add collaboration HTTP handlers and the replayable WebSocket event stream.
-- [ ] Build the conversation rail, channel header, message list, thread view,
+- [x] Add collaboration HTTP handlers and the replayable WebSocket event stream.
+- [x] Build the conversation rail, channel header, message list, thread view,
   composer, unread state, and responsive drawers.
-- [ ] Add channel, DM, and group-DM creation with agent member selection.
-- [ ] Add mention completion, replies, reactions, editing, and soft deletion.
-- [ ] Add optimistic message creation reconciled by event ID.
-- [ ] Add reconnect, offline, empty, loading, unauthorized, and unavailable
+- [x] Add channel, DM, and group-DM creation with agent member selection.
+- [x] Add mention completion, replies, reactions, editing, and soft deletion.
+- [x] Add optimistic message creation reconciled by event ID.
+- [x] Add reconnect, offline, empty, loading, unauthorized, and unavailable
   states without losing a draft.
-- [ ] Persist per-conversation drafts and last-read position locally.
+- [x] Persist per-conversation drafts and last-read position locally.
 - [ ] Add component and Playwright tests for desktop and mobile workflows.
 
 Exit criteria: two browser tabs remain synchronized, reload preserves position,
@@ -1538,14 +1538,14 @@ and the conversation UI is useful before agent execution is connected.
 
 ### Phase 3: Agent identity, activation, and replies
 
-- [ ] Expose configured Claude, Codex, Kimi, and other runnable tools as stable
+- [x] Expose configured Claude, Codex, Kimi, and other runnable tools as stable
   agent profiles with availability and defaults.
 - [x] Implement DM, mention, reply, Ask agent, and linked-agent activation rules; channels and groups can opt linked agents into an explicit “Always watch” mode while mentions and replies remain the default.
-- [ ] Add durable `AgentTurn` queue and state transitions.
-- [ ] Implement per-`(conversation, agent)` serialization, cancellation,
+- [x] Add durable `AgentTurn` queue and state transitions.
+- [x] Implement per-`(conversation, agent)` serialization, cancellation,
   idempotency, bounded concurrency, and loop prevention.
-- [ ] Add the `TurnExecutor` adapter over the current Harness and runner.
-- [ ] Translate tracker state, logs, costs, sessions, and completion into turn
+- [x] Add the `TurnExecutor` adapter over the current Harness and runner.
+- [x] Translate tracker state, logs, costs, sessions, and completion into turn
   events and normal agent-authored response messages.
 - [x] Add eye/claimed reaction, durable activity history, stop, retry, Open in Agent Monitor actions, and estimated session cost/session links. Live provider-native tool-call activity and provider token evidence are projected into the originating thread; provider-native retry continuation is now available when a correlated session exists; mid-tool approval continuation and usage-based billing remain pending.
 - [ ] Remove the global synchronous lock from the current Chat request path.
@@ -1557,21 +1557,21 @@ find its durable response and complete run evidence in the original thread.
 
 ### Phase 4: Typed context and cross-feature flow
 
-- [ ] Add one fuzzy context picker with Recent, Search, Inventory, and History
+- [x] Add one fuzzy context picker with Recent, Search, Inventory, and History
   across projects, sessions, transcripts, traces, findings, paths, domains,
   tools, models, MCP servers, costs, tasks, jobs, runs, terminals, and artifacts.
-- [ ] Add Attach to chat from Dashboard, Sessions, Behavior, Memory, Inventory,
+- [x] Add Attach to chat from Dashboard, Sessions, Behavior, Memory, Inventory,
   Agents, Harness, Boards, Scheduler, Costs, and Terminal where meaningful.
 - [ ] Keep all existing views and routes independently usable; do not move their
   full workflows into the Chat inspector.
 - [x] Resolve context server-side against current local read models and persist an
   inspectable context manifest for every turn. Stale references remain visible but
   are excluded from provider execution.
-- [ ] Enforce token budgets, sensitivity labels, authorization, truncation, and
+- [x] Enforce token budgets, sensitivity labels, authorization, truncation, and
   immutable display snapshots.
-- [ ] Add backlinks from runs, findings, sessions, tasks, and terminals to their
+- [x] Add backlinks from runs, findings, sessions, tasks, and terminals to their
   originating thread.
-- [ ] Preserve route filters and return location when opening specialized views.
+- [x] Preserve route filters and return location when opening specialized views.
 - [ ] Add tests for stale references, removed access, remote sessions, sensitive
   paths, private conversations, and context-budget overflow.
 
