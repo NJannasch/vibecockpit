@@ -117,6 +117,24 @@
     return "🔒";
   }
 
+  function messageActorLabel(message, fallback = "Agent") {
+    if (!message || message.role === "user") return "You";
+    if (message.externalSource === "github") return "GitHub";
+    if (message.externalSource === "review") return "Reviewer";
+    if (message.externalSource === "planner") return "Planner";
+    if (message.externalSource === "scheduler") return "Scheduler";
+    return message.tool || fallback || "Agent";
+  }
+
+  function messageSourceLabel(message) {
+    const source = String(message?.externalSource || "").toLowerCase();
+    if (source === "github") return "GitHub";
+    if (source === "review") return "Reviewer";
+    if (source === "planner") return "Planner";
+    if (source === "scheduler") return "Scheduler";
+    return source ? source.replace(/[-_]+/g, " ") : "";
+  }
+
   function normalizeDurable(data) {
     const conversation = data.conversation || {};
     const turns = data.turns || [];
@@ -1334,7 +1352,8 @@
           {@const msgTurn = messageTurn(msg)}
           <div class="chat-msg chat-msg-{msg.role}">
             <div class="chat-msg-role">
-              {msg.role === 'user' ? 'You' : (msg.tool || activeChat.tool)}
+              {messageActorLabel(msg, activeChat.tool)}
+              {#if msg.externalSource}<span class="chat-msg-source">{messageSourceLabel(msg)}</span>{/if}
               {#if msg.status && msg.status !== "sent" && msg.status !== "responded"}
                 <span class="chat-msg-status">{msg.status}</span>
               {/if}
@@ -1451,7 +1470,10 @@
           {#if threadRootMessage()}
             {@const root = threadRootMessage()}
             <article class="chat-thread-root">
-              <div class="chat-thread-author">{root.role === "user" ? "You" : (root.tool || activeChat.tool)} <time>{new Date(root.createdAt || root.timestamp).toLocaleString()}</time></div>
+              <div class="chat-thread-author">{messageActorLabel(root, activeChat.tool)}
+                {#if root.externalSource}<span class="chat-thread-source">{messageSourceLabel(root)}</span>{/if}
+                {#if root.status && root.status !== "sent" && root.status !== "responded"}<span class="chat-thread-status">{root.status}</span>{/if}
+                <time>{new Date(root.createdAt || root.timestamp).toLocaleString()}</time></div>
               {#if root.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(root.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{root.content}</div>{/if}
               {#if root.context?.length}
                 <div class="chat-msg-context chat-thread-context">
@@ -1554,7 +1576,10 @@
               {#each threadReplies() as reply (reply.id)}
                 {@const replyTurn = messageTurn(reply)}
                 <article class="chat-thread-message">
-                  <div class="chat-thread-author">{reply.role === "user" ? "You" : (reply.tool || activeChat.tool)} <time>{new Date(reply.createdAt || reply.timestamp).toLocaleString()}</time></div>
+                  <div class="chat-thread-author">{messageActorLabel(reply, activeChat.tool)}
+                    {#if reply.externalSource}<span class="chat-thread-source">{messageSourceLabel(reply)}</span>{/if}
+                    {#if reply.status && reply.status !== "sent" && reply.status !== "responded"}<span class="chat-thread-status">{reply.status}</span>{/if}
+                    <time>{new Date(reply.createdAt || reply.timestamp).toLocaleString()}</time></div>
                   {#if reply.deletedAt || reply.status === "deleted"}<div class="chat-thread-content chat-msg-deleted">Message deleted</div>{:else if reply.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(reply.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{reply.content}</div>{/if}
                   {#if reply.artifacts?.length}
                     <div class="chat-artifacts chat-artifacts-thread" aria-label="Linked artifacts">
@@ -1820,6 +1845,8 @@
   .chat-approval-deny { color: var(--danger, #ef4444); background: var(--surface); }
   .chat-approval-actions button:disabled { opacity: .5; cursor: wait; }
   .chat-msg-status { margin-left: .4rem; color: var(--primary); text-transform: none; font-weight: 500; }
+  .chat-msg-source, .chat-thread-source { display: inline-flex; align-items: center; margin-left: .35rem; padding: .08rem .3rem; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: .58rem; font-weight: 600; text-transform: none; letter-spacing: 0; }
+  .chat-thread-status { color: var(--primary); font-size: .6rem; font-weight: 500; text-transform: none; }
   @keyframes chat-pulse {
     50% { opacity: .35; transform: scale(.85); }
   }

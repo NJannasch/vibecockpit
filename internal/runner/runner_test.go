@@ -550,8 +550,8 @@ func TestRunObserverReceivesEvents(t *testing.T) {
 	var got RunEvent
 	SetRunObserver(func(event RunEvent) { got = event })
 	defer SetRunObserver(nil)
-	notifyRun(RunEvent{Phase: "acceptance", TaskID: "task-1", Status: "passed"})
-	if got.Phase != "acceptance" || got.TaskID != "task-1" || got.Status != "passed" {
+	notifyRun(RunEvent{Phase: "acceptance", TaskID: "task-1", Status: "passed", Role: "critic", Review: true})
+	if got.Phase != "acceptance" || got.TaskID != "task-1" || got.Status != "passed" || got.Role != "critic" || !got.Review {
 		t.Fatalf("observer event = %+v", got)
 	}
 }

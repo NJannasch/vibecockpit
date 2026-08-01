@@ -988,14 +988,48 @@ func (s *server) handleSchedulerRunEvent(event scheduler.RunEvent) {
 	}, localActorID)
 }
 
+func isReviewRoleName(role string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(role))
+	return normalized == "critic" || strings.Contains(normalized, "review")
+}
+
 func (s *server) handleRunnerRunEvent(event runner.RunEvent) {
-	if event.Phase != "acceptance" || strings.TrimSpace(event.TaskID) == "" {
+	if strings.TrimSpace(event.TaskID) == "" {
 		return
 	}
 	b, task := s.findBoardTask(event.TaskID)
 	if b == nil || task == nil {
 		return
 	}
+	if event.Phase == "completed" && (event.Review || isReviewRoleName(event.Role)) {
+		status := "completed"
+		title := "Review completed"
+		switch event.Status {
+		case "passed":
+			title = "Review passed"
+		case "failed":
+			status = "needs_review"
+			title = "Review failed"
+		}
+		content := title
+		if event.Iteration > 0 {
+			content += fmt.Sprintf(" · iteration %d", event.Iteration)
+		}
+		if output := strings.TrimSpace(sanitize.Text(event.Output)); output != "" {
+			if len(output) > 9000 {
+				output = output[:9000] + "\n... [truncated]"
+			}
+			content += "\n\nReview report:\n" + output
+		}
+		entityID := fmt.Sprintf("%s:review:%d:%s", event.TaskID, event.Iteration, event.Status)
+		route := "/planner/" + url.PathEscape(b.Name) + "?task=" + url.QueryEscape(event.TaskID)
+		s.postPlannerLinkedOutcome(task, b.Name, "review", title, entityID, route, content, status)
+		return
+	}
+	if event.Phase != "acceptance" {
+		return
+	}
+
 	status := "completed"
 	title := "Acceptance checks passed"
 	if event.Status != "passed" {
@@ -1119,6 +1153,10 @@ func (s *server) postPlannerLinkedOutcome(task *board.Task, boardName, kind, tit
 		source = "github"
 		actorPrefix = "github"
 		actorName = "GitHub · "
+	} else if kind == "review" {
+		source = "review"
+		actorPrefix = "reviewer"
+		actorName = "Reviewer · "
 	}
 	actorID := actorPrefix + "-" + boardName
 	if err := s.collab.EnsureActor(collaboration.Actor{ID: actorID, Kind: "system", Name: actorName + boardName}); err != nil {

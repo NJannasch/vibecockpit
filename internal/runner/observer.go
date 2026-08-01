@@ -13,6 +13,8 @@ type RunEvent struct {
 	Project   string   `json:"project,omitempty"`
 	Tool      string   `json:"tool,omitempty"`
 	Model     string   `json:"model,omitempty"`
+	Role      string   `json:"role,omitempty"`
+	Review    bool     `json:"review,omitempty"`
 	Iteration int      `json:"iteration,omitempty"`
 	Status    string   `json:"status,omitempty"`
 	Failed    []string `json:"failed,omitempty"`

@@ -61,3 +61,26 @@ func TestLastLogLineTruncates(t *testing.T) {
 		t.Errorf("len = %d, want ≤ 200", len(got))
 	}
 }
+
+func TestReviewStatusAndExcerpt(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "review.log")
+	if err := os.WriteFile(log, []byte("checking diff\nVERDICT: PASS - tests cover the change\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !isReviewRole("critic") || !isReviewRole("security-reviewer") || isReviewRole("implement") {
+		t.Fatal("review role detection is incorrect")
+	}
+	if got := reviewStatus("notes\nVERDICT: PASS - good", "critic"); got != "passed" {
+		t.Errorf("reviewStatus pass = %q", got)
+	}
+	if got := reviewStatus("VERDICT: FAIL - missing test", "critic"); got != "failed" {
+		t.Errorf("reviewStatus fail = %q", got)
+	}
+	if got := reviewStatus("VERDICT: PASS", "implement"); got != "completed" {
+		t.Errorf("non-review status = %q", got)
+	}
+	if got := runLogExcerpt(log, 4096); !strings.Contains(got, "VERDICT: PASS") {
+		t.Errorf("excerpt = %q", got)
+	}
+}

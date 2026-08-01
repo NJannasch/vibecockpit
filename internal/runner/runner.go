@@ -144,7 +144,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	}
 
 	args := buildArgs(tc, model, prompt, readonly)
-	notifyRun(RunEvent{Phase: "started", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Project: b.Project, Tool: tool, Model: model})
+	notifyRun(RunEvent{Phase: "started", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Project: b.Project, Tool: tool, Model: model, Role: task.Role, Review: isReviewRole(task.Role)})
 
 	fmt.Printf("Spawning %s on task %q\n", tool, task.ID)
 	fmt.Printf("  Project: %s\n", workDir)
@@ -234,7 +234,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		if waitErr != nil || len(failed) > 0 {
 			status = "failed"
 		}
-		notifyRun(RunEvent{Phase: "acceptance", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Project: b.Project, Tool: tool, Model: model, Iteration: iter, Status: status, Failed: failed, Output: output})
+		notifyRun(RunEvent{Phase: "acceptance", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Project: b.Project, Tool: tool, Model: model, Role: task.Role, Review: isReviewRole(task.Role), Iteration: iter, Status: status, Failed: failed, Output: output})
 		if len(failed) == 0 {
 			fmt.Fprintf(os.Stderr, "All acceptance criteria passed on iteration %d\n", iter)
 		}
@@ -259,6 +259,12 @@ func Run(cfg *config.Config, opts RunOpts) error {
 
 	_ = b.MoveTaskBy(task.ID, "review", "vibecockpit")
 	_ = b.Save()
+
+	reviewOutput := ""
+	if opts.Headless {
+		reviewOutput = runLogExcerpt(logPath, 12000)
+	}
+	notifyRun(RunEvent{Phase: "completed", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Project: b.Project, Tool: tool, Model: model, Role: task.Role, Review: isReviewRole(task.Role), Iteration: task.Iterations, Status: reviewStatus(reviewOutput, task.Role), Output: reviewOutput})
 
 	if b.StatusComments {
 		comment := "🤖 **VibeCockpit** agent finished — task moved to review."
@@ -750,6 +756,42 @@ func lastLogLine(logPath string) string {
 		return truncate(line, 200)
 	}
 	return ""
+}
+
+func isReviewRole(role string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(role))
+	return normalized == "critic" || strings.Contains(normalized, "review")
+}
+
+func reviewStatus(output, role string) string {
+	if !isReviewRole(role) {
+		return "completed"
+	}
+	upper := strings.ToUpper(output)
+	if idx := strings.LastIndex(upper, "VERDICT:"); idx >= 0 {
+		verdict := strings.TrimSpace(upper[idx+len("VERDICT:"):])
+		if strings.HasPrefix(verdict, "PASS") {
+			return "passed"
+		}
+		if strings.HasPrefix(verdict, "FAIL") {
+			return "failed"
+		}
+	}
+	return "completed"
+}
+
+func runLogExcerpt(logPath string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		return ""
+	}
+	if len(data) > max {
+		data = data[len(data)-max:]
+	}
+	return strings.TrimSpace(ansiRe.ReplaceAllString(string(data), ""))
 }
 
 func createWorktree(projectDir, taskID string) (string, error) {

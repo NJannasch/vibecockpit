@@ -1593,10 +1593,10 @@ can explain the complete chain from request to sensitive or external action.
 ### Phase 6: Structured work and automation
 
 - [x] Convert a message or thread into a board task with context and backlinks; Chat now exposes a thread-level Planner task dialog and durable board-task artifact.
-- [ ] Post board, acceptance, review, diff, merge, and GitHub outcomes into the
-  originating thread. Board status, diff, merge, acceptance, and GitHub webhook
-  outcomes are shipped; review outcomes remain.
-  Board status transitions for Chat-created tasks are now projected as durable replies and Planner artifacts. Diff and merge actions now emit linked Planner outcome replies and Agent Monitor artifacts as well; acceptance outcomes arrive from runner checks, and GitHub webhook outcomes arrive as source-attributed threaded replies with local Planner links. Review outcomes remain to be wired.
+- [x] Post board, acceptance, review, diff, merge, and GitHub outcomes into the
+  originating thread. Board status, diff, merge, acceptance, review, and GitHub
+  webhook outcomes are shipped.
+  Board status transitions for Chat-created tasks are now projected as durable replies and Planner artifacts. Diff and merge actions now emit linked Planner outcome replies and Agent Monitor artifacts as well; acceptance and reviewer outcomes arrive from runner lifecycle events, and GitHub webhook outcomes arrive as source-attributed threaded replies with local Planner links.
 - [x] Let Scheduler post prompts and results into channels; jobs can target a durable Chat conversation and emit redacted prompt/result thread messages with scheduler-run artifacts.
 - [ ] Add explicit watcher rules for message, reaction, finding, schedule, and
   webhook triggers.
