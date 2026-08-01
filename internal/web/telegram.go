@@ -49,16 +49,46 @@ type telegramEntity struct {
 	Length int    `json:"length"`
 }
 
+type telegramPhotoSize struct {
+	FileID   string `json:"file_id"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	FileSize int64  `json:"file_size"`
+}
+
+type telegramDocument struct {
+	FileID   string `json:"file_id"`
+	FileName string `json:"file_name"`
+	MimeType string `json:"mime_type"`
+	FileSize int64  `json:"file_size"`
+}
+
 type telegramMessage struct {
-	ID              int64            `json:"message_id"`
-	From            *telegramUser    `json:"from"`
-	Chat            telegramChat     `json:"chat"`
-	MessageThreadID int64            `json:"message_thread_id"`
-	Text            string           `json:"text"`
-	Caption         string           `json:"caption"`
-	Entities        []telegramEntity `json:"entities"`
-	CaptionEntities []telegramEntity `json:"caption_entities"`
-	ReplyToMessage  *telegramMessage `json:"reply_to_message"`
+	ID              int64               `json:"message_id"`
+	From            *telegramUser       `json:"from"`
+	Chat            telegramChat        `json:"chat"`
+	MessageThreadID int64               `json:"message_thread_id"`
+	Text            string              `json:"text"`
+	Caption         string              `json:"caption"`
+	Entities        []telegramEntity    `json:"entities"`
+	CaptionEntities []telegramEntity    `json:"caption_entities"`
+	Photo           []telegramPhotoSize `json:"photo"`
+	Document        *telegramDocument   `json:"document"`
+	ReplyToMessage  *telegramMessage    `json:"reply_to_message"`
+}
+
+type telegramReaction struct {
+	Type          string `json:"type"`
+	Emoji         string `json:"emoji"`
+	CustomEmojiID string `json:"custom_emoji_id"`
+}
+
+type telegramMessageReaction struct {
+	Chat        telegramChat       `json:"chat"`
+	MessageID   int64              `json:"message_id"`
+	User        *telegramUser      `json:"user"`
+	NewReaction []telegramReaction `json:"new_reaction"`
+	OldReaction []telegramReaction `json:"old_reaction"`
 }
 
 type telegramCallbackQuery struct {
@@ -69,9 +99,10 @@ type telegramCallbackQuery struct {
 }
 
 type telegramUpdate struct {
-	ID            int64                  `json:"update_id"`
-	Message       *telegramMessage       `json:"message"`
-	CallbackQuery *telegramCallbackQuery `json:"callback_query"`
+	ID              int64                    `json:"update_id"`
+	Message         *telegramMessage         `json:"message"`
+	CallbackQuery   *telegramCallbackQuery   `json:"callback_query"`
+	MessageReaction *telegramMessageReaction `json:"message_reaction"`
 }
 
 type telegramAdapterStatus struct {
@@ -146,7 +177,7 @@ func (a *telegramAPI) updates(ctx context.Context, offset int64, timeout int) ([
 	return updates, a.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
 		"timeout":         timeout,
-		"allowed_updates": []string{"message", "callback_query"},
+		"allowed_updates": []string{"message", "callback_query", "message_reaction"},
 	}, &updates)
 }
 
@@ -318,6 +349,98 @@ func (w *telegramWorker) pollOnce(ctx context.Context) error {
 	return w.deliverOutbox(ctx)
 }
 
+func telegramMediaContext(message *telegramMessage) *collaboration.ContextRef {
+	if message == nil {
+		return nil
+	}
+	if len(message.Photo) > 0 {
+		photo := message.Photo[len(message.Photo)-1]
+		if photo.FileID == "" {
+			return nil
+		}
+		return &collaboration.ContextRef{Kind: "external-media", EntityID: "telegram:" + photo.FileID, Label: "Telegram photo", Snapshot: fmt.Sprintf("%dx%d", photo.Width, photo.Height), Source: telegramAdapterName, Availability: "external", Resolved: true, Authorized: true}
+	}
+	if message.Document != nil && message.Document.FileID != "" {
+		label := "Telegram document"
+		if message.Document.FileName != "" {
+			label += " · " + sanitize.Text(message.Document.FileName)
+		}
+		snapshot := sanitize.Text(message.Document.MimeType)
+		if message.Document.FileSize > 0 {
+			snapshot = fmt.Sprintf("%s · %d bytes", snapshot, message.Document.FileSize)
+		}
+		return &collaboration.ContextRef{Kind: "external-media", EntityID: "telegram:" + message.Document.FileID, Label: label, Snapshot: snapshot, Source: telegramAdapterName, Availability: "external", Resolved: true, Authorized: true}
+	}
+	return nil
+}
+
+func telegramReactionKind(reaction telegramReaction) string {
+	if reaction.Type == "emoji" && reaction.Emoji != "" {
+		return reaction.Emoji
+	}
+	if reaction.Type == "custom_emoji" && reaction.CustomEmojiID != "" {
+		return "custom:" + reaction.CustomEmojiID
+	}
+	return ""
+}
+
+func (w *telegramWorker) handleReaction(ctx context.Context, update *telegramMessageReaction) error {
+	if update == nil || update.User == nil || update.Chat.ID == 0 || update.MessageID == 0 {
+		return nil
+	}
+	chatID := strconv.FormatInt(update.Chat.ID, 10)
+	userID := strconv.FormatInt(update.User.ID, 10)
+	isGroup := update.Chat.Type == "group" || update.Chat.Type == "supergroup"
+	if !w.allowed(userID, chatID, isGroup) {
+		return nil
+	}
+	if mapped, err := w.server.collab.ExternalConversation(telegramAdapterName, strings.TrimSpace(w.cfg.ConversationID)); err != nil || mapped != chatID {
+		return nil
+	}
+	externalID := chatID + ":" + strconv.FormatInt(update.MessageID, 10)
+	message, err := w.server.collab.FindMessageByExternal(telegramAdapterName, externalID, localActorID)
+	if err != nil {
+		return nil
+	}
+	if err := w.server.collab.EnsureActor(collaboration.Actor{ID: "external-telegram", Kind: "external", Name: "Telegram reactions"}); err != nil {
+		return err
+	}
+	_, members, membershipErr := w.server.collab.GetConversation(message.ConversationID, localActorID)
+	if membershipErr != nil {
+		return membershipErr
+	}
+	memberExists := false
+	for _, member := range members {
+		if member.ActorID == "external-telegram" {
+			memberExists = true
+			break
+		}
+	}
+	if !memberExists {
+		if _, _, err := w.server.collab.AddMember(message.ConversationID, localActorID, "external-telegram", "bot"); err != nil {
+			return err
+		}
+	}
+	for _, oldReaction := range update.OldReaction {
+		if kind := telegramReactionKind(oldReaction); kind != "" {
+			_, _ = w.server.collab.RemoveReaction(message.ID, "external-telegram", kind)
+		}
+	}
+	for _, newReaction := range update.NewReaction {
+		kind := telegramReactionKind(newReaction)
+		if kind == "" {
+			continue
+		}
+		reaction, event, setErr := w.server.collab.SetReaction(message.ID, "external-telegram", kind)
+		if setErr != nil {
+			return setErr
+		}
+		w.server.dispatchReactionWatchers(message.ID, reaction, event)
+	}
+	_ = ctx
+	return nil
+}
+
 func (w *telegramWorker) handleCallback(ctx context.Context, callback *telegramCallbackQuery) error {
 	if callback == nil || callback.From == nil || callback.Message == nil || callback.Message.Chat.ID == 0 {
 		return nil
@@ -384,6 +507,9 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 	if update.CallbackQuery != nil {
 		return w.handleCallback(ctx, update.CallbackQuery)
 	}
+	if update.MessageReaction != nil {
+		return w.handleReaction(ctx, update.MessageReaction)
+	}
 	message := update.Message
 	if message == nil || message.From == nil || message.Chat.ID == 0 {
 		return nil
@@ -399,6 +525,10 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 		content = strings.TrimSpace(message.Caption)
 	}
 	content = w.stripMention(content)
+	mediaContext := telegramMediaContext(message)
+	if content == "" && mediaContext != nil {
+		content = "[" + mediaContext.Label + "]"
+	}
 	if content == "" {
 		return nil
 	}
@@ -436,7 +566,12 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 	stored, _, err := w.server.collab.AddMessage(collaboration.Message{
 		ConversationID: conversationID, ThreadID: threadID, ReplyToID: replyToID,
 		ActorID: "external-telegram", ActorKind: "external", Content: sanitize.Text(content), Status: "sent",
-		ExternalSource: telegramAdapterName, ExternalMessageID: externalMessageID,
+		ExternalSource: telegramAdapterName, ExternalMessageID: externalMessageID, Context: func() []collaboration.ContextRef {
+			if mediaContext == nil {
+				return nil
+			}
+			return []collaboration.ContextRef{*mediaContext}
+		}(),
 	})
 	if err != nil {
 		return err

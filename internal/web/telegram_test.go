@@ -168,3 +168,47 @@ func TestTelegramApprovalButtonsAndCallbackAuthorization(t *testing.T) {
 		t.Fatalf("duplicate callbacks=%v", callbacks)
 	}
 }
+
+func TestTelegramMediaContextAndReactionsRemainDurable(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+	}))
+	defer api.Close()
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Telegram media"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.TelegramConfig{Enabled: true, BotToken: "test", ConversationID: conversation.ID, AllowedUsers: []string{"42"}, APIBaseURL: api.URL}
+	worker := &telegramWorker{server: s, cfg: cfg, api: newTelegramAPI(cfg), done: make(chan struct{}), status: telegramAdapterStatus{Adapter: telegramAdapterName, Enabled: true}}
+	photo := telegramUpdate{ID: 1, Message: &telegramMessage{ID: 20, From: &telegramUser{ID: 42}, Chat: telegramChat{ID: -200, Type: "private"}, Photo: []telegramPhotoSize{{FileID: "photo-small", Width: 320, Height: 200}, {FileID: "photo-large", Width: 1280, Height: 800}}}}
+	if err := worker.handleUpdate(s.ctx, photo); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("messages=%+v err=%v", messages, err)
+	}
+	if messages[0].Content != "[Telegram photo]" || len(messages[0].Context) != 1 || messages[0].Context[0].Kind != "external-media" || messages[0].Context[0].EntityID != "telegram:photo-large" {
+		t.Fatalf("media message=%+v", messages[0])
+	}
+	reaction := telegramUpdate{ID: 2, MessageReaction: &telegramMessageReaction{Chat: telegramChat{ID: -200, Type: "private"}, MessageID: 20, User: &telegramUser{ID: 42}, NewReaction: []telegramReaction{{Type: "emoji", Emoji: "👍"}}}}
+	if err := worker.handleUpdate(s.ctx, reaction); err != nil {
+		t.Fatal(err)
+	}
+	messages, err = s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages[0].Reactions) != 1 || messages[0].Reactions[0].Kind != "👍" {
+		t.Fatalf("reaction message=%+v err=%v", messages[0], err)
+	}
+	remove := telegramUpdate{ID: 3, MessageReaction: &telegramMessageReaction{Chat: telegramChat{ID: -200, Type: "private"}, MessageID: 20, User: &telegramUser{ID: 42}, OldReaction: []telegramReaction{{Type: "emoji", Emoji: "👍"}}}}
+	if err := worker.handleUpdate(s.ctx, remove); err != nil {
+		t.Fatal(err)
+	}
+	messages, err = s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages[0].Reactions) != 0 {
+		t.Fatalf("removed reaction message=%+v err=%v", messages[0], err)
+	}
+}

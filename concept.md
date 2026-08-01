@@ -9,7 +9,7 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
-Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, adapter parity for reactions/attachments and per-topic external identity, and
+Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, adapter parity for file attachments and per-topic external identity, and
 Playwright/accessibility/load verification. The first Telegram adapter worker now polls,
 threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
@@ -840,7 +840,7 @@ endpoint using the durable adapter-to-conversation mapping. A poll claims pendin
 or failed messages; the worker posts a receipt to
 `/api/collaboration/adapters/{adapter}/outbox/{messageId}/receipt`. Stale claims
 return to the queue after a short lease, while successful receipts are terminal.
-Typing and inline approval buttons are supported by the Telegram worker; reactions, attachments, and platform-specific credentials remain adapter work.
+Typing, inline approval buttons, emoji reactions, and inbound media metadata context are supported by the Telegram worker; file download/quarantine, outbound attachments, and platform-specific credentials remain adapter work.
 
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
@@ -1633,8 +1633,12 @@ board or scheduler redundant.
   controls, threads, attachments, and delivery receipts.
 - [x] Add Telegram as the first adapter using the proven `nono-agent` interaction
   vocabulary for polling, allowlists, typing, inbound threads, and outbox sends.
-- [ ] Add Telegram reactions, attachments, and per-topic external thread
-  identity.
+- [x] Mirror Telegram emoji/custom-emoji reactions into the durable reaction
+  stream with allowlist checks and idempotent updates.
+- [x] Preserve inbound Telegram photo/document metadata as typed external-media
+  context references without exposing credentials or remote file URLs.
+- [ ] Add Telegram file download/quarantine, outbound attachments, and per-topic
+  external thread identity.
 - [x] Add Telegram inline approval buttons for approve-once, bounded 24-hour
   conversation grants, and deny, with callback authorization and idempotency.
 - [x] Add external ID mapping, retry, deduplication, delivery state, and
