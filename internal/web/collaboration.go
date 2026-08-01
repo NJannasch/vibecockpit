@@ -637,22 +637,28 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	id := r.PathValue("id")
-	var req struct {
-		Content      string                     `json:"content"`
-		ThreadID     string                     `json:"threadId"`
-		ReplyToID    string                     `json:"replyToId"`
-		Tool         string                     `json:"tool"`
-		Model        string                     `json:"model"`
-		MCPServers   []string                   `json:"mcpServers"`
-		Context      []collaboration.ContextRef `json:"context"`
-		Tools        []string                   `json:"tools"`
-		Capabilities []string                   `json:"capabilities"`
-		Reason       string                     `json:"reason"`
-		SessionID    string                     `json:"sessionId"`
+	if r.Body != nil && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, maxCollaborationAttachmentBytes*4)
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Content) == "" {
-		jsonError(w, "content is required", http.StatusBadRequest)
+	req, err := s.decodeCollaborationMessageRequest(r)
+	if err != nil || (strings.TrimSpace(req.Content) == "" && len(req.Attachments) == 0) {
+		if len(req.Attachments) > 0 {
+			cleanupCollaborationAttachments(req.Attachments)
+		}
+		if err == nil {
+			err = errors.New("content or attachment is required")
+		}
+		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	attachmentsCommitted := false
+	defer func() {
+		if !attachmentsCommitted {
+			cleanupCollaborationAttachments(req.Attachments)
+		}
+	}()
+	if strings.TrimSpace(req.Content) == "" {
+		req.Content = "Please inspect the attached file(s)."
 	}
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	if len(req.SessionID) > 200 {
@@ -737,6 +743,16 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	contextRefs = s.resolveCollaborationContext(contextRefs)
+	for _, attachment := range req.Attachments {
+		if len(contextRefs) >= 32 {
+			break
+		}
+		label := attachment.Name
+		if label == "" {
+			label = "attachment"
+		}
+		contextRefs = append(contextRefs, collaboration.ContextRef{Kind: "attachment", EntityID: attachment.ID, Label: label, Route: "/api/collaboration/attachments/" + url.PathEscape(attachment.ID), Snapshot: fmt.Sprintf("%s · %d bytes · quarantined", attachment.MediaType, attachment.SizeBytes), Source: "upload", Sensitive: attachment.Sensitivity == "sensitive", Resolved: true, Authorized: true})
+	}
 	requestedCapabilities := append([]string(nil), req.Capabilities...)
 	if len(agentTargets) > 0 && collaboration.ContextRequiresSensitiveApproval(contextRefs) {
 		requestedCapabilities = append(requestedCapabilities, "sensitive-read")
@@ -799,7 +815,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	stored, event, err := s.collab.AddMessage(collaboration.Message{
 		ID: messageID, ConversationID: id, ThreadID: req.ThreadID, ReplyToID: req.ReplyToID,
 		ActorID: localActorID, ActorKind: "human", Content: strings.TrimSpace(req.Content), Status: messageStatus,
-		Context: contextRefs,
+		Context: contextRefs, Attachments: req.Attachments,
 	})
 	if err != nil {
 		if idempotencyReserved {
@@ -808,6 +824,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, err.Error(), http.StatusConflict)
 		return
 	}
+	attachmentsCommitted = true
 	if idempotencyReserved {
 		if err := s.collab.FinalizeIdempotency(idempotencyScope, idempotencyKey, messageID, event.ID); err != nil {
 			jsonError(w, err.Error(), http.StatusInternalServerError)

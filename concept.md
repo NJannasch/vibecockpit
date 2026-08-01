@@ -9,7 +9,7 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
-Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, local attachment composer/upload UX and adapter-specific rate limits, and
+Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, adapter-specific rate limits, and
 Playwright/accessibility/load verification. The first Telegram adapter worker now polls,
 threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
@@ -842,7 +842,7 @@ message so agent replies return to the originating topic. A poll claims pending
 or failed messages; the worker posts a receipt to
 `/api/collaboration/adapters/{adapter}/outbox/{messageId}/receipt`. Stale claims
 return to the queue after a short lease, while successful receipts are terminal.
-Typing, inline approval buttons, emoji reactions, inbound media metadata context, and chat/topic-specific routing are supported by the Telegram worker; platform-specific credentials and adapter rate limits remain adapter work; Telegram file download/quarantine and outbound delivery for cleared attachments are supported.
+Typing, inline approval buttons, emoji reactions, inbound media metadata context, and chat/topic-specific routing are supported by the Telegram worker; platform-specific credentials and adapter rate limits remain adapter work; local multipart uploads, Telegram file download/quarantine, and outbound delivery for cleared attachments are supported.
 
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
@@ -1642,6 +1642,7 @@ board or scheduler redundant.
 - [x] Route Telegram chats and forum topics to separate local conversations and
   return agent replies to the originating external topic.
 - [x] Download Telegram files into a bounded quarantine and deliver cleared durable attachments through the outbox.
+- [x] Add local multipart composer uploads with filename normalization, size limits, secret markers, and thread-visible download cards.
 - [x] Add Telegram inline approval buttons for approve-once, bounded 24-hour
   conversation grants, and deny, with callback authorization and idempotency.
 - [x] Add external ID mapping, retry, deduplication, delivery state, and

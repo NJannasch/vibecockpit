@@ -34,6 +34,8 @@
   let contextCandidates = $state([]);
   let threadBacklinks = $state([]);
   let attachedContext = $state([]);
+  let selectedFiles = $state([]);
+  let attachmentInput = $state();
   let replyTo = $state(null);
   let activeThreadID = $state("");
   let contextSearching = $state(false);
@@ -704,6 +706,17 @@
     return attachment?.status || "available";
   }
 
+  function chooseFiles(event) {
+    const incoming = Array.from(event.currentTarget.files || []);
+    const available = Math.max(0, 8 - selectedFiles.length);
+    selectedFiles = [...selectedFiles, ...incoming.slice(0, available)];
+    event.currentTarget.value = "";
+  }
+
+  function removeSelectedFile(index) {
+    selectedFiles = selectedFiles.filter((_, fileIndex) => fileIndex !== index);
+  }
+
 
 
   function turnDuration(turn) {
@@ -944,17 +957,20 @@
   }
 
   async function sendMessage() {
-    if (!messageInput.trim() || !activeChat || sending) return;
-    const content = messageInput.trim();
+    if ((!messageInput.trim() && selectedFiles.length === 0) || !activeChat || sending) return;
+    const files = durableMode ? [...selectedFiles] : [];
+    const content = messageInput.trim() || "Please inspect the attached file(s).";
     const tool = msgTool || activeChat.tool;
     const openThreadRoot = threadRootMessage();
     const threadTargetID = replyTo?.id || openThreadRoot?.id || "";
     const threadTargetIDForPayload = replyTo?.threadId || activeThreadID || (threadTargetID && (replyTo || activeThreadID) ? threadTargetID : "");
     const model = msgModel || activeChat.model;
     messageInput = "";
+    selectedFiles = [];
+    if (attachmentInput) attachmentInput.value = "";
     sending = true;
     const context = [...attachedContext];
-    const optimistic = { role: "user", content, timestamp: new Date().toISOString(), tool, model, authorKind: "human", status: "sending", context, threadId: threadTargetIDForPayload, replyToId: replyTo?.id || (activeThreadID ? openThreadRoot?.id : "") };
+    const optimistic = { role: "user", content, timestamp: new Date().toISOString(), tool, model, authorKind: "human", status: "sending", context, attachments: files.map((file, index) => ({ id: `pending-${Date.now()}-${index}`, name: file.name, sizeBytes: file.size, mediaType: file.type, status: "uploading" })), threadId: threadTargetIDForPayload, replyToId: replyTo?.id || (activeThreadID ? openThreadRoot?.id : "") };
     activeChat.messages = [...activeChat.messages, optimistic];
     scrollToBottom();
     try {
@@ -974,8 +990,20 @@
       if (context.length) body.context = durableMode ? context.map(ref => ({ ...ref, entityId: ref.entityId || ref.id })) : context;
       const endpoint = durableMode ? `/api/collaboration/conversations/${encodeURIComponent(activeChat.id)}/messages` : `/api/chats/${encodeURIComponent(activeChat.id)}/message`;
       const idempotencyKey = durableMode ? (globalThis.crypto?.randomUUID?.() || `msg-${Date.now()}-${Math.random().toString(36).slice(2)}`) : "";
-      const headers = durableMode ? { ...JSON_HEADERS, "Idempotency-Key": idempotencyKey } : JSON_HEADERS;
-      const result = await requestJSON(endpoint, { method: "POST", headers, body: JSON.stringify(body) }, "Chat request failed");
+      let headers = durableMode ? { ...JSON_HEADERS, "Idempotency-Key": idempotencyKey } : JSON_HEADERS;
+      let requestBody = JSON.stringify(body);
+      if (durableMode && files.length) {
+        const form = new FormData();
+        form.append("content", body.content);
+        for (const [key, value] of Object.entries(body)) {
+          if (key === "content" || value === undefined || value === "") continue;
+          form.append(key, Array.isArray(value) || typeof value === "object" ? JSON.stringify(value) : String(value));
+        }
+        for (const file of files) form.append("files", file, file.name);
+        headers = { "Idempotency-Key": idempotencyKey };
+        requestBody = form;
+      }
+      const result = await requestJSON(endpoint, { method: "POST", headers, body: requestBody }, "Chat request failed");
       const shouldOpenAgentThread = durableMode && !threadTargetIDForPayload && (result.turn || result.approval || activeChat.agentTools?.length);
       if (durableMode) {
         activeChat = await fetchChat(activeChat.id);
@@ -1768,7 +1796,16 @@
             {/each}
           </div>
         {/if}
+        {#if durableMode && selectedFiles.length > 0}
+          <div class="chat-selected-files" aria-label="Files ready to attach">
+            {#each selectedFiles as file, index (file.name + file.lastModified + index)}
+              <span class="chat-selected-file"><span>{file.name}</span><small>{formatSize(file.size)}</small><button onclick={() => removeSelectedFile(index)} aria-label={`Remove ${file.name}`} title="Remove file">×</button></span>
+            {/each}
+          </div>
+        {/if}
+        {#if durableMode}<input bind:this={attachmentInput} class="chat-file-input" type="file" multiple onchange={chooseFiles} aria-label="Choose files to attach" />{/if}
         <div class="chat-context-toolbar">
+          {#if durableMode}<button class="chat-attach-button" onclick={() => attachmentInput?.click()} disabled={sending} title="Attach files">Attach</button>{/if}
           <button class="chat-context-toggle" onclick={() => { contextOpen = !contextOpen; if (contextOpen) searchContext(); }} aria-expanded={contextOpen}>
             + Context
           </button>
@@ -1838,7 +1875,7 @@
             rows="2"
             disabled={sending}
           ></textarea>
-          <button class="chat-send-btn" onclick={sendMessage} disabled={!messageInput.trim() || sending}>
+          <button class="chat-send-btn" onclick={sendMessage} disabled={(!messageInput.trim() && selectedFiles.length === 0) || sending}>
             {sending ? '...' : 'Send'}
           </button>
         </div>
@@ -2010,6 +2047,16 @@
   .chat-context-search-row { display: flex; gap: .35rem; }
   .chat-context-search { min-width: 0; flex: 1; padding: .35rem .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: .76rem; }
   .chat-context-search:focus { outline: none; border-color: var(--primary); }
+.chat-file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+  .chat-selected-files { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; margin-bottom: .35rem; }
+  .chat-selected-file { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); padding: .2rem .3rem .2rem .4rem; font-size: .67rem; }
+  .chat-selected-file > span { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-selected-file small { color: var(--text-muted); font-size: .6rem; }
+  .chat-selected-file button { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; line-height: 1; padding: 0 .1rem; }
+  .chat-selected-file button:hover { color: var(--danger, #ef4444); }
+  .chat-attach-button { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); cursor: pointer; font: inherit; font-size: .68rem; padding: .22rem .42rem; }
+  .chat-attach-button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+  .chat-attach-button:disabled { cursor: wait; opacity: .6; }
   .chat-context-results { display: flex; flex-direction: column; gap: .2rem; margin-top: .4rem; max-height: 180px; overflow-y: auto; }
   .chat-context-result { display: flex; align-items: center; gap: .45rem; width: 100%; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); padding: .35rem; text-align: left; cursor: pointer; font: inherit; }
   .chat-context-result:hover { border-color: var(--border); background: var(--surface); }

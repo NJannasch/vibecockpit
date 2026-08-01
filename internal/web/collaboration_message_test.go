@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -725,5 +726,43 @@ func TestUsageArtifactPersistsTokenEvidence(t *testing.T) {
 	}
 	if artifacts[0].Kind != "usage" || !strings.Contains(artifacts[0].Summary, "120 input") || !strings.Contains(artifacts[0].Summary, "$0.0042") || !strings.Contains(artifacts[0].Route, "/costs?session=session-kimi") {
 		t.Fatalf("unexpected usage artifact: %+v", artifacts[0])
+	}
+}
+
+func TestCollaborationMultipartAttachmentMessage(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Upload room"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("content", "Review this file")
+	part, err := writer.CreateFormFile("files", "../secrets.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("api_key=should-be-quarantined"))
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := localTestRequest(http.MethodPost, "/api/collaboration/conversations/"+conversation.ID+"/messages", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := httptest.NewRecorder()
+	mux := http.NewServeMux()
+	s.registerRoutes(mux)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) != 1 || len(messages[0].Attachments) != 1 {
+		t.Fatalf("messages=%+v err=%v", messages, err)
+	}
+	attachment := messages[0].Attachments[0]
+	if attachment.Name != "secrets.txt" || attachment.Status != "quarantined" || attachment.Sensitivity != "sensitive" || len(messages[0].Context) != 1 || messages[0].Context[0].Kind != "attachment" {
+		t.Fatalf("message=%+v attachment=%+v", messages[0], attachment)
 	}
 }
