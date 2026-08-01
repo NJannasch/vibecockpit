@@ -546,8 +546,62 @@ func (s *server) handleSetCollaborationReaction(w http.ResponseWriter, r *http.R
 		jsonError(w, err.Error(), http.StatusConflict)
 		return
 	}
+	// A watched channel/group treats a human reaction as a lightweight signal
+	// to inspect the message. The trigger is persisted in the same thread so
+	// the agent response, progress, approvals, and artifacts remain auditable.
+	s.dispatchReactionWatchers(r.PathValue("messageId"), reaction, event)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"reaction": reaction, "event": event})
+}
+
+func (s *server) dispatchReactionWatchers(messageID string, reaction collaboration.Reaction, reactionEvent collaboration.Event) {
+	if s.collab == nil || s.chatMgr == nil {
+		return
+	}
+	original, err := s.collab.GetMessage(messageID, localActorID)
+	if err != nil {
+		return
+	}
+	conversation, _, err := s.collab.GetConversation(original.ConversationID, localActorID)
+	if err != nil || (conversation.Kind != "channel" && conversation.Kind != "group") {
+		return
+	}
+	legacy, err := s.chatMgr.GetChat(conversation.ID)
+	if err != nil || len(legacy.Watchers) == 0 {
+		return
+	}
+	threadID := firstNonEmpty(original.ThreadID, original.ID)
+	triggerID := collaboration.NewMessageID()
+	content := fmt.Sprintf("Human reaction :%s on this message. Inspect the thread and respond if useful.", sanitize.Text(reaction.Kind))
+	_ = s.collab.EnsureActor(collaboration.Actor{ID: "system-reactions", Kind: "system", Name: "Chat reactions"})
+	trigger, _, err := s.collab.AddMessage(collaboration.Message{
+		ID: triggerID, ConversationID: conversation.ID, ThreadID: threadID, ReplyToID: original.ID,
+		ActorID: "system-reactions", ActorKind: "system", Content: content, Status: "sent",
+		ExternalSource: "reaction", ExternalMessageID: reactionEvent.ID, Context: original.Context,
+	})
+	if err != nil {
+		return
+	}
+	s.dispatchWatchersForMessage(conversation.ID, trigger)
+}
+
+// dispatchWatchersForMessage feeds a durable system or human signal through
+// the same Chat turn path as an authored message. This keeps scheduled,
+// reaction, and integration events in the originating thread instead of
+// creating a second automation pathway with different policy semantics.
+func (s *server) dispatchWatchersForMessage(conversationID string, message collaboration.Message) {
+	if s.collab == nil || s.chatMgr == nil {
+		return
+	}
+	legacy, err := s.chatMgr.GetChat(conversationID)
+	if err != nil || len(legacy.Watchers) == 0 {
+		return
+	}
+	_, _ = s.chatMgr.SendMessageAsync(s.ctx, conversationID, chat.SendOpts{
+		Content: message.Content, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID, MessageID: message.ID,
+		Tool: legacy.Tool, Model: legacy.Model, MCPServers: legacy.MCPServers,
+		Context: contextRefsForAgent(message.Context), Tools: legacy.Watchers,
+	})
 }
 
 func (s *server) handleRemoveCollaborationReaction(w http.ResponseWriter, r *http.Request) {
@@ -967,6 +1021,7 @@ func (s *server) handleSchedulerRunEvent(event scheduler.RunEvent) {
 			s.schedulerThreadsMu.Lock()
 			s.schedulerThreads[event.TaskID] = message.ID
 			s.schedulerThreadsMu.Unlock()
+			s.dispatchWatchersForMessage(conversation.ID, message)
 		}
 		return
 	}
@@ -1195,6 +1250,9 @@ func (s *server) postPlannerLinkedOutcome(task *board.Task, boardName, kind, tit
 	_, _, _ = s.collab.CreateArtifact(collaboration.Artifact{
 		ConversationID: conversation.ID, ThreadID: rootID, MessageID: message.ID, Kind: kind, Title: title, EntityID: entityID, Route: route, Summary: status,
 	}, localActorID)
+	if source == "github" {
+		s.dispatchWatchersForMessage(conversation.ID, message)
+	}
 }
 
 func schedulerContextRefs(job scheduler.Job, taskID string) []collaboration.ContextRef {

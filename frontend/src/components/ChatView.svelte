@@ -1246,7 +1246,7 @@
           <div class="chat-policy-columns">
             <div><span class="chat-policy-label">Require approval</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("requireApproval").includes(capability)} onchange={() => toggleConversationPolicy("requireApproval", capability)} disabled={policyBusy || policyList("denied").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
             <div><span class="chat-policy-label">Deny completely</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("denied").includes(capability)} onchange={() => toggleConversationPolicy("denied", capability)} disabled={policyBusy || policyList("requireApproval").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
-            <div><span class="chat-policy-label">Always watch</span>{#each (activeChat.agentTools || []) as agent (agent)}<label><input type="checkbox" checked={policyList("watchers").includes(agent)} onchange={() => toggleConversationWatcher(agent)} disabled={policyBusy} /> {agent}</label>{/each}{#if !(activeChat.agentTools || []).length}<span class="chat-policy-empty">Link an agent to enable watching.</span>{/if}</div>
+            <div><span class="chat-policy-label">Always watch</span><span class="chat-policy-help">Messages, reactions, schedules, and GitHub events</span>{#each (activeChat.agentTools || []) as agent (agent)}<label><input type="checkbox" checked={policyList("watchers").includes(agent)} onchange={() => toggleConversationWatcher(agent)} disabled={policyBusy} /> {agent}</label>{/each}{#if !(activeChat.agentTools || []).length}<span class="chat-policy-empty">Link an agent to enable watching.</span>{/if}</div>
           </div>
           {#if policyError}<p class="chat-policy-error" role="alert">{policyError}</p>{/if}
         </div>
@@ -1946,6 +1946,7 @@
   .chat-policy-columns label { color: var(--text-muted); font-size: .67rem; }
   .chat-policy-label { margin-bottom: .1rem; color: var(--text); font-size: .65rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
   .chat-policy-empty { color: var(--text-muted); font-size: .67rem; }
+  .chat-policy-help { color: var(--text-muted); font-size: .62rem; margin-bottom: .08rem; }
   .chat-policy-error { margin: 0; color: var(--danger, #ef4444); font-size: .67rem; }
   .chat-participants { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
   .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }
