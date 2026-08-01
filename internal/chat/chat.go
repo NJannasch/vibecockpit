@@ -99,6 +99,7 @@ type SendOpts struct {
 	Model      string       `json:"model,omitempty"`
 	MCPServers []string     `json:"mcpServers,omitempty"`
 	Context    []ContextRef `json:"context,omitempty"`
+	SessionID  string       `json:"sessionId,omitempty"`
 	Tools      []string     `json:"tools,omitempty"`
 }
 
@@ -488,17 +489,17 @@ func formatContext(refs []ContextRef) string {
 }
 
 func (m *Manager) runAgent(chatDir, tool, model, prompt string) (string, error) {
-	return m.runAgentContext(context.Background(), chatDir, tool, model, prompt, nil)
+	return m.runAgentContext(context.Background(), chatDir, tool, model, prompt, nil, "")
 }
 
-func (m *Manager) runAgentContext(ctx context.Context, chatDir, tool, model, prompt string, progress func(string)) (string, error) {
+func (m *Manager) runAgentContext(ctx context.Context, chatDir, tool, model, prompt string, progress func(string), sessionID string) (string, error) {
 	tc := runner.ToolConfigFor(tool)
 	binPath := runner.ResolveBin(m.cfg, tool, tc.Bin)
 	if binPath == "" {
 		return "", fmt.Errorf("could not find %q in PATH", tc.Bin)
 	}
 
-	args := runner.BuildArgs(tc, model, prompt)
+	args := runner.BuildArgsWithSession(tc, model, prompt, false, sessionID)
 	cmd := exec.CommandContext(ctx, binPath, args...)
 	cmd.Dir = chatDir
 	cmd.Env = runner.BuildEnvForChat(m.cfg, binPath)

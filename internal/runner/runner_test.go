@@ -183,6 +183,29 @@ func TestEnsureMCPConfigInjectsRegistryServers(t *testing.T) {
 	}
 }
 
+func TestBuildArgsWithSession(t *testing.T) {
+	tests := []struct {
+		tool string
+		want []string
+	}{
+		{"claude", []string{"--resume", "sess-1", "-p", "continue"}},
+		{"codex", []string{"exec", "resume", "sess-1", "continue"}},
+		{"kimi", []string{"--session", "sess-1", "--prompt", "continue"}},
+		{"gemini", []string{"--yolo", "--resume", "sess-1", "-p", "continue"}},
+		{"agy", []string{"--dangerously-skip-permissions", "--conversation", "sess-1", "-p", "continue"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.tool, func(t *testing.T) {
+			args := buildArgsWithSession(toolConfigFor(tt.tool), "", "continue", false, "sess-1")
+			for _, want := range tt.want {
+				if !contains(args, want) {
+					t.Fatalf("args=%v missing %q", args, want)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildArgsReadonly(t *testing.T) {
 	claudeArgs := buildArgs(toolConfigFor("claude"), "", "review this", true)
 	joined := ""

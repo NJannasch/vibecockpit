@@ -509,9 +509,20 @@ func toolConfigFor(tool string) toolConfig {
 }
 
 func buildArgs(tc toolConfig, model, prompt string, readonly bool) []string {
+	return buildArgsWithSession(tc, model, prompt, readonly, "")
+}
+
+// BuildArgsWithSession adds provider-native continuation flags when a provider
+// exposes a stable non-interactive resume command. An empty session ID keeps
+// the original fresh-run behavior.
+func buildArgsWithSession(tc toolConfig, model, prompt string, readonly bool, sessionID string) []string {
 	switch tc.bin {
 	case "claude":
-		args := []string{"-p", prompt, "--permission-mode", "dontAsk", "--allowedTools"}
+		args := []string{}
+		if sessionID != "" {
+			args = append(args, "--resume", sessionID)
+		}
+		args = append(args, "-p", prompt, "--permission-mode", "dontAsk", "--allowedTools")
 		if readonly {
 			args = append(args, readonlyAllowedTools()...)
 		} else {
@@ -523,6 +534,9 @@ func buildArgs(tc toolConfig, model, prompt string, readonly bool) []string {
 		return args
 	case "codex":
 		args := []string{"exec"}
+		if sessionID != "" {
+			args = append(args, "resume", sessionID)
+		}
 		if readonly {
 			args = append(args, "--sandbox", "read-only")
 		}
@@ -532,19 +546,40 @@ func buildArgs(tc toolConfig, model, prompt string, readonly bool) []string {
 		args = append(args, prompt)
 		return args
 	case "gemini":
-		args := []string{"--yolo", "-p", prompt}
+		args := []string{"--yolo"}
+		if sessionID != "" {
+			args = append(args, "--resume", sessionID)
+		}
+		args = append(args, "-p", prompt)
 		if model != "" {
 			args = append(args, "--model", model)
 		}
 		return args
 	case "agy":
-		return []string{"--dangerously-skip-permissions", "-p", prompt}
+		args := []string{"--dangerously-skip-permissions"}
+		if sessionID != "" {
+			args = append(args, "--conversation", sessionID)
+		}
+		return append(args, "-p", prompt)
 	case "opencode":
 		args := []string{"run"}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
 		args = append(args, prompt)
+		return args
+	case "kimi":
+		if sessionID != "" {
+			args := []string{"--session", sessionID, "--prompt", prompt}
+			if model != "" {
+				args = append(args, "--model", model)
+			}
+			return args
+		}
+		args := []string{"--prompt", prompt}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
 		return args
 	default:
 		return []string{prompt}
@@ -1001,7 +1036,12 @@ func ResolveBin(cfg *config.Config, provName, bin string) string {
 
 // BuildArgs exposes buildArgs for use by the chat package.
 func BuildArgs(tc ToolConfig, model, prompt string) []string {
-	return buildArgs(toolConfig{bin: tc.Bin, mcpFile: tc.MCPFile, mcpKey: tc.MCPKey, permFile: tc.PermFile}, model, prompt, false)
+	return BuildArgsWithSession(tc, model, prompt, false, "")
+}
+
+// BuildArgsWithSession exposes provider-native continuation arguments to Chat.
+func BuildArgsWithSession(tc ToolConfig, model, prompt string, readonly bool, sessionID string) []string {
+	return buildArgsWithSession(toolConfig{bin: tc.Bin, mcpFile: tc.MCPFile, mcpKey: tc.MCPKey, permFile: tc.PermFile}, model, prompt, readonly, sessionID)
 }
 
 // BuildEnvForChat builds environment variables for chat agent processes.

@@ -9,7 +9,7 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
-Remaining work is provider-native resumable execution and usage-based billing, richer policy evidence
+Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer policy evidence
 and causality correlation, platform delivery workers for external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references
@@ -1547,7 +1547,7 @@ and the conversation UI is useful before agent execution is connected.
 - [ ] Add the `TurnExecutor` adapter over the current Harness and runner.
 - [ ] Translate tracker state, logs, costs, sessions, and completion into turn
   events and normal agent-authored response messages.
-- [x] Add eye/claimed reaction, durable activity history, stop, retry, Open in Agent Monitor actions, and estimated session cost/session links. Live provider-native tool-call activity and provider token evidence are projected into the originating thread; resumable execution and usage-based billing remain pending.
+- [x] Add eye/claimed reaction, durable activity history, stop, retry, Open in Agent Monitor actions, and estimated session cost/session links. Live provider-native tool-call activity and provider token evidence are projected into the originating thread; provider-native retry continuation is now available when a correlated session exists; mid-tool approval continuation and usage-based billing remain pending.
 - [ ] Remove the global synchronous lock from the current Chat request path.
 - [ ] Add tests for simultaneous DMs, several agents in one channel, queued
   messages, provider failures, process crashes, cancellation, and restart recovery.

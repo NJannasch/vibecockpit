@@ -241,7 +241,7 @@ Implementation note: the durable local collaboration core, live Slack-like UI,
 open/private channels with discover/join and explicit message/reaction/schedule/webhook/finding watcher activation/replies, typed context picker, resolved backlinks, approvals, retry-safe resume handoffs, retries, provider
 profiles, cross-surface Chat handoffs, and mobile channel drawer are now shipped
 on `feat/harness`. The unchecked items below are not placeholders for that work;
-they identify the remaining gaps: provider-native resumability/billing, richer policy evidence,
+they identify the remaining gaps: provider-native mid-tool resumability/billing, richer policy evidence,
 causality evidence, platform-specific external adapter workers, and broad automated UI/load verification. Initial
 external-input and sensitive-output influence findings are now shipped with evidence and
 correlation wording.
@@ -268,12 +268,12 @@ correlation wording.
   channel policy permits it; every action links back to the originating message,
   thread, agent run, trace, and audit record.
 - [x] Project resolved context links into durable artifact cards in the agent reply thread; the cards expose local routes for sessions, terminals, findings, tasks, and runs.
-- [x] Stream redacted provider progress lines and durable turn activity into the thread; completed turns add redacted provider-native tool-call artifacts linked to Behavior traces, and running turns now project redacted tool-call replies into the originating thread; completed turns also attach provider token-count and estimated-cost evidence, persist observed token snapshots on the durable turn, and link matching Behavior findings when available. Provider-native continuation, diffs, and true usage-based billing remain pending. Failed/interrupted turns retain retry and monitor actions.
+- [x] Stream redacted provider progress lines and durable turn activity into the thread; completed turns add redacted provider-native tool-call artifacts linked to Behavior traces, and running turns now project redacted tool-call replies into the originating thread; completed turns also attach provider token-count and estimated-cost evidence, persist observed token snapshots on the durable turn, and link matching Behavior findings when available. Provider-native retry continuation is shipped for Claude, Codex, Kimi, Gemini, and Agy; mid-tool approval continuation, diffs, and true usage-based billing remain pending. Failed/interrupted turns retain retry and monitor actions.
 - [ ] Start with local persistence and existing HTTP/WebSocket contracts. Defer
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.
 
-Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls, explicit channel/group message/reaction/schedule/webhook/finding watchers, an authenticated inbound adapter bridge with durable mappings/outbox, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native resumable execution and usage-based billing, followed by richer causality evidence, expression-based trigger predicates, and platform-specific delivery workers. Scheduler prompt/result delivery into Chat is now shipped.
+Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls, explicit channel/group message/reaction/schedule/webhook/finding watchers, an authenticated inbound adapter bridge with durable mappings/outbox, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native mid-tool approval continuation and usage-based billing, followed by richer causality evidence, expression-based trigger predicates, and platform-specific delivery workers. Scheduler prompt/result delivery into Chat is now shipped.
 
 The next structured-work slice is also shipped: a thread Task action creates a Planner task from the root message and typed context, then persists a board-task artifact for navigation back to Planner.
 

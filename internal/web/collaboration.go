@@ -642,9 +642,15 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		Tools        []string                   `json:"tools"`
 		Capabilities []string                   `json:"capabilities"`
 		Reason       string                     `json:"reason"`
+		SessionID    string                     `json:"sessionId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Content) == "" {
 		jsonError(w, "content is required", http.StatusBadRequest)
+		return
+	}
+	req.SessionID = strings.TrimSpace(req.SessionID)
+	if len(req.SessionID) > 200 {
+		jsonError(w, "sessionId is too long", http.StatusBadRequest)
 		return
 	}
 	conversation, _, err := s.collab.GetConversation(id, localActorID)
@@ -703,6 +709,12 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		agentTargets = collaborationAgentTargets(legacyChat, req.Content, req.ReplyToID, req.Tools)
 	} else {
 		agentTargets = append([]string(nil), req.Tools...)
+	}
+	if req.SessionID != "" {
+		if len(agentTargets) != 1 || !s.hasProviderSession(agentTargets[0], req.SessionID) {
+			jsonError(w, "provider session is not available for this agent", http.StatusBadRequest)
+			return
+		}
 	}
 	turnThreadID := req.ThreadID
 	turnReplyToID := req.ReplyToID
@@ -785,7 +797,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	legacyContext := contextRefsForAgent(contextRefs)
 	result, err := s.chatMgr.SendMessageAsync(s.ctx, id, chat.SendOpts{
 		Content: req.Content, ThreadID: turnThreadID, ReplyToID: turnReplyToID, MessageID: messageID,
-		Tool: req.Tool, Model: req.Model, MCPServers: req.MCPServers, Context: legacyContext, Tools: agentTargets,
+		Tool: req.Tool, Model: req.Model, MCPServers: req.MCPServers, Context: legacyContext, Tools: agentTargets, SessionID: req.SessionID,
 	})
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusInternalServerError)
@@ -794,6 +806,23 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "turn": result.Turn, "turns": result.Turns})
+}
+
+func (s *server) hasProviderSession(tool, sessionID string) bool {
+	tool = strings.TrimSpace(tool)
+	sessionID = strings.TrimSpace(sessionID)
+	if tool == "" || sessionID == "" {
+		return false
+	}
+	if s.sessionCache == nil {
+		return true
+	}
+	for _, session := range s.sessionCache.getSessions(false) {
+		if session.Provider == tool && session.ID == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 // handleExternalCollaborationMessage is the transport-neutral inbound

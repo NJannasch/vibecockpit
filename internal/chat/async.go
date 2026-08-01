@@ -129,7 +129,7 @@ func (m *Manager) executeTurn(item queuedTurn) {
 			current.Progress = value
 		})
 	}
-	response, err := m.runAgentContext(ctx, m.chatDir(chatID), turn.Tool, turn.Model, m.buildAsyncPrompt(snapshot), progress)
+	response, err := m.runAgentContext(ctx, m.chatDir(chatID), turn.Tool, turn.Model, m.buildAsyncPrompt(snapshot), progress, turn.SessionID)
 	completed := time.Now().UTC()
 	if err != nil {
 		if ctx.Err() != nil {

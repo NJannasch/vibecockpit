@@ -14,6 +14,7 @@
   let messageInput = $state("");
   let msgTool = $state("");
   let msgModel = $state("");
+  let resumeSessionID = $state("");
   let chatFiles = $state([]);
   let showFiles = $state(false);
   let viewingFile = $state(null);
@@ -931,6 +932,10 @@
       const body = { content };
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
+      if (resumeSessionID) {
+        body.sessionId = resumeSessionID;
+        body.tools = [msgTool || tool];
+      }
       if (durableMode && requestedCapabilities.length) body.capabilities = [...requestedCapabilities];
       if (durableMode && approvalReason.trim()) body.reason = approvalReason.trim();
       if (threadTargetIDForPayload) {
@@ -959,6 +964,7 @@
       replyTo = null;
       approvalReason = "";
       requestedCapabilities = [];
+      resumeSessionID = "";
     } catch (e) {
       activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + e.message, timestamp: new Date().toISOString(), status: "failed" }];
     }
@@ -976,6 +982,9 @@
     if (!original || original.deletedAt) return;
     messageInput = original.content || "";
     attachedContext = [...(original.context || [])];
+    resumeSessionID = turn.sessionId || "";
+    msgTool = turn.provider || turn.tool || msgTool;
+    msgModel = turn.model || msgModel;
     activeThreadID = original.threadId || original.id || "";
     replyTo = original;
     contextOpen = false;
@@ -1672,6 +1681,12 @@
             <button onclick={() => replyTo ? clearReply() : closeThread()} aria-label="Clear reply target" title="Clear reply target">×</button>
           </div>
         {/if}
+        {#if resumeSessionID}
+          <div class="chat-resume-banner" role="status">
+            <span>Continuing {msgTool || activeChat.tool} session · {resumeSessionID.slice(0, 12)}…</span>
+            <button onclick={() => { resumeSessionID = ""; }} aria-label="Start a fresh retry" title="Start a fresh retry">Fresh retry</button>
+          </div>
+        {/if}
         {#if attachedContext.length > 0}
           <div class="chat-context-chips" aria-label="Attached context">
             {#each attachedContext as ref (contextKey(ref))}
@@ -2147,6 +2162,8 @@
   .chat-msg-model { font-weight: 400; opacity: .6; margin-left: .3rem; }
   .chat-form-hint { font-size: .7rem; color: var(--text-muted); margin-top: .2rem; display: block; }
 
+  .chat-resume-banner { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .35rem .55rem; border: 1px solid color-mix(in srgb, var(--primary) 45%, var(--border)); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--primary) 8%, var(--surface)); color: var(--text-muted); font-size: .68rem; }
+  .chat-resume-banner button { border: 0; background: transparent; color: var(--primary); font: inherit; font-size: .67rem; cursor: pointer; }
   .chat-reply-banner { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .25rem .45rem; margin-bottom: .35rem; border-left: 2px solid var(--primary); background: var(--bg); color: var(--text-muted); font-size: .7rem; }
   .chat-reply-banner button { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: .9rem; }
 
