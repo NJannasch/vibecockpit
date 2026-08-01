@@ -1368,6 +1368,40 @@
             <article class="chat-thread-root">
               <div class="chat-thread-author">{root.role === "user" ? "You" : (root.tool || activeChat.tool)} <time>{new Date(root.createdAt || root.timestamp).toLocaleString()}</time></div>
               {#if root.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(root.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{root.content}</div>{/if}
+              {#if root.context?.length}
+                <div class="chat-msg-context chat-thread-context">
+                  {#each root.context as ref (contextKey(ref))}
+                    {#if ref.route}<button class="chat-msg-context-ref" class:chat-context-unavailable={ref.resolved && !ref.authorized} onclick={() => openContextRef(ref)} title="Open attached context">{ref.kind} · {ref.label} ↗</button>
+                    {:else if ref.resolved && !ref.authorized}<span class="chat-context-unavailable">{ref.kind} · {ref.label} · unavailable</span>
+                    {:else}<span>{ref.kind} · {ref.label}</span>{/if}
+                  {/each}
+                </div>
+              {/if}
+              {#if root.receivedContext?.length}
+                <details class="chat-received-context chat-thread-received-context">
+                  <summary>What the agent received · {root.receivedContext.length} items</summary>
+                  <div class="chat-received-context-list">
+                    {#each root.receivedContext as item (item.agent + item.kind + item.entityId + item.source)}
+                      <div class="chat-received-context-item">
+                        <span class="chat-context-kind">{item.agent} · {item.kind}</span><strong>{item.label}</strong>
+                        {#if item.sensitive}<em>Sensitive redacted</em>{/if}{#if item.authorized === false}<em class="chat-context-unavailable">Unavailable or not authorized</em>{/if}
+                        {#if item.truncated}<em>Truncated</em>{/if}{#if item.snapshot}<small>{item.snapshot}</small>{/if}
+                      </div>
+                    {/each}
+                  </div>
+                </details>
+              {/if}
+              {#if root.artifacts?.length}
+                <div class="chat-artifacts chat-thread-root-artifacts" aria-label="Linked artifacts">
+                  {#each root.artifacts as artifact (artifact.id)}
+                    <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
+                      <span class="chat-artifact-kind">{artifact.kind}</span>
+                      <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}</span>
+                      <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
             </article>
             {@const threadTurns = (activeChat.activeTurns || []).filter(turn => (turn.status === "queued" || turn.status === "running") && turn.messageId === root.id)}
             {@const threadHistory = (activeChat.activeTurns || []).filter(turn => turn.messageId === root.id).sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")))}
@@ -1775,6 +1809,9 @@
   .chat-thread-close { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 1.1rem; padding: .1rem .25rem; }
   .chat-thread-close:hover { color: var(--text); }
   .chat-thread-root { margin: .7rem .7rem .35rem; padding: .65rem; border-left: 2px solid var(--primary); background: var(--bg); }
+  .chat-thread-context { margin-top: .45rem; }
+  .chat-thread-received-context { margin-top: .45rem; }
+  .chat-thread-root-artifacts { margin-top: .45rem; }
   .chat-thread-activity { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; margin: .35rem .7rem; padding: .45rem .55rem; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: .68rem; }
   .chat-thread-activity-detail { color: var(--text-muted); }
   .chat-thread-approval { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .35rem .7rem; padding: .5rem; border: 1px solid var(--border); background: var(--surface); font-size: .68rem; }
