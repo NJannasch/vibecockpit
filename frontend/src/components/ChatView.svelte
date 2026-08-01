@@ -40,6 +40,11 @@
   let policyOpen = $state(false);
   let policyBusy = $state(false);
   let policyError = $state("");
+  let boardOptions = $state([]);
+  let taskOpen = $state(false);
+  let taskBusy = $state(false);
+  let taskError = $state("");
+  let taskForm = $state({ board: "", title: "", priority: "medium", description: "", tool: "", model: "" });
   let approvalBusy = $state({});
   let editingMessage = $state(null);
   let mentionQuery = $state(null);
@@ -281,6 +286,38 @@
   }
   function openArtifact(artifact) {
     openContextRef({ route: artifact?.route });
+  }
+
+  async function openTaskCreator() {
+    const root = threadRootMessage();
+    if (!durableMode || !root) return;
+    taskError = "";
+    try {
+      boardOptions = await requestJSON("/api/boards", {}, "Boards are unavailable");
+      if (!taskForm.board && boardOptions.length) taskForm = { ...taskForm, board: boardOptions[0].name };
+      taskForm = { ...taskForm, title: taskForm.title || (root.content || "").split("\n")[0].slice(0, 120), description: taskForm.description || root.content || "" };
+      taskOpen = true;
+    } catch (error) {
+      taskError = error.message;
+    }
+  }
+
+  async function createTaskFromThread() {
+    const root = threadRootMessage();
+    if (!root || taskBusy || !taskForm.board || !taskForm.title.trim()) return;
+    taskBusy = true;
+    taskError = "";
+    try {
+      const endpoint = "/api/collaboration/conversations/" + encodeURIComponent(activeChat.id) + "/messages/" + encodeURIComponent(root.id) + "/task";
+      await requestJSON(endpoint, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(taskForm) }, "Task could not be created");
+      taskOpen = false;
+      taskForm = { ...taskForm, title: "", description: "" };
+      activeChat = await fetchChat(activeChat.id);
+    } catch (error) {
+      taskError = error.message;
+    } finally {
+      taskBusy = false;
+    }
   }
 
   function openContextRef(ref) {
@@ -1407,6 +1444,7 @@
         <aside class="chat-thread-panel" aria-label="Message thread">
           <div class="chat-thread-header">
             <div><strong>Thread</strong><small>{threadReplyCount(threadRootMessage())} replies</small></div>
+            <button class="chat-thread-task" onclick={openTaskCreator} title="Create a Planner task from this thread">Task</button>
             <button class="chat-thread-close" onclick={closeThread} aria-label="Close thread" title="Close thread">×</button>
           </div>
           {#if threadRootMessage()}
@@ -1537,6 +1575,24 @@
             {/if}
           </div>
         </aside>
+      {/if}
+      {#if taskOpen}
+        <div class="chat-task-overlay" role="presentation">
+          <div class="chat-task-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-task-title">
+            <div class="chat-task-dialog-header"><div><strong id="chat-task-title">Create Planner task</strong><small>From this thread · {threadRootMessage()?.context?.length || 0} context refs</small></div><button class="chat-thread-close" onclick={() => { taskOpen = false; }} aria-label="Close task dialog">×</button></div>
+            {#if boardOptions.length === 0}
+              <p class="chat-task-empty">No boards are available. Create one in Planner first.</p>
+            {/if}
+            {#if boardOptions.length > 0}
+              <label class="chat-task-field">Board<select bind:value={taskForm.board}>{#each boardOptions as board (board.name)}<option value={board.name}>{board.name}{board.project ? " · " + board.project : ""}</option>{/each}</select></label>
+              <label class="chat-task-field">Title<input bind:value={taskForm.title} maxlength="120" /></label>
+              <label class="chat-task-field">Priority<select bind:value={taskForm.priority}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+              <label class="chat-task-field">Description<textarea rows="5" bind:value={taskForm.description}></textarea></label>
+              {#if taskError}<p class="chat-policy-error" role="alert">{taskError}</p>{/if}
+              <div class="chat-task-dialog-actions"><button class="btn-secondary" onclick={() => { taskOpen = false; }}>Cancel</button><button class="btn-primary" onclick={createTaskFromThread} disabled={taskBusy || !taskForm.board || !taskForm.title.trim()}>{taskBusy ? "Creating..." : "Create task"}</button></div>
+            {/if}
+          </div>
+        </div>
       {/if}
       </div>
       <div class="chat-input-area">
@@ -1707,7 +1763,7 @@
   .chat-item-unread { min-width: 1rem; padding: .05rem .25rem; border-radius: 999px; background: var(--primary); color: white; font-size: .6rem; font-weight: 700; text-align: center; }
 
   .chat-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-  .chat-workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  .chat-workspace { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; }
 
   .chat-header {
     display: flex; justify-content: space-between; align-items: center;
@@ -1723,6 +1779,8 @@
   .chat-header-meta { font-size: .75rem; color: var(--text-muted); margin-left: .5rem; }
   .chat-header-topic { display: block; margin-top: .18rem; max-width: min(60vw, 520px); overflow: hidden; color: var(--text-muted); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
   .chat-header-actions { display: flex; align-items: center; gap: .4rem; }
+  .chat-thread-task { margin-left: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .2rem .45rem; font: inherit; font-size: .65rem; cursor: pointer; }
+  .chat-thread-task:hover { border-color: var(--primary); color: var(--primary); }
   .chat-policy-toggle { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .25rem .5rem; font: inherit; font-size: .7rem; cursor: pointer; color: var(--text); }
   .chat-policy-toggle:hover { border-color: var(--primary); color: var(--primary); }
   .chat-files-toggle {
@@ -1827,6 +1885,16 @@
   .chat-capability-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
   .chat-capability-grid label { display: flex; align-items: center; gap: .25rem; color: var(--text-muted); font-size: .68rem; }
 
+  .chat-task-overlay { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1rem; background: color-mix(in srgb, var(--bg) 72%, transparent); }
+  .chat-task-dialog { width: min(34rem, 100%); display: flex; flex-direction: column; gap: .6rem; padding: .85rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); box-shadow: 0 16px 40px rgba(0,0,0,.2); }
+  .chat-task-dialog-header { display: flex; align-items: flex-start; gap: .5rem; }
+  .chat-task-dialog-header > div { display: flex; flex-direction: column; gap: .15rem; min-width: 0; flex: 1; }
+  .chat-task-dialog-header strong { font-size: .82rem; }
+  .chat-task-dialog-header small, .chat-task-empty { color: var(--text-muted); font-size: .67rem; }
+  .chat-task-field { display: flex; flex-direction: column; gap: .2rem; color: var(--text-muted); font-size: .68rem; }
+  .chat-task-field input, .chat-task-field select, .chat-task-field textarea { box-sizing: border-box; width: 100%; padding: .38rem .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); font: inherit; font-size: .72rem; }
+  .chat-task-field textarea { resize: vertical; }
+  .chat-task-dialog-actions { display: flex; justify-content: flex-end; gap: .4rem; }
   .chat-policy-panel { display: flex; flex-direction: column; gap: .45rem; padding: .55rem 1rem; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--primary) 5%, var(--bg)); }
   .chat-policy-heading { display: flex; flex-direction: column; gap: .12rem; }
   .chat-policy-heading strong { font-size: .75rem; }

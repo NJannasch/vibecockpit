@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
+	"vibecockpit/internal/board"
 	"vibecockpit/internal/chat"
 	"vibecockpit/internal/collaboration"
+	"vibecockpit/internal/harness"
 )
 
 const localActorID = "local-user"
@@ -186,6 +189,104 @@ func (s *server) syncCollaborationAgentRoster(conversationID string) error {
 		}
 	}
 	return s.chatMgr.SetAgentTools(conversationID, tools)
+}
+
+func (s *server) handleCreateCollaborationTask(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	conversationID := r.PathValue("id")
+	messageID := r.PathValue("messageId")
+	message, err := s.collab.GetMessage(messageID, localActorID)
+	if err != nil || message.ConversationID != conversationID {
+		jsonError(w, "thread message not found", http.StatusNotFound)
+		return
+	}
+	var req struct {
+		Board       string   `json:"board"`
+		Title       string   `json:"title"`
+		Priority    string   `json:"priority"`
+		Description string   `json:"description"`
+		Tool        string   `json:"tool"`
+		Model       string   `json:"model"`
+		Role        string   `json:"role"`
+		Template    string   `json:"template"`
+		Acceptance  []string `json:"acceptance"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid task request", http.StatusBadRequest)
+		return
+	}
+	req.Board = strings.TrimSpace(req.Board)
+	if req.Board == "" {
+		jsonError(w, "board is required", http.StatusBadRequest)
+		return
+	}
+	boards, _ := s.discoverBoards()
+	b := board.FindBoard(boards, req.Board)
+	if b == nil {
+		jsonError(w, "board not found", http.StatusNotFound)
+		return
+	}
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = strings.TrimSpace(strings.SplitN(message.Content, "\n", 2)[0])
+		if len(title) > 120 {
+			title = title[:120]
+		}
+	}
+	if title == "" {
+		jsonError(w, "title is required", http.StatusBadRequest)
+		return
+	}
+	description := strings.TrimSpace(req.Description)
+	if description == "" {
+		description = strings.TrimSpace(message.Content)
+	}
+	description += "\n\nSource thread: /chat?conversation=" + url.QueryEscape(conversationID) + "&thread=" + url.QueryEscape(messageID)
+	if len(message.Context) > 0 {
+		description += "\n\nContext:"
+		for _, ref := range message.Context {
+			line := "\n- " + strings.TrimSpace(ref.Label)
+			if ref.Snapshot != "" {
+				line += ": " + strings.TrimSpace(ref.Snapshot)
+			}
+			description += line
+		}
+	}
+	b.AddTask(title, req.Priority, description)
+	task := &b.Tasks[len(b.Tasks)-1]
+	task.Tool, task.Model, task.Role, task.Acceptance = req.Tool, req.Model, req.Role, req.Acceptance
+	task.CreatedBy = "chat"
+	if req.Template != "" {
+		tmpl, templateErr := s.templateByName(req.Template)
+		if templateErr != nil {
+			jsonError(w, templateErr.Error(), http.StatusBadRequest)
+			return
+		}
+		harness.ApplyTemplate(task, *tmpl)
+	}
+	if err := b.Save(); err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	route := "/planner/" + url.PathEscape(b.Name) + "?task=" + url.QueryEscape(task.ID)
+	threadID := message.ThreadID
+	if threadID == "" {
+		threadID = messageID
+	}
+	artifact, artifactEvent, artifactErr := s.collab.CreateArtifact(collaboration.Artifact{
+		ConversationID: conversationID, MessageID: messageID, ThreadID: threadID,
+		Kind: "board_task", Title: task.Title, EntityID: b.Name + ":" + task.ID, Route: route,
+		Summary: b.Name + " · " + task.Status + " · " + task.Priority,
+	}, localActorID)
+	response := map[string]any{"task": task, "artifact": artifact, "artifactEvent": artifactEvent}
+	if artifactErr != nil {
+		response["artifactError"] = artifactErr.Error()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 func (s *server) handleUpdateCollaborationPolicy(w http.ResponseWriter, r *http.Request) {

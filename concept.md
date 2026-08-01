@@ -186,6 +186,8 @@ existing domain APIs. It should not copy their business logic into chat handlers
 
 Conversation policy is durable per channel or group. New conversations conservatively require approval for write, network, GitHub, terminal, sensitive-read, and destructive capabilities. Owners and admins can make a capability auto-run or deny it completely from the chat header; denied capabilities are rejected before message persistence or agent activation. Sensitive context automatically adds the sensitive-read gate. Policy changes are stored as auditable events and are visible in the conversation payload so a thread always explains why an agent paused.
 
+Threads can become structured work without losing the conversation: the thread Task action selects an existing Planner board, carries the root message and typed context into the task description, and writes a board-task artifact with a deep link back to Planner. Task creation stays separate from agent execution, so humans can review or run it using the existing board workflow.
+
 ## Attach Context Flow
 
 Context can be attached from either side of the integration.
@@ -1589,7 +1591,7 @@ can explain the complete chain from request to sensitive or external action.
 
 ### Phase 6: Structured work and automation
 
-- [ ] Convert a message or thread into a board task with context and backlinks.
+- [x] Convert a message or thread into a board task with context and backlinks; Chat now exposes a thread-level Planner task dialog and durable board-task artifact.
 - [ ] Post board, acceptance, review, diff, merge, and GitHub outcomes into the
   originating thread.
 - [ ] Let Scheduler post prompts and results into channels.

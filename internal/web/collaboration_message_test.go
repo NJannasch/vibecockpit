@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,4 +189,80 @@ func TestCollaborationMessageIdempotencyPreventsDuplicateTurn(t *testing.T) {
 		}
 	}
 	t.Fatal("idempotent message produced duplicate or missing agent turn")
+}
+
+func TestCollaborationThreadCreatesPlannerTask(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf reply\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ProviderPaths = map[string]string{"claude": fake}
+	handler, closeServer, err := NewServer(cfg, nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeServer()
+	boardBody, _ := json.Marshal(map[string]string{"name": "chat-board", "project": t.TempDir()})
+	boardCreate := httptest.NewRecorder()
+	handler.ServeHTTP(boardCreate, localTestRequest(http.MethodPost, "/api/boards", bytes.NewReader(boardBody)))
+	if boardCreate.Code != http.StatusOK {
+		t.Fatalf("board create status=%d body=%s", boardCreate.Code, boardCreate.Body.String())
+	}
+	conversationBody, _ := json.Marshal(map[string]any{"name": "Task room", "kind": "dm", "agentIds": []string{"claude"}})
+	conversationCreate := httptest.NewRecorder()
+	handler.ServeHTTP(conversationCreate, localTestRequest(http.MethodPost, "/api/collaboration/conversations", bytes.NewReader(conversationBody)))
+	if conversationCreate.Code != http.StatusOK {
+		t.Fatalf("conversation create status=%d body=%s", conversationCreate.Code, conversationCreate.Body.String())
+	}
+	var created map[string]any
+	if err := json.Unmarshal(conversationCreate.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	conversationID, _ := created["conversation"].(map[string]any)["id"].(string)
+	if conversationID == "" {
+		t.Fatalf("missing conversation id: %s", conversationCreate.Body.String())
+	}
+	messageBody, _ := json.Marshal(map[string]string{"content": "Investigate the failing deployment"})
+	message := httptest.NewRecorder()
+	handler.ServeHTTP(message, localTestRequest(http.MethodPost, "/api/collaboration/conversations/"+conversationID+"/messages", bytes.NewReader(messageBody)))
+	if message.Code != http.StatusAccepted {
+		t.Fatalf("message status=%d body=%s", message.Code, message.Body.String())
+	}
+	var messageResponse map[string]any
+	if err := json.Unmarshal(message.Body.Bytes(), &messageResponse); err != nil {
+		t.Fatal(err)
+	}
+	messageID, _ := messageResponse["message"].(map[string]any)["id"].(string)
+	if messageID == "" {
+		t.Fatalf("missing message id: %s", message.Body.String())
+	}
+	taskBody, _ := json.Marshal(map[string]string{"board": "chat-board", "title": "Investigate deployment", "priority": "high"})
+	task := httptest.NewRecorder()
+	handler.ServeHTTP(task, localTestRequest(http.MethodPost, "/api/collaboration/conversations/"+conversationID+"/messages/"+messageID+"/task", bytes.NewReader(taskBody)))
+	if task.Code != http.StatusCreated {
+		t.Fatalf("task status=%d body=%s", task.Code, task.Body.String())
+	}
+	var taskResponse map[string]any
+	if err := json.Unmarshal(task.Body.Bytes(), &taskResponse); err != nil {
+		t.Fatal(err)
+	}
+	artifact := taskResponse["artifact"].(map[string]any)
+	if artifact["kind"] != "board_task" || artifact["route"] == "" || artifact["threadId"] != messageID {
+		t.Fatalf("missing task artifact: %s", task.Body.String())
+	}
+	boardGet := httptest.NewRecorder()
+	handler.ServeHTTP(boardGet, localTestRequest(http.MethodGet, "/api/boards/chat-board", nil))
+	if boardGet.Code != http.StatusOK {
+		t.Fatalf("board status=%d body=%s", boardGet.Code, boardGet.Body.String())
+	}
+	var boardResponse map[string]any
+	if err := json.Unmarshal(boardGet.Body.Bytes(), &boardResponse); err != nil {
+		t.Fatal(err)
+	}
+	tasks := boardResponse["tasks"].([]any)
+	if len(tasks) != 1 || !strings.Contains(tasks[0].(map[string]any)["description"].(string), "Source thread") {
+		t.Fatalf("task lost source thread: %s", boardGet.Body.String())
+	}
 }
