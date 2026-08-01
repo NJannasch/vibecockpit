@@ -238,7 +238,7 @@ record; the harness remains the execution plane and the session/behavior indexes
 remain the evidence plane.
 
 Implementation note: the durable local collaboration core, live Slack-like UI,
-agent activation/replies, typed context picker, resolved backlinks, approvals, retries, provider
+open/private channels with discover/join semantics, agent activation/replies, typed context picker, resolved backlinks, approvals, retries, provider
 profiles, cross-surface Chat handoffs, and mobile channel drawer are now shipped
 on `feat/harness`. The unchecked items below are not placeholders for that work;
 they identify the remaining gaps: durable artifacts,
