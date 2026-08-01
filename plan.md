@@ -241,8 +241,8 @@ Implementation note: the durable local collaboration core, live Slack-like UI,
 agent activation/replies, typed context picker, approvals, retries, provider
 profiles, cross-surface Chat handoffs, and mobile channel drawer are now shipped
 on `feat/harness`. The unchecked items below are not placeholders for that work;
-they identify the remaining gaps: server-side reference resolution, artifacts
-and backlinks, provider-native resumability/cost projections, richer policies,
+they identify the remaining gaps: durable artifacts and backlinks,
+provider-native resumability/cost projections, richer policies,
 causality evidence, external adapters, and broad automated UI/load verification.
 
 - [ ] Model a workspace conversation as channels, threads, direct messages, and

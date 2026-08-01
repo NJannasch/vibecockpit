@@ -4,12 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"vibecockpit/internal/behavior"
+	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/inventory"
 	"vibecockpit/internal/memory"
+	"vibecockpit/internal/provider"
+	"vibecockpit/internal/runner"
 )
 
 type collaborationContextCandidate struct {
@@ -140,6 +145,228 @@ func (s *server) handleCollaborationContextSearch(w http.ResponseWriter, r *http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"results": items, "query": query})
+}
+
+// resolveCollaborationContext canonicalizes references against the server's
+// current read models. Unknown or stale pointers remain inspectable to the
+// human, but are not forwarded to an agent executor.
+func (s *server) resolveCollaborationContext(refs []collaboration.ContextRef) []collaboration.ContextRef {
+	if len(refs) == 0 {
+		return refs
+	}
+	sessions := make(map[string]provider.Session)
+	if s.sessionCache != nil {
+		for _, session := range s.sessionCache.getSessions(false) {
+			sessions[session.ID] = session
+		}
+	}
+	inv := s.contextInventory()
+	profiles, _ := s.collab.ListAgentProfiles()
+	agents := make(map[string]collaboration.AgentProfile, len(profiles))
+	for _, profile := range profiles {
+		agents[profile.ID] = profile
+	}
+	findings := make(map[string]behavior.Finding)
+	if s.behavior != nil {
+		if values, err := s.behavior.Findings(500); err == nil {
+			for _, finding := range values {
+				findings[finding.ID] = finding
+			}
+		}
+	}
+	boards, _ := s.discoverBoards()
+	resolved := make([]collaboration.ContextRef, 0, len(refs))
+	for _, input := range refs {
+		ref := input
+		ref.Resolved = true
+		ref.Authorized = false
+		ref.Reason = "reference is no longer available or authorized"
+		kind := strings.ToLower(strings.TrimSpace(ref.Kind))
+		id := strings.TrimSpace(ref.EntityID)
+		switch kind {
+		case "session":
+			if session, ok := sessions[id]; ok {
+				ref.Authorized = true
+				ref.Source = "sessions"
+				ref.Label = firstNonEmpty(session.Summary, session.FirstPrompt, session.ProjectName, session.ID)
+				ref.Route = "/sessions?session=" + url.QueryEscape(session.ID)
+				ref.Snapshot = firstNonEmpty(session.Provider+" · "+session.Model, session.ProjectPath)
+				ref.Availability = "available"
+			}
+		case "memory":
+			sessionID := id
+			if idx := strings.LastIndex(sessionID, ":"); idx > 0 {
+				sessionID = sessionID[:idx]
+			}
+			if session, ok := sessions[sessionID]; ok {
+				ref.Authorized = true
+				ref.Source = "memory"
+				ref.Label = firstNonEmpty(session.ProjectName, session.Provider, "Memory excerpt")
+				ref.Route = "/memory?session=" + url.QueryEscape(session.ID)
+				ref.Availability = "available"
+			}
+		case "tool":
+			if inv != nil {
+				for _, tool := range inv.Tools {
+					if tool.ID != id {
+						continue
+					}
+					ref.Authorized = true
+					ref.Source = "inventory"
+					ref.Label = tool.Name
+					ref.Route = "/inventory"
+					ref.Snapshot = firstNonEmpty(tool.Version, "available capability")
+					ref.Availability = boolLabel(tool.Installed)
+					break
+				}
+			}
+		case "model":
+			if inv != nil {
+				for _, model := range inv.Models {
+					if model.Provider+":"+model.Model != id {
+						continue
+					}
+					ref.Authorized = true
+					ref.Source = "inventory"
+					ref.Label = model.Model
+					ref.Route = "/inventory"
+					ref.Snapshot = model.Provider + " · " + itoa(model.SessionCount) + " sessions"
+					ref.Availability = "observed"
+					break
+				}
+			}
+		case "mcp":
+			if inv != nil {
+				for _, server := range inv.MCPServers {
+					if server.Name != id {
+						continue
+					}
+					ref.Authorized = true
+					ref.Source = "inventory"
+					ref.Label = server.Name
+					ref.Route = "/settings"
+					ref.Snapshot = firstNonEmpty(server.URL, server.Command, server.Source)
+					ref.Availability = "configured"
+					break
+				}
+			}
+		case "sensitive_resource":
+			if inv != nil {
+				for _, file := range inv.SensitiveFiles {
+					if file.Path != id {
+						continue
+					}
+					ref.Authorized = true
+					ref.Source = "inventory"
+					ref.Sensitive = true
+					ref.Label = file.Name
+					ref.Route = "/inventory"
+					ref.Snapshot = "Sensitive file detected · " + file.Risk
+					ref.Availability = "approval required"
+					break
+				}
+			}
+		case "agent":
+			if profile, ok := agents[id]; ok {
+				ref.Authorized = true
+				ref.Source = "agents"
+				ref.Label = profile.ID
+				ref.Route = "/chat"
+				ref.Snapshot = firstNonEmpty(profile.Role, profile.Provider)
+				ref.Availability = boolLabel(profile.Available)
+			}
+		case "finding":
+			if finding, ok := findings[id]; ok {
+				ref.Authorized = true
+				ref.Source = "behavior"
+				ref.Label = finding.Title
+				ref.Route = "/behavior?finding=" + url.QueryEscape(finding.ID)
+				ref.Snapshot = finding.Severity + " · " + finding.Detail
+				ref.Sensitive = strings.Contains(strings.ToLower(finding.Type), "sensitive")
+				ref.Availability = "available"
+			}
+		case "board_task":
+			parts := strings.SplitN(id, ":", 2)
+			if len(parts) == 2 {
+				for _, current := range boards {
+					if current.Name != parts[0] {
+						continue
+					}
+					for _, task := range current.Tasks {
+						if task.ID != parts[1] {
+							continue
+						}
+						ref.Authorized = true
+						ref.Source = "board"
+						ref.Label = task.Title
+						ref.Route = "/planner/" + url.PathEscape(current.Name) + "?task=" + url.QueryEscape(task.ID)
+						ref.Snapshot = firstNonEmpty(task.Status, task.Description)
+						ref.Availability = firstNonEmpty(task.Tool, current.Defaults.Tool, "available")
+					}
+				}
+			}
+		case "conversation":
+			if message, err := s.collab.GetMessage(id, localActorID); err == nil {
+				ref.Authorized = true
+				ref.Source = "collaboration"
+				ref.Label = "Conversation message"
+				ref.Route = "/chat?conversation=" + url.QueryEscape(message.ConversationID)
+				ref.Snapshot = message.Content
+				ref.Availability = "available"
+			}
+		case "inventory":
+			if inv != nil && (id == "current" || id == "overview") {
+				ref.Authorized = true
+				ref.Source = "inventory"
+				ref.Label = firstNonEmpty(ref.Label, "Tool inventory")
+				ref.Route = "/inventory"
+				ref.Snapshot = fmt.Sprintf("%d tools, %d models, %d MCP servers, %d sensitive files detected.", len(inv.Tools), len(inv.Models), len(inv.MCPServers), len(inv.SensitiveFiles))
+				ref.Availability = "available"
+			}
+		case "behavior":
+			if s.behavior != nil && id == "summary" {
+				ref.Authorized = true
+				ref.Source = "behavior"
+				ref.Label = "Behavior analysis"
+				ref.Route = "/behavior"
+				ref.Availability = "available"
+			}
+		case "costs", "harness":
+			ref.Authorized = true
+			ref.Source = kind
+			ref.Route = "/" + kind
+			ref.Availability = "available"
+		case "agent_run":
+			if run := runner.GetRun(id); run != nil {
+				ref.Authorized = true
+				ref.Source = "agents"
+				ref.Route = "/agents/" + url.PathEscape(id)
+				ref.Snapshot = strings.TrimSpace(strings.Join([]string{run.Status, run.Tool, run.Model, run.Project, run.WorkDir}, " · "))
+				ref.Availability = run.Status
+			}
+		case "scheduled_job":
+			if s.scheduler != nil {
+				for _, job := range s.scheduler.GetJobs() {
+					if job.ID != id {
+						continue
+					}
+					ref.Authorized = true
+					ref.Source = "scheduler"
+					ref.Label = job.Name
+					ref.Route = "/scheduler?job=" + url.QueryEscape(job.ID)
+					ref.Snapshot = strings.TrimSpace(strings.Join([]string{boolLabel(job.Enabled), job.Cron, job.Tool, job.Project}, " · "))
+					ref.Availability = boolLabel(job.Enabled)
+					break
+				}
+			}
+		}
+		if !ref.Authorized {
+			ref.Snapshot = ""
+			ref.Route = ""
+		}
+		resolved = append(resolved, ref)
+	}
+	return resolved
 }
 
 func (s *server) contextInventory() *inventory.Inventory {

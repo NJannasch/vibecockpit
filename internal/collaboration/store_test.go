@@ -257,6 +257,29 @@ func TestStoreContextManifestRedactsAndPersists(t *testing.T) {
 	}
 }
 
+func TestContextManifestPreservesResolutionStatus(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, _, err := s.CreateConversation(Conversation{Kind: "dm", Name: "Context"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := s.AddMessage(Message{
+		ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "review this",
+		Context: []ContextRef{{Kind: "session", EntityID: "gone", Label: "Old session", Resolved: true, Authorized: false, Reason: "reference is stale"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := BuildContextManifest(c, m, "turn-1")
+	if len(manifest.Items) != 2 || manifest.Items[1].Authorized || manifest.Items[1].Reason != "reference is stale" {
+		t.Fatalf("manifest lost resolution status: %+v", manifest)
+	}
+}
+
 func TestStoreMessageLifecycle(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
 	if err != nil {

@@ -83,11 +83,17 @@ type Membership struct {
 }
 
 type ContextRef struct {
-	Kind     string `json:"kind"`
-	EntityID string `json:"entityId,omitempty"`
-	Label    string `json:"label"`
-	Route    string `json:"route,omitempty"`
-	Snapshot string `json:"snapshot,omitempty"`
+	Kind         string `json:"kind"`
+	EntityID     string `json:"entityId,omitempty"`
+	Label        string `json:"label"`
+	Route        string `json:"route,omitempty"`
+	Snapshot     string `json:"snapshot,omitempty"`
+	Source       string `json:"source,omitempty"`
+	Sensitive    bool   `json:"sensitive,omitempty"`
+	Availability string `json:"availability,omitempty"`
+	Resolved     bool   `json:"resolved,omitempty"`
+	Authorized   bool   `json:"authorized,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 type Message struct {

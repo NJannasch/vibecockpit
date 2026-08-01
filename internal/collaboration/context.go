@@ -85,6 +85,10 @@ func NormalizeContextRefs(refs []ContextRef) ([]ContextRef, error) {
 		}
 		ref.Route = strings.TrimSpace(strings.ReplaceAll(ref.Route, "\x00", ""))
 		ref.Snapshot, _ = sanitizeContextSnapshot(ref.Snapshot)
+		// Resolution metadata is server-owned; client-supplied values must never
+		// grant access or make an unverified reference look authoritative.
+		ref.Source, ref.Availability, ref.Reason = "", "", ""
+		ref.Sensitive, ref.Resolved, ref.Authorized = false, false, false
 		if len(ref.Snapshot) > maxContextFieldBytes {
 			ref.Snapshot = ref.Snapshot[:maxContextFieldBytes] + "..."
 		}
@@ -99,7 +103,7 @@ func ContextRequiresSensitiveApproval(refs []ContextRef) bool {
 	for _, ref := range refs {
 		kind := strings.ToLower(ref.Kind)
 		label := strings.ToLower(ref.Label)
-		if kind == "sensitive_resource" || kind == "sensitive-read" || strings.Contains(kind, "secret") || strings.Contains(label, "credential") || strings.Contains(label, "secret") || strings.Contains(label, "sensitive") {
+		if ref.Sensitive || kind == "sensitive_resource" || kind == "sensitive-read" || strings.Contains(kind, "secret") || strings.Contains(label, "credential") || strings.Contains(label, "secret") || strings.Contains(label, "sensitive") {
 			return true
 		}
 	}
@@ -148,7 +152,19 @@ func BuildContextManifest(conversation Conversation, message Message, turnID str
 			label = ref.EntityID
 		}
 		sensitive := kind == "sensitive_resource" || kind == "sensitive-read" || strings.Contains(strings.ToLower(label), "sensitive")
-		add(ContextManifestItem{Kind: kind, EntityID: ref.EntityID, Label: label, Route: ref.Route, Source: "explicit", Snapshot: ref.Snapshot, Authorized: true, Sensitive: sensitive})
+		authorized := true
+		if ref.Resolved {
+			authorized = ref.Authorized
+		}
+		source := ref.Source
+		if source == "" {
+			source = "explicit"
+		}
+		reason := ref.Reason
+		if !authorized && reason == "" {
+			reason = "reference is no longer available or authorized"
+		}
+		add(ContextManifestItem{Kind: kind, EntityID: ref.EntityID, Label: label, Route: ref.Route, Source: source, Snapshot: ref.Snapshot, Authorized: authorized, Sensitive: sensitive || ref.Sensitive, Reason: reason, Truncated: false})
 	}
 	return manifest
 }

@@ -64,8 +64,12 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				}
 				if conversation, _, err := s.collab.GetConversation(chatID, localActorID); err == nil {
 					refs := make([]collaboration.ContextRef, 0, len(message.Context))
-					for _, ref := range message.Context {
-						refs = append(refs, collaboration.ContextRef{Kind: ref.Kind, EntityID: ref.ID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
+					if durableMessage, messageErr := s.collab.GetMessage(message.ID, localActorID); messageErr == nil {
+						refs = durableMessage.Context
+					} else {
+						for _, ref := range message.Context {
+							refs = append(refs, collaboration.ContextRef{Kind: ref.Kind, EntityID: ref.ID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
+						}
 					}
 					manifest := collaboration.BuildContextManifest(conversation, collaboration.Message{ID: message.ID, ConversationID: chatID, ActorID: localActorID, ActorKind: "human", Content: message.Content, Context: refs}, turn.ID)
 					if _, _, err := s.collab.CreateContextManifest(manifest); err != nil {

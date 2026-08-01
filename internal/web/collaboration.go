@@ -25,6 +25,17 @@ type collaborationConversationResponse struct {
 	Manifests    []collaboration.ContextManifest `json:"contextManifests"`
 }
 
+func contextRefsForAgent(refs []collaboration.ContextRef) []chat.ContextRef {
+	result := make([]chat.ContextRef, 0, len(refs))
+	for _, ref := range refs {
+		if ref.Resolved && !ref.Authorized {
+			continue
+		}
+		result = append(result, chat.ContextRef{Kind: ref.Kind, ID: ref.EntityID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
+	}
+	return result
+}
+
 func (s *server) collaborationReady(w http.ResponseWriter) bool {
 	if s.collab == nil {
 		jsonError(w, "collaboration store is unavailable", http.StatusServiceUnavailable)
@@ -358,6 +369,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	contextRefs = s.resolveCollaborationContext(contextRefs)
 	requestedCapabilities := append([]string(nil), req.Capabilities...)
 	if len(agentTargets) > 0 && collaboration.ContextRequiresSensitiveApproval(contextRefs) {
 		requestedCapabilities = append(requestedCapabilities, "sensitive-read")
@@ -413,10 +425,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "status": "sent"})
 		return
 	}
-	legacyContext := make([]chat.ContextRef, 0, len(contextRefs))
-	for _, ref := range contextRefs {
-		legacyContext = append(legacyContext, chat.ContextRef{Kind: ref.Kind, ID: ref.EntityID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
-	}
+	legacyContext := contextRefsForAgent(contextRefs)
 	result, err := s.chatMgr.SendMessageAsync(s.ctx, id, chat.SendOpts{
 		Content: req.Content, ThreadID: turnThreadID, ReplyToID: turnReplyToID, MessageID: messageID,
 		Tool: req.Tool, Model: req.Model, MCPServers: req.MCPServers, Context: legacyContext, Tools: agentTargets,
@@ -457,10 +466,7 @@ func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *htt
 			jsonError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		legacyContext := make([]chat.ContextRef, 0, len(message.Context))
-		for _, ref := range message.Context {
-			legacyContext = append(legacyContext, chat.ContextRef{Kind: ref.Kind, ID: ref.EntityID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
-		}
+		legacyContext := contextRefsForAgent(message.Context)
 		result, err := s.chatMgr.SendMessageAsync(s.ctx, approval.ConversationID, chat.SendOpts{
 			Content: message.Content, ThreadID: approval.ThreadID, ReplyToID: firstNonEmpty(message.ReplyToID, approval.ThreadID), MessageID: message.ID,
 			Tool: approval.Tool, Model: approval.Model, MCPServers: approval.MCPServers, Context: legacyContext, Tools: approval.Tools,

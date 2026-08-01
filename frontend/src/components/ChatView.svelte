@@ -1081,7 +1081,8 @@
             {#if msg.context?.length}
               <div class="chat-msg-context">
                 {#each msg.context as ref (contextKey(ref))}
-                  {#if ref.route}<button class="chat-msg-context-ref" onclick={() => openContextRef(ref)} title="Open attached context">{ref.kind} · {ref.label} ↗</button>
+                  {#if ref.route}<button class="chat-msg-context-ref" class:chat-context-unavailable={ref.resolved && !ref.authorized} onclick={() => openContextRef(ref)} title="Open attached context">{ref.kind} · {ref.label} ↗</button>
+                  {:else if ref.resolved && !ref.authorized}<span class="chat-context-unavailable">{ref.kind} · {ref.label} · unavailable</span>
                   {:else}<span>{ref.kind} · {ref.label}</span>{/if}
                 {/each}
               </div>
@@ -1093,7 +1094,7 @@
                   {#each msg.receivedContext as item (item.agent + item.kind + item.entityId + item.source)}
                     <div class="chat-received-context-item">
                       <span class="chat-context-kind">{item.agent} · {item.kind}</span><strong>{item.label}</strong>
-                      {#if item.sensitive}<em>Sensitive redacted</em>{/if}
+                      {#if item.sensitive}<em>Sensitive redacted</em>{/if}{#if item.authorized === false}<em class="chat-context-unavailable">Unavailable or not authorized</em>{/if}
                       {#if item.truncated}<em>Truncated</em>{/if}
                       {#if item.snapshot}<small>{item.snapshot}</small>{/if}
                     </div>
@@ -1210,7 +1211,7 @@
           <div class="chat-context-chips" aria-label="Attached context">
             {#each attachedContext as ref (contextKey(ref))}
               <span class="chat-context-chip-wrap">
-                <button class="chat-context-chip" onclick={() => removeContext(ref)} title="Remove context"><span>{ref.kind}</span> {ref.label} <b aria-hidden="true">×</b></button>
+                <button class="chat-context-chip" class:chat-context-unavailable={ref.resolved && !ref.authorized} onclick={() => removeContext(ref)} title="Remove context"><span>{ref.kind}</span> {ref.label} <b aria-hidden="true">×</b></button>
                 {#if ref.route}<button class="chat-context-chip-open" onclick={() => openContextRef(ref)} title="Open context source" aria-label={`Open ${ref.label}`}>↗</button>{/if}
               </span>
             {/each}
@@ -1418,6 +1419,7 @@
   .chat-msg-context { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .45rem; }
   .chat-msg-context-ref { border: 1px solid var(--border); border-radius: 999px; padding: .16rem .38rem; background: var(--bg); color: var(--text-muted); cursor: pointer; font: inherit; font-size: .65rem; }
   .chat-msg-context-ref:hover { border-color: var(--primary); color: var(--text); }
+  .chat-context-unavailable { border-color: color-mix(in srgb, var(--warning, #f59e0b) 55%, var(--border)); color: var(--warning, #f59e0b) !important; }
   .chat-context-chip-wrap { display: inline-flex; align-items: stretch; }
   .chat-msg-context span, .chat-context-chip {
     border: 1px solid var(--border); border-radius: 999px; padding: .16rem .38rem;

@@ -9,10 +9,11 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; context search, typed attachments, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces.
 
-Remaining work is server-side entity resolution, durable artifacts/backlinks,
-provider-native resumable execution and costs, causality evidence, external
-adapters, and Playwright/accessibility/load verification. These remain tracked
-in the implementation plan below.
+Remaining work is durable artifacts/backlinks, provider-native resumable execution
+and costs, richer policy and causality evidence, external adapters, and
+Playwright/accessibility/load verification. Context references are now resolved
+against current local read models before agent execution, with stale references
+retained as visible unauthorized items in the manifest.
 
 ## Summary
 
@@ -1545,8 +1546,9 @@ find its durable response and complete run evidence in the original thread.
   Agents, Harness, Boards, Scheduler, Costs, and Terminal where meaningful.
 - [ ] Keep all existing views and routes independently usable; do not move their
   full workflows into the Chat inspector.
-- [ ] Resolve context server-side and persist an inspectable context manifest for
-  every turn.
+- [x] Resolve context server-side against current local read models and persist an
+  inspectable context manifest for every turn. Stale references remain visible but
+  are excluded from provider execution.
 - [ ] Enforce token budgets, sensitivity labels, authorization, truncation, and
   immutable display snapshots.
 - [ ] Add backlinks from runs, findings, sessions, tasks, and terminals to their
