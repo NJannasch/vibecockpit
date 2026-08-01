@@ -359,7 +359,7 @@ func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
-	payload := `{"conversationId":"` + conversation.ID + `","externalConversationId":"telegram-chat-42","externalMessageId":"telegram-msg-7","sender":"nils","content":"Please inspect the deployment"}`
+	payload := `{"conversationId":"` + conversation.ID + `","externalConversationId":"telegram-chat-42","externalMessageId":"telegram-msg-7","sender":"nils","content":"Please inspect the deployment","attachments":[{"name":"report.txt","mediaType":"text/plain","sizeBytes":12,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","externalFileId":"file-7"}]}`
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, localTestRequest(http.MethodPost, "/api/collaboration/adapters/telegram/messages", strings.NewReader(payload)))
 	if rec.Code != http.StatusAccepted {
@@ -374,7 +374,14 @@ func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
 	if err != nil || len(messages) != 2 || messages[1].ExternalSource != "telegram" || messages[1].ActorID != "external-telegram" {
 		t.Fatalf("unexpected external messages=%+v err=%v", messages, err)
 	}
-	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "I will inspect the deployment."}); err != nil {
+	if len(messages[1].Attachments) != 1 || messages[1].Attachments[0].Status != "remote" || messages[1].Attachments[0].ExternalFileID != "file-7" || messages[1].Attachments[0].Route != "" {
+		t.Fatalf("external attachment contract not preserved: %+v", messages[1].Attachments)
+	}
+	attachmentPath := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(attachmentPath, []byte("adapter report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "I will inspect the deployment.", Attachments: []collaboration.Attachment{{Name: "report.txt", MediaType: "text/plain", SizeBytes: 13, SHA256: "0000000000000000000000000000000000000000000000000000000000000000", Status: "ready", StoragePath: attachmentPath}}}); err != nil {
 		t.Fatal(err)
 	}
 	rec = httptest.NewRecorder()
@@ -389,6 +396,9 @@ func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
 		t.Fatalf("unexpected claimed outbox=%+v err=%v", outbox, err)
 	}
 	delivery := outbox.Messages[0]
+	if len(delivery.Message.Attachments) != 1 || delivery.Message.Attachments[0].Status != "ready" || delivery.Message.Attachments[0].Route == "" || delivery.Message.Attachments[0].StoragePath != "" {
+		t.Fatalf("adapter attachment contract not exposed safely: %+v", delivery.Message.Attachments)
+	}
 	receiptBody := strings.NewReader(`{"success":true}`)
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, localTestRequest(http.MethodPost, "/api/collaboration/adapters/telegram/outbox/"+delivery.Message.ID+"/receipt", receiptBody))

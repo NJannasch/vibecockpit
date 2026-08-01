@@ -13,6 +13,13 @@ var attachmentHashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func NewAttachmentID() string { return newID("att") }
 
+func attachmentDownloadRoute(attachment Attachment) string {
+	if attachment.StoragePath == "" || attachment.Status == "deleted" || attachment.Status == "rejected" {
+		return ""
+	}
+	return "/api/collaboration/attachments/" + attachment.ID
+}
+
 func normalizeAttachment(attachment Attachment, conversationID, messageID, threadID string) (Attachment, error) {
 	attachment.ID = strings.TrimSpace(attachment.ID)
 	if attachment.ID == "" {
@@ -40,15 +47,15 @@ func normalizeAttachment(attachment Attachment, conversationID, messageID, threa
 		return Attachment{}, errors.New("attachment hash is invalid")
 	}
 	attachment.StoragePath = strings.TrimSpace(attachment.StoragePath)
-	if attachment.StoragePath == "" || strings.ContainsAny(attachment.StoragePath, "\x00\r\n") {
-		return Attachment{}, errors.New("attachment storage path is required")
+	if strings.ContainsAny(attachment.StoragePath, "\x00\r\n") {
+		return Attachment{}, errors.New("attachment storage path is invalid")
 	}
 	attachment.Status = strings.ToLower(strings.TrimSpace(attachment.Status))
 	if attachment.Status == "" {
 		attachment.Status = "quarantined"
 	}
 	switch attachment.Status {
-	case "quarantined", "ready", "rejected", "deleted":
+	case "quarantined", "ready", "rejected", "deleted", "remote":
 	default:
 		return Attachment{}, fmt.Errorf("unknown attachment status %q", attachment.Status)
 	}
@@ -60,6 +67,13 @@ func normalizeAttachment(attachment Attachment, conversationID, messageID, threa
 	attachment.ExternalFileID = strings.TrimSpace(attachment.ExternalFileID)
 	if len(attachment.ExternalSource) > 80 || len(attachment.ExternalFileID) > 512 {
 		return Attachment{}, errors.New("attachment external identity is too long")
+	}
+	if attachment.StoragePath == "" && (attachment.Status != "remote" || attachment.ExternalSource == "" || attachment.ExternalFileID == "") {
+		return Attachment{}, errors.New("attachment storage path is required unless the attachment is remote")
+	}
+	attachment.Route = ""
+	if attachment.StoragePath != "" && attachment.Status != "deleted" && attachment.Status != "rejected" {
+		attachment.Route = "/api/collaboration/attachments/" + attachment.ID
 	}
 	if attachment.CreatedAt == "" {
 		attachment.CreatedAt = now()
@@ -83,6 +97,7 @@ func loadAttachmentsTx(tx *sql.Tx, messageID string) ([]Attachment, error) {
 		if err := rows.Scan(attachmentScanArgs(&attachment)...); err != nil {
 			return nil, err
 		}
+		attachment.Route = attachmentDownloadRoute(attachment)
 		result = append(result, attachment)
 	}
 	return result, rows.Err()
@@ -100,6 +115,7 @@ func (s *Store) loadAttachments(messageID string) ([]Attachment, error) {
 		if err := rows.Scan(attachmentScanArgs(&attachment)...); err != nil {
 			return nil, err
 		}
+		attachment.Route = attachmentDownloadRoute(attachment)
 		result = append(result, attachment)
 	}
 	return result, rows.Err()
@@ -137,6 +153,7 @@ func (s *Store) DecideAttachment(id, actorID, status string) (Attachment, Event,
 		return attachment, Event{}, fmt.Errorf("attachment cannot be cleared from %s", attachment.Status)
 	}
 	attachment.Status = status
+	attachment.Route = attachmentDownloadRoute(attachment)
 	if _, err := tx.Exec(`UPDATE attachments SET status = ? WHERE id = ? AND status IN ('quarantined', 'ready')`, status, id); err != nil {
 		return Attachment{}, Event{}, err
 	}
@@ -159,5 +176,6 @@ func (s *Store) GetAttachment(id, actorID string) (Attachment, error) {
 	if err := s.requireMembership(attachment.ConversationID, actorID); err != nil {
 		return Attachment{}, err
 	}
+	attachment.Route = attachmentDownloadRoute(attachment)
 	return attachment, nil
 }

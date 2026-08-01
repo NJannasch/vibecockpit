@@ -9,8 +9,8 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
-Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, cross-adapter attachment semantics, and
-Playwright/accessibility/load verification. Watcher-triggered replies now stay in the originating Slack-style thread even when the trigger is a root scheduler, external-adapter, or reaction message. The first Telegram adapter worker now polls,
+Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, and
+Playwright/accessibility/load verification. The adapter-neutral attachment contract now accepts remote metadata, keeps remote files non-downloadable in the local UI, and exposes only server-derived local routes for cleared local files. Watcher-triggered replies now stay in the originating Slack-style thread even when the trigger is a root scheduler, external-adapter, or reaction message. The first Telegram adapter worker now polls,
 threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
@@ -842,7 +842,7 @@ message so agent replies return to the originating topic. A poll claims pending
 or failed messages; the worker posts a receipt to
 `/api/collaboration/adapters/{adapter}/outbox/{messageId}/receipt`. Stale claims
 return to the queue after a short lease, while successful receipts are terminal.
-Typing, inline approval buttons, emoji reactions, inbound media metadata context, and chat/topic-specific routing are supported by the Telegram worker; platform-specific credentials and cross-adapter attachment semantics remain adapter work; local multipart uploads, Telegram file download/quarantine, explicit Chat Clear/Reject decisions, and outbound delivery for cleared attachments are supported.
+Typing, inline approval buttons, emoji reactions, inbound media metadata context, and chat/topic-specific routing are supported by the Telegram worker; local multipart uploads, Telegram file download/quarantine, explicit Chat Clear/Reject decisions, and outbound delivery for cleared attachments are supported. The adapter attachment contract is now transport-neutral: inbound metadata uses `name`, `mediaType`, `sizeBytes`, optional `sha256`, `externalFileId`, and `sensitivity`; the store records `status: remote` with `externalSource` and never accepts an adapter-supplied local path. Outbound messages expose attachment metadata plus a server-derived `route` only when a local file is ready; remote, rejected, or deleted files remain visible as non-downloadable metadata cards. Adapters should fetch local routes through the authenticated collaboration API and report delivery through the existing receipt endpoint.
 
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
@@ -1632,7 +1632,12 @@ board or scheduler redundant.
   message outbox for adapter workers, including leases, attempts, stale-claim
   recovery, and delivery receipts.
 - [ ] Define the complete adapter interface for receive, send, react, typing, approval
-  controls, threads, attachments, and delivery receipts.
+  controls, threads, and delivery receipts.
+- [x] Define the adapter-neutral attachment contract: bounded inbound metadata with
+  `remote` status, external identity, no client-supplied storage paths, and
+  server-derived local download routes only for cleared local files. Chat renders
+  remote metadata as non-downloadable cards and exposes ready local files through
+  the protected attachment route.
 - [x] Add Telegram as the first adapter using the proven `nono-agent` interaction
   vocabulary for polling, allowlists, typing, inbound threads, and outbox sends.
 - [x] Mirror Telegram emoji/custom-emoji reactions into the durable reaction
@@ -1649,7 +1654,9 @@ board or scheduler redundant.
   echo-loop prevention for the transport-neutral bridge.
 - [x] Add Telegram adapter-specific inbound/outbound rate limits with retry-safe polling and outbox backpressure.
 - [x] Define the local attachment quarantine interface: durable Clear/Reject decisions, membership checks, status-change events, and Chat controls now gate reuse and adapter delivery.
-- [ ] Define the complete cross-adapter attachment interface.
+- [x] Define the complete cross-adapter attachment interface for metadata, remote
+  identity, quarantine/clear state, protected local routes, and outbox delivery
+  projection. Remaining work is adapter-specific upload/download implementation.
 - [ ] Add export, backup, restore, retention, archive, and store-integrity tools.
 - [ ] Benchmark 10k, 100k, and 1M events before adding materialized views.
 - [ ] Add load tests for slow WebSocket clients, event replay, queued turns, and

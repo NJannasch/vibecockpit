@@ -698,13 +698,14 @@
   }
 
   function attachmentHref(attachment) {
-    return `/api/collaboration/attachments/${encodeURIComponent(attachment?.id || "")}`;
+    return attachment?.route || undefined;
   }
 
   function attachmentStatusLabel(attachment) {
     if (attachment?.status === "quarantined") return "quarantined · inspect before reuse";
     if (attachment?.status === "rejected") return "blocked";
     if (attachment?.status === "ready") return "cleared for reuse";
+    if (attachment?.status === "remote") return "remote metadata · adapter file";
     return attachment?.status || "available";
   }
 
@@ -1532,10 +1533,10 @@
               <div class="chat-attachments" aria-label="Message attachments">
                 {#each msg.attachments as attachment (attachment.id)}
                   <div class="chat-attachment-row">
-                    <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                    <a class="chat-attachment" class:chat-attachment-unavailable={!attachment.route} href={attachmentHref(attachment)} download={attachment.route ? attachment.name : undefined} target="_blank" rel="noreferrer" title={attachment.route ? "Download attachment" : "Remote attachment metadata; file is not stored locally"}>
                       <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
                       <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
-                      <span aria-hidden="true">↓</span>
+                      <span aria-hidden="true">{attachment.route ? "↓" : "•"}</span>
                     </a>
                     {#if durableMode && attachment.status === "quarantined"}
                       <span class="chat-attachment-actions">
@@ -1644,10 +1645,10 @@
               <div class="chat-attachments" aria-label="Root attachments">
                 {#each root.attachments as attachment (attachment.id)}
                   <div class="chat-attachment-row">
-                    <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                    <a class="chat-attachment" class:chat-attachment-unavailable={!attachment.route} href={attachmentHref(attachment)} download={attachment.route ? attachment.name : undefined} target="_blank" rel="noreferrer" title={attachment.route ? "Download attachment" : "Remote attachment metadata; file is not stored locally"}>
                       <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
                       <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
-                      <span aria-hidden="true">↓</span>
+                      <span aria-hidden="true">{attachment.route ? "↓" : "•"}</span>
                     </a>
                     {#if durableMode && attachment.status === "quarantined"}
                       <span class="chat-attachment-actions">
@@ -1761,10 +1762,10 @@
               <div class="chat-attachments" aria-label="Reply attachments">
                 {#each reply.attachments as attachment (attachment.id)}
                   <div class="chat-attachment-row">
-                    <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                    <a class="chat-attachment" class:chat-attachment-unavailable={!attachment.route} href={attachmentHref(attachment)} download={attachment.route ? attachment.name : undefined} target="_blank" rel="noreferrer" title={attachment.route ? "Download attachment" : "Remote attachment metadata; file is not stored locally"}>
                       <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
                       <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
-                      <span aria-hidden="true">↓</span>
+                      <span aria-hidden="true">{attachment.route ? "↓" : "•"}</span>
                     </a>
                     {#if durableMode && attachment.status === "quarantined"}
                       <span class="chat-attachment-actions">
@@ -2118,6 +2119,8 @@
   .chat-attachment-row { display: flex; align-items: stretch; gap: .3rem; min-width: 0; }
   .chat-attachment { display: flex; align-items: center; gap: .45rem; min-width: 0; flex: 1; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); padding: .38rem .45rem; text-decoration: none; }
   .chat-attachment:hover { border-color: var(--primary); background: var(--surface); }
+  .chat-attachment-unavailable { cursor: default; opacity: .78; }
+  .chat-attachment-unavailable:hover { border-color: var(--border); background: var(--bg); }
   .chat-attachment-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; border: 1px solid var(--border); color: var(--primary); font-size: .85rem; }
   .chat-attachment-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
   .chat-attachment-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .68rem; }

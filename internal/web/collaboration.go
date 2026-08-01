@@ -920,6 +920,14 @@ func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *ht
 		Content              string `json:"content"`
 		ThreadID             string `json:"threadId"`
 		ReplyToID            string `json:"replyToId"`
+		Attachments          []struct {
+			Name           string `json:"name"`
+			MediaType      string `json:"mediaType"`
+			SizeBytes      int64  `json:"sizeBytes"`
+			SHA256         string `json:"sha256"`
+			ExternalFileID string `json:"externalFileId"`
+			Sensitivity    string `json:"sensitivity"`
+		} `json:"attachments"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid adapter message", http.StatusBadRequest)
@@ -930,8 +938,12 @@ func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *ht
 	req.ExternalMessage = strings.TrimSpace(req.ExternalMessage)
 	req.Sender = strings.TrimSpace(req.Sender)
 	req.Content = strings.TrimSpace(sanitize.Text(req.Content))
-	if req.ConversationID == "" || req.ExternalConversation == "" || req.ExternalMessage == "" || req.Content == "" {
-		jsonError(w, "conversationId, externalConversationId, externalMessageId, and content are required", http.StatusBadRequest)
+	if req.ConversationID == "" || req.ExternalConversation == "" || req.ExternalMessage == "" || (req.Content == "" && len(req.Attachments) == 0) {
+		jsonError(w, "conversationId, externalConversationId, externalMessageId, and content or attachments are required", http.StatusBadRequest)
+		return
+	}
+	if len(req.Attachments) > maxCollaborationAttachmentCount {
+		jsonError(w, fmt.Sprintf("at most %d attachments may be sent", maxCollaborationAttachmentCount), http.StatusBadRequest)
 		return
 	}
 	if len(req.Content) > 20000 {
@@ -974,9 +986,27 @@ func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *ht
 			threadID = firstNonEmpty(reply.ThreadID, reply.ID)
 		}
 	}
+	attachments := make([]collaboration.Attachment, 0, len(req.Attachments))
+	for _, input := range req.Attachments {
+		name := strings.TrimSpace(input.Name)
+		fileID := strings.TrimSpace(input.ExternalFileID)
+		if name == "" || fileID == "" {
+			jsonError(w, "external attachments require name and externalFileId", http.StatusBadRequest)
+			return
+		}
+		if input.SizeBytes < 0 || input.SizeBytes > 100*1024*1024 {
+			jsonError(w, "external attachment size is outside the supported range", http.StatusBadRequest)
+			return
+		}
+		attachments = append(attachments, collaboration.Attachment{
+			Name: name, MediaType: strings.TrimSpace(input.MediaType), SizeBytes: input.SizeBytes,
+			SHA256: strings.TrimSpace(input.SHA256), Status: "remote", Sensitivity: strings.TrimSpace(input.Sensitivity),
+			ExternalSource: adapter, ExternalFileID: fileID,
+		})
+	}
 	message, event, err := s.collab.AddMessage(collaboration.Message{
 		ConversationID: conversation.ID, ThreadID: threadID, ReplyToID: replyToID,
-		ActorID: actorID, ActorKind: "external", Content: req.Content, Status: "sent",
+		ActorID: actorID, ActorKind: "external", Content: req.Content, Status: "sent", Attachments: attachments,
 		ExternalSource: adapter, ExternalConversationID: req.ExternalConversation, ExternalMessageID: req.ExternalMessage,
 	})
 	if err != nil {
