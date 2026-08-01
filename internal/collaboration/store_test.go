@@ -3,6 +3,7 @@ package collaboration
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -218,5 +219,33 @@ func TestStoreApprovalLifecycle(t *testing.T) {
 	}
 	if _, _, err := s.CreateApproval(Approval{ConversationID: c.ID, MessageID: m.ID, RequestedBy: "local-user", Capabilities: []string{"unknown"}}); err == nil {
 		t.Fatal("expected unknown capability to be rejected")
+	}
+}
+
+func TestStoreContextManifestRedactsAndPersists(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Context", Project: "/work/project", Host: "local"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "inspect this", Context: []ContextRef{{Kind: "inventory", EntityID: "tools", Label: "Inventory", Snapshot: "api_key=super-secret"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := BuildContextManifest(c, m, "turn-1")
+	if len(manifest.Items) != 3 || !strings.Contains(manifest.Items[2].Snapshot, "[redacted]") || !manifest.Items[2].Sensitive {
+		t.Fatalf("manifest did not redact context: %+v", manifest)
+	}
+	stored, event, err := s.CreateContextManifest(manifest)
+	if err != nil || event.Kind != "context.manifest.created" || stored.TurnID != "turn-1" {
+		t.Fatalf("stored=%+v event=%+v err=%v", stored, event, err)
+	}
+	list, err := s.ListContextManifests(c.ID, "local-user")
+	if err != nil || len(list) != 1 || len(list[0].Items) != 3 {
+		t.Fatalf("manifests=%+v err=%v", list, err)
 	}
 }

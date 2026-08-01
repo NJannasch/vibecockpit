@@ -69,15 +69,22 @@
   function normalizeDurable(data) {
     const conversation = data.conversation || {};
     const turns = data.turns || [];
+    const manifests = data.contextManifests || [];
+    const manifestsByMessage = new Map();
+    for (const manifest of manifests) {
+      const current = manifestsByMessage.get(manifest.messageId) || [];
+      manifestsByMessage.set(manifest.messageId, [...current, manifest]);
+    }
     const turnByMessage = new Map(turns.map(turn => [turn.messageId, turn]));
     const turnByID = new Map(turns.map(turn => [turn.id, turn]));
     const agentTools = [...new Set((data.members || []).filter(member => member.actorId?.startsWith("agent-")).map(member => member.actorId.slice(6)))];
     const messages = (data.messages || []).map(message => {
       const turn = turnByID.get(message.agentTurnId) || turnByMessage.get(message.id);
       const isAgent = message.actorKind === "agent";
-      return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "" };
+      const receivedContext = (manifestsByMessage.get(message.id) || []).flatMap(manifest => (manifest.items || []).map(item => ({ ...item, agent: turnByID.get(manifest.turnId)?.provider || "agent" })));
+      return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "", receivedContext };
     });
-    return { ...conversation, source: "collaboration", messages, approvals: data.approvals || [], agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
+    return { ...conversation, source: "collaboration", messages, approvals: data.approvals || [], contextManifests: manifests, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
   }
 
   async function loadDurable() {
@@ -789,6 +796,21 @@
                 {#each msg.context as ref (contextKey(ref))}<span>{ref.kind} · {ref.label}</span>{/each}
               </div>
             {/if}
+            {#if msg.receivedContext?.length}
+              <details class="chat-received-context">
+                <summary>What the agent received · {msg.receivedContext.length} items</summary>
+                <div class="chat-received-context-list">
+                  {#each msg.receivedContext as item (item.agent + item.kind + item.entityId + item.source)}
+                    <div class="chat-received-context-item">
+                      <span class="chat-context-kind">{item.agent} · {item.kind}</span><strong>{item.label}</strong>
+                      {#if item.sensitive}<em>Sensitive redacted</em>{/if}
+                      {#if item.truncated}<em>Truncated</em>{/if}
+                      {#if item.snapshot}<small>{item.snapshot}</small>{/if}
+                    </div>
+                  {/each}
+                </div>
+              </details>
+            {/if}
             {#if msg.reactions?.length}
               <div class="chat-msg-reactions" aria-label="Message reactions">
                 {#each msg.reactions as reaction (reaction.actorId + reaction.kind)}
@@ -1024,6 +1046,13 @@
   .chat-context-result-main small { color: var(--text-muted); font-size: .65rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat-context-add { color: var(--primary); font-weight: 700; }
   .chat-context-empty { padding: .5rem .25rem .2rem; color: var(--text-muted); font-size: .7rem; }
+  .chat-received-context { margin-top: .45rem; border-top: 1px solid var(--border); padding-top: .3rem; font-size: .65rem; }
+  .chat-received-context summary { cursor: pointer; color: var(--text-muted); }
+  .chat-received-context-list { display: flex; flex-direction: column; gap: .25rem; margin-top: .3rem; }
+  .chat-received-context-item { display: flex; align-items: baseline; gap: .3rem; flex-wrap: wrap; color: var(--text-muted); }
+  .chat-received-context-item strong { color: var(--text); font-size: .67rem; }
+  .chat-received-context-item small { width: 100%; color: var(--text-muted); white-space: pre-wrap; word-break: break-word; }
+  .chat-received-context-item em { color: var(--warning, #f59e0b); font-style: normal; font-size: .58rem; }
   .chat-approval-options { margin-bottom: .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); padding: .35rem .45rem; font-size: .7rem; }
   .chat-approval-options summary { display: flex; justify-content: space-between; cursor: pointer; color: var(--text); font-weight: 600; }
   .chat-approval-options summary b { color: var(--warning, #f59e0b); font-size: .65rem; }

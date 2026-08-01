@@ -14,12 +14,13 @@ import (
 const localActorID = "local-user"
 
 type collaborationConversationResponse struct {
-	Conversation collaboration.Conversation `json:"conversation"`
-	Members      []collaboration.Membership `json:"members"`
-	Messages     []collaboration.Message    `json:"messages"`
-	Turns        []collaboration.Turn       `json:"turns"`
-	Threads      []collaboration.Thread     `json:"threads"`
-	Approvals    []collaboration.Approval   `json:"approvals"`
+	Conversation collaboration.Conversation      `json:"conversation"`
+	Members      []collaboration.Membership      `json:"members"`
+	Messages     []collaboration.Message         `json:"messages"`
+	Turns        []collaboration.Turn            `json:"turns"`
+	Threads      []collaboration.Thread          `json:"threads"`
+	Approvals    []collaboration.Approval        `json:"approvals"`
+	Manifests    []collaboration.ContextManifest `json:"contextManifests"`
 }
 
 func (s *server) collaborationReady(w http.ResponseWriter) bool {
@@ -149,8 +150,13 @@ func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *ht
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	manifests, err := s.collab.ListContextManifests(id, localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads, Approvals: approvals})
+	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads, Approvals: approvals, Manifests: manifests})
 }
 
 func (s *server) handleDeleteCollaborationConversation(w http.ResponseWriter, r *http.Request) {

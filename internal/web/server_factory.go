@@ -62,6 +62,16 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				if _, _, err := s.collab.CreateTurn(durableTurn); err != nil {
 					fmt.Fprintf(os.Stderr, "collaboration turn projection failed: %v\n", err)
 				}
+				if conversation, _, err := s.collab.GetConversation(chatID, localActorID); err == nil {
+					refs := make([]collaboration.ContextRef, 0, len(message.Context))
+					for _, ref := range message.Context {
+						refs = append(refs, collaboration.ContextRef{Kind: ref.Kind, EntityID: ref.ID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
+					}
+					manifest := collaboration.BuildContextManifest(conversation, collaboration.Message{ID: message.ID, ConversationID: chatID, ActorID: localActorID, ActorKind: "human", Content: message.Content, Context: refs}, turn.ID)
+					if _, _, err := s.collab.CreateContextManifest(manifest); err != nil {
+						fmt.Fprintf(os.Stderr, "collaboration context manifest failed: %v\n", err)
+					}
+				}
 				_, _, _ = s.collab.SetReaction(turn.MessageID, "agent-"+turn.Tool, "claimed")
 				return
 			}
