@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -953,7 +954,27 @@ func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
-	rows, err := s.db.Query(`SELECT m.id, m.conversation_id, m.thread_id, m.reply_to_id, m.actor_id, m.actor_kind, m.content, m.status, m.agent_turn_id, m.created_at, m.edited_at, m.deleted_at, m.external_source, m.external_message_id FROM message_fts f JOIN messages m ON m.id = f.message_id JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE f.content MATCH ? AND m.deleted_at = '' ORDER BY m.created_at DESC LIMIT ?`, actorID, query, limit)
+	terms := make([]string, 0, len(strings.Fields(query)))
+	var token strings.Builder
+	flush := func() {
+		if token.Len() > 0 {
+			terms = append(terms, token.String()+"*")
+			token.Reset()
+		}
+	}
+	for _, r := range query {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			token.WriteRune(r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	if len(terms) == 0 {
+		return []Message{}, nil
+	}
+	ftsQuery := strings.Join(terms, " ")
+	rows, err := s.db.Query(`SELECT m.id, m.conversation_id, m.thread_id, m.reply_to_id, m.actor_id, m.actor_kind, m.content, m.status, m.agent_turn_id, m.created_at, m.edited_at, m.deleted_at, m.external_source, m.external_message_id FROM message_fts f JOIN messages m ON m.id = f.message_id JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE f.content MATCH ? AND m.deleted_at = '' ORDER BY m.created_at DESC LIMIT ?`, actorID, ftsQuery, limit)
 	if err != nil {
 		return nil, err
 	}

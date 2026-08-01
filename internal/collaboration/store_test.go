@@ -40,6 +40,13 @@ func TestStorePersistsConversationMessagesEventsAndSearch(t *testing.T) {
 	hits, err := s.Search("local-user", "access", 20)
 	if err != nil {
 		t.Fatal(err)
+		hits, err = s.Search("local-user", "expired-access.key?", 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 1 || hits[0].ID != message.ID {
+			t.Fatalf("punctuation search missed message: %+v", hits)
+		}
 	}
 	if len(hits) != 1 || hits[0].ID != message.ID {
 		t.Fatalf("unexpected search hits: %+v", hits)

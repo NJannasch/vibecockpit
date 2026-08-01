@@ -45,6 +45,10 @@
   let collaborationStreamID = $state("");
   let collaborationLastSequence = $state(0);
   let collaborationConnection = $state("offline");
+  let chatSearchQuery = $state("");
+  let chatSearchResults = $state([]);
+  let chatSearchSearching = $state(false);
+  let chatSearchTimer = $state(null);
 
   async function loadTools() {
     try {
@@ -266,6 +270,42 @@
       return normalizeDurable(data);
     }
     return requestJSON(`/api/chats/${encodeURIComponent(id)}`, {}, "Chat is unavailable");
+  }
+  function scheduleChatSearch() {
+    if (chatSearchTimer) clearTimeout(chatSearchTimer);
+    const query = chatSearchQuery.trim();
+    if (!query) {
+      chatSearchResults = [];
+      chatSearchSearching = false;
+      return;
+    }
+    chatSearchSearching = true;
+    chatSearchTimer = setTimeout(() => {
+      chatSearchTimer = null;
+      void searchChats(query);
+    }, 180);
+  }
+
+  async function searchChats(query = chatSearchQuery.trim()) {
+    if (!query) return;
+    try {
+      const results = await requestJSON(`/api/collaboration/search?q=${encodeURIComponent(query)}&limit=24`, {}, "Conversation search is unavailable");
+      if (chatSearchQuery.trim() === query) chatSearchResults = results || [];
+    } catch {
+      if (chatSearchQuery.trim() === query) chatSearchResults = [];
+    } finally {
+      if (chatSearchQuery.trim() === query) chatSearchSearching = false;
+    }
+  }
+
+  async function openSearchResult(result) {
+    if (!result?.conversationId) return;
+    await selectChat(result.conversationId);
+    const target = activeChat?.messages?.find(message => message.id === result.id);
+    if (target) openThread(target);
+    else activeThreadID = result.threadId || result.id || "";
+    chatSearchQuery = "";
+    chatSearchResults = [];
   }
 
   async function selectChat(id) {
@@ -705,6 +745,28 @@
 <div class="chat-page">
   <div class="chat-sidebar">
     <button class="chat-new-btn" onclick={() => { showNewChat = true; }}>+ New Chat</button>
+    <div class="chat-sidebar-search">
+      <input class="chat-sidebar-search-input" bind:value={chatSearchQuery} oninput={scheduleChatSearch} onkeydown={(e) => e.key === "Enter" && searchChats()} placeholder="Search conversations" aria-label="Search conversations" />
+      {#if chatSearchQuery}<button class="chat-sidebar-search-clear" onclick={() => { chatSearchQuery = ""; chatSearchResults = []; }} aria-label="Clear conversation search" title="Clear search">×</button>{/if}
+    </div>
+    {#if chatSearchQuery.trim()}
+      <div class="chat-search-results" aria-label="Conversation search results">
+        {#if chatSearchSearching}
+          <div class="chat-search-empty">Searching…</div>
+        {:else if chatSearchResults.length === 0}
+          <div class="chat-search-empty">No messages found</div>
+        {:else}
+          {#each chatSearchResults as result (result.id)}
+            {@const conversation = durableConversations.find(item => item.id === result.conversationId)}
+            <button class="chat-search-result" onclick={() => openSearchResult(result)}>
+              <span class="chat-search-result-title">{conversation?.name || "Conversation"}{result.threadId ? " · thread" : ""}</span>
+              <span class="chat-search-result-content">{result.content}</span>
+              <span class="chat-search-result-meta">{result.actorKind === "agent" ? "Agent" : "You"} · {new Date(result.createdAt).toLocaleString()}</span>
+            </button>
+          {/each}
+        {/if}
+      </div>
+    {/if}
 
     {#if chats.length === 0 && !showNewChat}
       <div class="chat-sidebar-empty">No chats yet</div>
@@ -1162,6 +1224,18 @@
     font-weight: 600; cursor: pointer; margin-bottom: .5rem;
   }
   .chat-new-btn:hover { background: var(--primary-glow, rgba(99,102,241,.06)); }
+  .chat-sidebar-search { position: relative; margin: 0 0 .55rem; }
+  .chat-sidebar-search-input { width: 100%; box-sizing: border-box; padding: .42rem 1.7rem .42rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: .72rem; }
+  .chat-sidebar-search-input:focus { outline: none; border-color: var(--primary); }
+  .chat-sidebar-search-clear { position: absolute; right: .25rem; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--text-muted); cursor: pointer; font-size: .95rem; line-height: 1; }
+  .chat-search-results { margin: -.2rem 0 .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); overflow: hidden; }
+  .chat-search-empty { padding: .65rem .55rem; color: var(--text-muted); font-size: .68rem; }
+  .chat-search-result { display: flex; flex-direction: column; gap: .16rem; width: 100%; padding: .5rem .55rem; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+  .chat-search-result:last-child { border-bottom: 0; }
+  .chat-search-result:hover { background: var(--primary-glow, rgba(99,102,241,.06)); }
+  .chat-search-result-title { font-size: .7rem; font-weight: 650; }
+  .chat-search-result-content { display: -webkit-box; overflow: hidden; color: var(--text-muted); font-size: .68rem; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .chat-search-result-meta { color: var(--text-muted); font-size: .6rem; }
   .chat-sidebar-empty { text-align: center; padding: 1rem; font-size: .8rem; color: var(--text-muted); }
 
   .chat-item {
