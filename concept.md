@@ -838,9 +838,11 @@ adapter bridge at `/api/collaboration/adapters/{adapter}/messages`. It preserves
 external IDs, deduplicates retries, renders the adapter as a first-class author,
 and routes the message through normal thread and watcher activation. Full
 outbound delivery can poll the protected `/api/collaboration/adapters/{adapter}/outbox`
-endpoint using the durable adapter-to-conversation mapping; delivery receipts,
-reactions, typing, approvals, and platform-specific credentials remain adapter
-work.
+endpoint using the durable adapter-to-conversation mapping. A poll claims pending
+or failed messages; the worker posts a receipt to
+`/api/collaboration/adapters/{adapter}/outbox/{messageId}/receipt`. Stale claims
+return to the queue after a short lease, while successful receipts are terminal.
+Reactions, typing, approvals, and platform-specific credentials remain adapter work.
 
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
@@ -960,7 +962,7 @@ that may evolve after the core flow works.
 | TD-14 | Migration | Idempotent import from current chat directories, originals retained | Early |
 | TD-15 | Attachments | Local metadata and bounded files with redaction and size limits | Early |
 | TD-16 | Search | Permission-aware SQLite FTS over messages and display snapshots | Early |
-| TD-17 | External adapters | Durable inbound mappings and outbox now; platform workers later | Early |
+| TD-17 | External adapters | Durable inbound mappings plus claim/receipt outbox; platform workers later | Early |
 | TD-18 | Multiple humans | Add real human identities only with a stronger authentication model | Deferred |
 | TD-19 | Signed events | No signing or Nostr requirement for the local release | Deferred |
 
@@ -998,6 +1000,7 @@ Required tables:
 | `read_state` | Last-read message or event sequence per actor and conversation |
 | `events` | Ordered versioned collaboration event envelope |
 | `external_mappings` | Adapter-to-conversation bindings used by inbound and outbound bridges |
+| `external_deliveries` | Claimable adapter deliveries with attempts, lease, failure, and receipt state |
 
 Required constraints and indexes:
 
@@ -1420,7 +1423,7 @@ Acceptance criteria:
 | COL-019 | Causality chain and influence findings | COL-008, COL-018 |
 | COL-020 | Playwright DM, group, reconnect, approval, and mobile suite | Incremental |
 | COL-021 | Retention, backup, export, integrity, and performance tests | Core stable |
-| COL-022 | Inbound/outbound adapter bridge using external mappings and protected outbox; Telegram worker pending | Local release stable |
+| COL-022 | Inbound/outbound adapter bridge with durable claims/receipts; Telegram worker pending | Local release stable |
 
 The first reviewable milestone is COL-001 through COL-009. The first useful
 product milestone adds COL-010 through COL-014. Channels and multi-agent rooms
@@ -1623,13 +1626,15 @@ board or scheduler redundant.
 - [x] Add the authenticated inbound adapter bridge with external-ID deduplication
   and normal Chat watcher activation.
 - [x] Add durable adapter-to-conversation mappings and a protected outbound
-  message outbox for adapter workers.
+  message outbox for adapter workers, including leases, attempts, stale-claim
+  recovery, and delivery receipts.
 - [ ] Define the complete adapter interface for receive, send, react, typing, approval
   controls, threads, attachments, and delivery receipts.
 - [ ] Add Telegram as the first adapter using the proven `nono-agent` interaction
   vocabulary.
-- [ ] Add external ID mapping, retry, deduplication, delivery state, rate limits,
-  attachment quarantine, and echo-loop prevention.
+- [x] Add external ID mapping, retry, deduplication, delivery state, and
+  echo-loop prevention for the transport-neutral bridge.
+- [ ] Add adapter-specific rate limits and attachment quarantine.
 - [ ] Add export, backup, restore, retention, archive, and store-integrity tools.
 - [ ] Benchmark 10k, 100k, and 1M events before adding materialized views.
 - [ ] Add load tests for slow WebSocket clients, event replay, queued turns, and

@@ -273,7 +273,7 @@ correlation wording.
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.
 
-Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls with durable execution-policy evidence, explicit channel/group message/reaction/schedule/webhook/finding watchers, an authenticated inbound adapter bridge with durable mappings/outbox, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native mid-tool approval continuation and usage-based billing, followed by richer causality evidence, expression-based trigger predicates, and platform-specific delivery workers. Scheduler prompt/result delivery into Chat is now shipped.
+Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls with durable execution-policy evidence, explicit channel/group message/reaction/schedule/webhook/finding watchers, an authenticated inbound adapter bridge with durable mappings, claim/receipt outbox, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native mid-tool approval continuation and usage-based billing, followed by richer causality evidence, expression-based trigger predicates, and platform-specific delivery workers. Scheduler prompt/result delivery into Chat is now shipped.
 
 The next structured-work slice is also shipped: a thread Task action creates a Planner task from the root message and typed context, then persists a board-task artifact for navigation back to Planner.
 

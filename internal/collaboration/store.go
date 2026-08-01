@@ -306,6 +306,8 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS idempotency (scope TEXT NOT NULL, key TEXT NOT NULL, event_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (scope, key))`,
 		`CREATE TABLE IF NOT EXISTS external_mappings (adapter TEXT NOT NULL, external_conversation_id TEXT NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, created_at TEXT NOT NULL, PRIMARY KEY (adapter, external_conversation_id))`,
 		`CREATE INDEX IF NOT EXISTS idx_external_mappings_conversation ON external_mappings(adapter, conversation_id)`,
+		`CREATE TABLE IF NOT EXISTS external_deliveries (adapter TEXT NOT NULL, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, external_conversation_id TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', claimed_at TEXT NOT NULL DEFAULT '', delivered_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (adapter, message_id))`,
+		`CREATE INDEX IF NOT EXISTS idx_external_deliveries_claim ON external_deliveries(adapter, conversation_id, status, updated_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_memberships_actor ON memberships(actor_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_turns_state ON agent_turns(status, conversation_id, created_at)`,

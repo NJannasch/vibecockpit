@@ -963,32 +963,61 @@ func (s *server) handleExternalCollaborationOutbox(w http.ResponseWriter, r *htt
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	after := strings.TrimSpace(r.URL.Query().Get("after"))
-	limit := queryLimit(r, 100)
-	if limit > 200 {
-		limit = 200
+	if err := s.collab.SyncExternalOutbox(adapter, conversationID, externalConversationID); err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	messages, err := s.collab.ListMessages(conversationID, localActorID, 500)
+	after := strings.TrimSpace(r.URL.Query().Get("after"))
+	items, err := s.collab.ClaimExternalOutbox(adapter, conversationID, localActorID, after, queryLimit(r, 100))
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	type outbound struct {
-		Message                collaboration.Message `json:"message"`
-		ExternalConversationID string                `json:"externalConversationId"`
-	}
-	items := make([]outbound, 0, limit)
-	for _, message := range messages {
-		if len(items) >= limit || message.ExternalSource == adapter || (message.ActorKind != "agent" && message.ActorKind != "system") {
-			continue
-		}
-		if after != "" && message.CreatedAt <= after {
-			continue
-		}
-		items = append(items, outbound{Message: message, ExternalConversationID: externalConversationID})
-	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"messages": items, "externalConversationId": externalConversationID})
+}
+
+func (s *server) handleExternalCollaborationReceipt(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	adapter := strings.ToLower(strings.TrimSpace(r.PathValue("adapter")))
+	messageID := strings.TrimSpace(r.PathValue("messageId"))
+	if !validExternalAdapterID(adapter) || messageID == "" {
+		jsonError(w, "invalid adapter or message", http.StatusBadRequest)
+		return
+	}
+	message, err := s.collab.GetMessage(messageID, localActorID)
+	if err != nil {
+		jsonError(w, "message not found", http.StatusNotFound)
+		return
+	}
+	if _, err := s.collab.ExternalConversation(adapter, message.ConversationID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, "external conversation is not mapped", http.StatusNotFound)
+			return
+		}
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var req struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid delivery receipt", http.StatusBadRequest)
+		return
+	}
+	if err := s.collab.CompleteExternalDelivery(adapter, messageID, req.Success, strings.TrimSpace(sanitize.Text(req.Error))); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, "delivery not found", http.StatusNotFound)
+			return
+		}
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"messageId": messageID, "status": map[bool]string{true: "delivered", false: "failed"}[req.Success]})
 }
 
 func validExternalAdapterID(value string) bool {

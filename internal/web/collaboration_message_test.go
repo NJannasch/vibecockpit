@@ -367,6 +367,49 @@ func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "I will inspect the deployment") {
 		t.Fatalf("adapter outbox status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	var outbox struct {
+		Messages []collaboration.ExternalDelivery `json:"messages"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &outbox); err != nil || len(outbox.Messages) != 1 {
+		t.Fatalf("unexpected claimed outbox=%+v err=%v", outbox, err)
+	}
+	delivery := outbox.Messages[0]
+	receiptBody := strings.NewReader(`{"success":true}`)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodPost, "/api/collaboration/adapters/telegram/outbox/"+delivery.Message.ID+"/receipt", receiptBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delivery receipt status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodGet, "/api/collaboration/adapters/telegram/outbox?conversationId="+conversation.ID, nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "I will inspect the deployment") {
+		t.Fatalf("delivered message was re-enqueued status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	second, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "The deployment is healthy."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodGet, "/api/collaboration/adapters/telegram/outbox?conversationId="+conversation.ID, nil))
+	var retryOutbox struct {
+		Messages []collaboration.ExternalDelivery `json:"messages"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &retryOutbox) != nil || len(retryOutbox.Messages) != 1 || retryOutbox.Messages[0].Message.ID != second.ID {
+		t.Fatalf("unexpected second outbox=%+v status=%d body=%s", retryOutbox, rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodPost, "/api/collaboration/adapters/telegram/outbox/"+second.ID+"/receipt", strings.NewReader(`{"success":false,"error":"telegram unavailable"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("failed delivery receipt status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodGet, "/api/collaboration/adapters/telegram/outbox?conversationId="+conversation.ID, nil))
+	var failedOutbox struct {
+		Messages []collaboration.ExternalDelivery `json:"messages"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &failedOutbox) != nil || len(failedOutbox.Messages) != 1 || failedOutbox.Messages[0].Attempts != 2 {
+		t.Fatalf("failed delivery was not retryable=%+v status=%d body=%s", failedOutbox, rec.Code, rec.Body.String())
+	}
 }
 
 func TestPlannerStatusProjectsIntoChatThread(t *testing.T) {
