@@ -36,7 +36,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 	if store, err := collaboration.Open(""); err == nil {
 		s.collab = store
 		s.collab.SetEventHandler(s.publishCollaboration)
-		for _, tool := range append(runner.SupportedTools(), "kimi") {
+		for _, tool := range runner.SupportedTools() {
 			tc := runner.ToolConfigFor(tool)
 			_ = s.collab.UpsertAgentProfile(collaboration.AgentProfile{
 				ID: tool, ActorID: "agent-" + tool, Provider: tool,

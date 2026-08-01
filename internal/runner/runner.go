@@ -24,10 +24,10 @@ type RunOpts struct {
 }
 
 type toolConfig struct {
-	bin       string
-	mcpFile   string
-	mcpKey    string
-	permFile  string
+	bin      string
+	mcpFile  string
+	mcpKey   string
+	permFile string
 }
 
 func Run(cfg *config.Config, opts RunOpts) error {
@@ -469,13 +469,13 @@ func toolConfigFor(tool string) toolConfig {
 		}
 	case "codex":
 		return toolConfig{
-			bin:    "codex",
+			bin:     "codex",
 			mcpFile: "codex.json",
 			mcpKey:  "mcpServers",
 		}
 	case "gemini":
 		return toolConfig{
-			bin:    "gemini",
+			bin:     "gemini",
 			mcpFile: ".gemini/settings.json",
 			mcpKey:  "mcpServers",
 		}
@@ -487,7 +487,7 @@ func toolConfigFor(tool string) toolConfig {
 		}
 	case "opencode":
 		return toolConfig{
-			bin:    "opencode",
+			bin:     "opencode",
 			mcpFile: "opencode.json",
 			mcpKey:  "mcp",
 		}
@@ -929,7 +929,7 @@ func readonlyAllowedTools() []string {
 
 // SupportedTools returns tool IDs that have explicit non-interactive support.
 func SupportedTools() []string {
-	return []string{"claude", "codex", "gemini", "agy", "opencode"}
+	return []string{"claude", "codex", "kimi", "gemini", "agy", "opencode"}
 }
 
 // ToolConfigFor exposes toolConfigFor for use by the chat package.

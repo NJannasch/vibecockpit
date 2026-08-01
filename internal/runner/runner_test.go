@@ -530,3 +530,18 @@ func TestGetRunningRunsReapsZombies(t *testing.T) {
 		t.Errorf("completed run = %s, want untouched", d.Status)
 	}
 }
+
+func TestSupportedToolsIncludesCoreChatProviders(t *testing.T) {
+	tools := SupportedTools()
+	want := map[string]bool{"claude": false, "codex": false, "kimi": false}
+	for _, tool := range tools {
+		if _, ok := want[tool]; ok {
+			want[tool] = true
+		}
+	}
+	for tool, found := range want {
+		if !found {
+			t.Errorf("SupportedTools() is missing %q: %v", tool, tools)
+		}
+	}
+}
