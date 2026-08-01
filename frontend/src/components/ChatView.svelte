@@ -37,6 +37,9 @@
   let contextSearching = $state(false);
   let approvalReason = $state("");
   let requestedCapabilities = $state([]);
+  let policyOpen = $state(false);
+  let policyBusy = $state(false);
+  let policyError = $state("");
   let approvalBusy = $state({});
   let editingMessage = $state(null);
   let mentionQuery = $state(null);
@@ -762,6 +765,36 @@
       : [...requestedCapabilities, capability];
   }
 
+  const capabilityLabels = { write: "Write files", network: "Network / API", github: "GitHub changes", "sensitive-read": "Sensitive reads", terminal: "Terminal access", destructive: "Destructive actions" };
+  const capabilityNames = Object.keys(capabilityLabels);
+
+  function policyList(kind) {
+    return activeChat?.policy?.[kind] || [];
+  }
+
+  async function saveConversationPolicy(nextPolicy) {
+    if (!durableMode || !activeChat || policyBusy) return;
+    policyBusy = true;
+    policyError = "";
+    try {
+      const endpoint = "/api/collaboration/conversations/" + encodeURIComponent(activeChat.id) + "/policy";
+      const result = await requestJSON(endpoint, { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify(nextPolicy) }, "Conversation policy could not be saved");
+      activeChat = { ...activeChat, policy: result.policy || nextPolicy };
+    } catch (error) {
+      policyError = error.message;
+    } finally {
+      policyBusy = false;
+    }
+  }
+
+  function toggleConversationPolicy(kind, capability) {
+    const current = policyList(kind);
+    const next = current.includes(capability) ? current.filter(value => value !== capability) : [...current, capability];
+    const otherKind = kind === "requireApproval" ? "denied" : "requireApproval";
+    const other = policyList(otherKind).filter(value => value !== capability);
+    void saveConversationPolicy(kind === "requireApproval" ? { requireApproval: next, denied: other } : { requireApproval: other, denied: next });
+  }
+
   async function decideApproval(approval, decision) {
     if (!approval?.id || approvalBusy[approval.id]) return;
     approvalBusy = { ...approvalBusy, [approval.id]: true };
@@ -1132,11 +1165,24 @@
               {chatFiles.length} file{chatFiles.length !== 1 ? 's' : ''}
             </button>
           {/if}
+          {#if durableMode}
+            <button class="chat-policy-toggle" onclick={() => { policyOpen = !policyOpen; policyError = ""; }} aria-expanded={policyOpen} title="Conversation agent policy">Policy</button>
+          {/if}
           <button class="chat-delete-btn" onclick={() => deleteChat(activeChat.id)} title="Delete chat">&#128465;</button>
         </div>
       </div>
       {#if durableMode || activeChat.agentTools?.length}
-        <div class="chat-participants" aria-label="Linked agents">
+        {#if durableMode && policyOpen}
+        <div class="chat-policy-panel">
+          <div class="chat-policy-heading"><strong>Agent policy</strong><span>Risky actions pause for approval unless you explicitly allow them.</span></div>
+          <div class="chat-policy-columns">
+            <div><span class="chat-policy-label">Require approval</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("requireApproval").includes(capability)} onchange={() => toggleConversationPolicy("requireApproval", capability)} disabled={policyBusy || policyList("denied").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
+            <div><span class="chat-policy-label">Deny completely</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("denied").includes(capability)} onchange={() => toggleConversationPolicy("denied", capability)} disabled={policyBusy || policyList("requireApproval").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
+          </div>
+          {#if policyError}<p class="chat-policy-error" role="alert">{policyError}</p>{/if}
+        </div>
+      {/if}
+      <div class="chat-participants" aria-label="Linked agents">
           <span class="chat-participants-label">Agents</span>
           {#if activeChat.agentTools?.length}
             {#each activeChat.agentTools as agent (agent)}
@@ -1677,6 +1723,8 @@
   .chat-header-meta { font-size: .75rem; color: var(--text-muted); margin-left: .5rem; }
   .chat-header-topic { display: block; margin-top: .18rem; max-width: min(60vw, 520px); overflow: hidden; color: var(--text-muted); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
   .chat-header-actions { display: flex; align-items: center; gap: .4rem; }
+  .chat-policy-toggle { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .25rem .5rem; font: inherit; font-size: .7rem; cursor: pointer; color: var(--text); }
+  .chat-policy-toggle:hover { border-color: var(--primary); color: var(--primary); }
   .chat-files-toggle {
     background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
     padding: .25rem .5rem; font-size: .72rem; cursor: pointer; color: var(--text); font-family: inherit;
@@ -1779,6 +1827,15 @@
   .chat-capability-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
   .chat-capability-grid label { display: flex; align-items: center; gap: .25rem; color: var(--text-muted); font-size: .68rem; }
 
+  .chat-policy-panel { display: flex; flex-direction: column; gap: .45rem; padding: .55rem 1rem; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--primary) 5%, var(--bg)); }
+  .chat-policy-heading { display: flex; flex-direction: column; gap: .12rem; }
+  .chat-policy-heading strong { font-size: .75rem; }
+  .chat-policy-heading span { color: var(--text-muted); font-size: .65rem; }
+  .chat-policy-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+  .chat-policy-columns > div { display: flex; flex-direction: column; gap: .2rem; }
+  .chat-policy-columns label { color: var(--text-muted); font-size: .67rem; }
+  .chat-policy-label { margin-bottom: .1rem; color: var(--text); font-size: .65rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+  .chat-policy-error { margin: 0; color: var(--danger, #ef4444); font-size: .67rem; }
   .chat-participants { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
   .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }
   .chat-participant { display: inline-flex; align-items: center; gap: .2rem; padding: .16rem .35rem .16rem .42rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: .68rem; }

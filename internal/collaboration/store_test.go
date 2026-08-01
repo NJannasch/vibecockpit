@@ -471,3 +471,35 @@ func TestArtifactsPersistAndDeduplicate(t *testing.T) {
 		t.Fatal("expected external artifact route rejection")
 	}
 }
+
+func TestConversationPolicyDefaultsAndOwnerUpdate(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.EnsureActor(Actor{ID: "guest", Kind: "human", Name: "Guest"}); err != nil {
+		t.Fatal(err)
+	}
+	conversation, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Policy"}, []Membership{{ActorID: "local-user", Role: "owner"}, {ActorID: "guest", Role: "member"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conversation.Policy.RequireApproval) != len(approvalCapabilityNames) || len(conversation.Policy.Denied) != 0 {
+		t.Fatalf("unexpected conservative default: %+v", conversation.Policy)
+	}
+	policy, event, err := s.UpdateConversationPolicy(conversation.ID, "local-user", CapabilityPolicy{RequireApproval: []string{"write"}, Denied: []string{"network"}})
+	if err != nil || event.Kind != "conversation.policy.updated" {
+		t.Fatalf("policy=%+v event=%+v err=%v", policy, event, err)
+	}
+	if _, blocked := policy.ApprovalCapabilities([]string{"write", "network"}); len(blocked) != 1 || blocked[0] != "network" {
+		t.Fatalf("policy gate mismatch: %+v", policy)
+	}
+	if _, _, err := s.UpdateConversationPolicy(conversation.ID, "guest", CapabilityPolicy{}); err == nil {
+		t.Fatal("non-owner should not update policy")
+	}
+	loaded, _, err := s.GetConversation(conversation.ID, "local-user")
+	if err != nil || len(loaded.Policy.RequireApproval) != 1 || loaded.Policy.RequireApproval[0] != "write" || len(loaded.Policy.Denied) != 1 {
+		t.Fatalf("policy was not persisted: %+v err=%v", loaded.Policy, err)
+	}
+}

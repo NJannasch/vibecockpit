@@ -45,19 +45,20 @@ type AgentProfile struct {
 }
 
 type Conversation struct {
-	ID             string `json:"id"`
-	Kind           string `json:"kind"`
-	Visibility     string `json:"visibility"`
-	Name           string `json:"name"`
-	Topic          string `json:"topic,omitempty"`
-	Project        string `json:"project,omitempty"`
-	Host           string `json:"host,omitempty"`
-	CreatedAt      string `json:"createdAt"`
-	UpdatedAt      string `json:"updatedAt"`
-	AgentCount     int    `json:"agentCount"`
-	MessageCount   int    `json:"messageCount"`
-	UnreadCount    int    `json:"unreadCount"`
-	LatestSequence int64  `json:"latestSequence"`
+	ID             string           `json:"id"`
+	Kind           string           `json:"kind"`
+	Visibility     string           `json:"visibility"`
+	Name           string           `json:"name"`
+	Topic          string           `json:"topic,omitempty"`
+	Project        string           `json:"project,omitempty"`
+	Host           string           `json:"host,omitempty"`
+	Policy         CapabilityPolicy `json:"policy"`
+	CreatedAt      string           `json:"createdAt"`
+	UpdatedAt      string           `json:"updatedAt"`
+	AgentCount     int              `json:"agentCount"`
+	MessageCount   int              `json:"messageCount"`
+	UnreadCount    int              `json:"unreadCount"`
+	LatestSequence int64            `json:"latestSequence"`
 }
 
 type Thread struct {
@@ -286,6 +287,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS actors (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS agent_profiles (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES actors(id), provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '', available INTEGER NOT NULL DEFAULT 0, capabilities_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, kind TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT 'private', name TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '', dm_key TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS conversation_policies (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, policy_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS memberships (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), role TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL DEFAULT '', external_source TEXT NOT NULL DEFAULT '', external_message_id TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS message_revisions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, revision INTEGER NOT NULL, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(message_id, revision))`,
@@ -491,6 +493,15 @@ func (s *Store) CreateConversation(c Conversation, members []Membership) (Conver
 	if c.Visibility != "open" && c.Visibility != "private" {
 		return c, Event{}, errors.New("visibility must be open or private")
 	}
+	if len(c.Policy.RequireApproval) == 0 && len(c.Policy.Denied) == 0 {
+		c.Policy = DefaultCapabilityPolicy()
+	} else {
+		var policyErr error
+		c.Policy, policyErr = NormalizeCapabilityPolicy(c.Policy)
+		if policyErr != nil {
+			return c, Event{}, policyErr
+		}
+	}
 	if c.Kind == "dm" {
 		ids := make([]string, 0, len(members))
 		for _, member := range members {
@@ -504,7 +515,7 @@ func (s *Store) CreateConversation(c Conversation, members []Membership) (Conver
 		cKey = "dm:" + cKey
 		cKeyValue := cKey
 		var existing Conversation
-		row := s.db.QueryRow(`SELECT id, kind, visibility, name, topic, project, host, created_at, updated_at FROM conversations WHERE dm_key = ?`, cKeyValue)
+		row := s.db.QueryRow(`SELECT c.id, c.kind, c.visibility, c.name, c.topic, c.project, c.host, COALESCE((SELECT policy_json FROM conversation_policies p WHERE p.conversation_id = c.id), '{}'), c.created_at, c.updated_at FROM conversations c WHERE c.dm_key = ?`, cKeyValue)
 		if err := scanConversation(row, &existing); err == nil {
 			return existing, Event{}, nil
 		}
@@ -524,7 +535,14 @@ func (s *Store) createConversation(c Conversation, members []Membership, dmKey *
 	if dmKey != nil {
 		key = *dmKey
 	}
+	policyJSON, err := encodeCapabilityPolicy(c.Policy)
+	if err != nil {
+		return c, Event{}, err
+	}
 	if _, err := tx.Exec(`INSERT INTO conversations(id, kind, visibility, name, topic, project, host, dm_key, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.Kind, c.Visibility, c.Name, c.Topic, c.Project, c.Host, key, c.CreatedAt, c.UpdatedAt); err != nil {
+		return c, Event{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO conversation_policies(conversation_id, policy_json, updated_at) VALUES (?, ?, ?)`, c.ID, policyJSON, c.UpdatedAt); err != nil {
 		return c, Event{}, err
 	}
 	for _, member := range members {
@@ -547,7 +565,7 @@ func (s *Store) createConversation(c Conversation, members []Membership, dmKey *
 }
 
 func (s *Store) ListConversations(actorID string) ([]Conversation, error) {
-	rows, err := s.db.Query(`SELECT c.id, c.kind, c.visibility, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), (SELECT COUNT(*) FROM events ue WHERE ue.conversation_id = c.id AND ue.kind = 'message.created' AND ue.sequence > COALESCE((SELECT last_sequence FROM read_state rs WHERE rs.conversation_id = c.id AND rs.actor_id = ?), 0)), COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c JOIN memberships m ON m.conversation_id = c.id WHERE m.actor_id = ? ORDER BY c.updated_at DESC`, actorID, actorID)
+	rows, err := s.db.Query(`SELECT c.id, c.kind, c.visibility, c.name, c.topic, c.project, c.host, COALESCE((SELECT policy_json FROM conversation_policies p WHERE p.conversation_id = c.id), '{}'), c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), (SELECT COUNT(*) FROM events ue WHERE ue.conversation_id = c.id AND ue.kind = 'message.created' AND ue.sequence > COALESCE((SELECT last_sequence FROM read_state rs WHERE rs.conversation_id = c.id AND rs.actor_id = ?), 0)), COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c JOIN memberships m ON m.conversation_id = c.id WHERE m.actor_id = ? ORDER BY c.updated_at DESC`, actorID, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +588,7 @@ func (s *Store) ListOpenConversations(actorID string) ([]Conversation, error) {
 	if actorID == "" {
 		return nil, errors.New("actor id is required")
 	}
-	rows, err := s.db.Query(`SELECT c.id, c.kind, c.visibility, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), 0, COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c WHERE c.visibility = 'open' AND c.kind IN ('channel', 'group') AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.conversation_id = c.id AND m.actor_id = ?) ORDER BY c.updated_at DESC`, actorID)
+	rows, err := s.db.Query(`SELECT c.id, c.kind, c.visibility, c.name, c.topic, c.project, c.host, COALESCE((SELECT policy_json FROM conversation_policies p WHERE p.conversation_id = c.id), '{}'), c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), 0, COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c WHERE c.visibility = 'open' AND c.kind IN ('channel', 'group') AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.conversation_id = c.id AND m.actor_id = ?) ORDER BY c.updated_at DESC`, actorID)
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +657,7 @@ func (s *Store) HasConversation(id string) bool {
 
 func (s *Store) GetConversation(id, actorID string) (Conversation, []Membership, error) {
 	var c Conversation
-	row := s.db.QueryRow(`SELECT c.id, c.kind, c.visibility, c.name, c.topic, c.project, c.host, c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), (SELECT COUNT(*) FROM events ue WHERE ue.conversation_id = c.id AND ue.kind = 'message.created' AND ue.sequence > COALESCE((SELECT last_sequence FROM read_state rs WHERE rs.conversation_id = c.id AND rs.actor_id = ?), 0)), COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c JOIN memberships own ON own.conversation_id = c.id AND own.actor_id = ? WHERE c.id = ?`, actorID, actorID, id)
+	row := s.db.QueryRow(`SELECT c.id, c.kind, c.visibility, c.name, c.topic, c.project, c.host, COALESCE((SELECT policy_json FROM conversation_policies p WHERE p.conversation_id = c.id), '{}'), c.created_at, c.updated_at, (SELECT COUNT(*) FROM memberships am WHERE am.conversation_id = c.id AND am.actor_id LIKE 'agent-%'), (SELECT COUNT(*) FROM messages cm WHERE cm.conversation_id = c.id), (SELECT COUNT(*) FROM events ue WHERE ue.conversation_id = c.id AND ue.kind = 'message.created' AND ue.sequence > COALESCE((SELECT last_sequence FROM read_state rs WHERE rs.conversation_id = c.id AND rs.actor_id = ?), 0)), COALESCE((SELECT MAX(sequence) FROM events le WHERE le.conversation_id = c.id), 0) FROM conversations c JOIN memberships own ON own.conversation_id = c.id AND own.actor_id = ? WHERE c.id = ?`, actorID, actorID, id)
 	if err := scanConversationMeta(row, &c); err != nil {
 		return c, nil, err
 	}
@@ -657,6 +675,47 @@ func (s *Store) GetConversation(id, actorID string) (Conversation, []Membership,
 		members = append(members, member)
 	}
 	return c, members, rows.Err()
+}
+
+// UpdateConversationPolicy changes the risk gate for a conversation. Only the
+// owner or an admin can loosen or tighten it, and the change is auditable.
+func (s *Store) UpdateConversationPolicy(conversationID, actorID string, policy CapabilityPolicy) (CapabilityPolicy, Event, error) {
+	if conversationID == "" || actorID == "" {
+		return CapabilityPolicy{}, Event{}, errors.New("conversation and actor are required")
+	}
+	normalized, err := NormalizeCapabilityPolicy(policy)
+	if err != nil {
+		return CapabilityPolicy{}, Event{}, err
+	}
+	policyJSON, err := encodeCapabilityPolicy(normalized)
+	if err != nil {
+		return CapabilityPolicy{}, Event{}, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return CapabilityPolicy{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var role string
+	if err := tx.QueryRow(`SELECT role FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, actorID).Scan(&role); err != nil {
+		return CapabilityPolicy{}, Event{}, errors.New("conversation access denied")
+	}
+	if !policyUpdateRole(role) {
+		return CapabilityPolicy{}, Event{}, errPolicyAccessDenied
+	}
+	updatedAt := now()
+	if _, err := tx.Exec(`INSERT INTO conversation_policies(conversation_id, policy_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET policy_json = excluded.policy_json, updated_at = excluded.updated_at`, conversationID, policyJSON, updatedAt); err != nil {
+		return CapabilityPolicy{}, Event{}, err
+	}
+	event, err := appendEventTx(tx, "conversation.policy.updated", conversationID, "", actorID, normalized)
+	if err != nil {
+		return CapabilityPolicy{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return CapabilityPolicy{}, Event{}, err
+	}
+	s.emitEvent(event)
+	return normalized, event, nil
 }
 
 // AddMember adds a conversation member when the requester owns or administers
@@ -1170,7 +1229,12 @@ func (s *Store) Replay(after int64, conversationID, actorID string, limit int) (
 }
 
 func scanConversationMeta(scanner interface{ Scan(...any) error }, c *Conversation) error {
-	return scanner.Scan(&c.ID, &c.Kind, &c.Visibility, &c.Name, &c.Topic, &c.Project, &c.Host, &c.CreatedAt, &c.UpdatedAt, &c.AgentCount, &c.MessageCount, &c.UnreadCount, &c.LatestSequence)
+	var policyJSON string
+	if err := scanner.Scan(&c.ID, &c.Kind, &c.Visibility, &c.Name, &c.Topic, &c.Project, &c.Host, &policyJSON, &c.CreatedAt, &c.UpdatedAt, &c.AgentCount, &c.MessageCount, &c.UnreadCount, &c.LatestSequence); err != nil {
+		return err
+	}
+	c.Policy = decodeCapabilityPolicy(policyJSON)
+	return nil
 }
 
 func NewMessageID() string { return newID("msg") }
@@ -1312,7 +1376,12 @@ func appendEventTx(tx *sql.Tx, kind, conversationID, threadID, actorID string, p
 }
 
 func scanConversation(scanner interface{ Scan(...any) error }, c *Conversation) error {
-	return scanner.Scan(&c.ID, &c.Kind, &c.Visibility, &c.Name, &c.Topic, &c.Project, &c.Host, &c.CreatedAt, &c.UpdatedAt)
+	var policyJSON string
+	if err := scanner.Scan(&c.ID, &c.Kind, &c.Visibility, &c.Name, &c.Topic, &c.Project, &c.Host, &policyJSON, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		return err
+	}
+	c.Policy = decodeCapabilityPolicy(policyJSON)
+	return nil
 }
 
 func boolInt(value bool) int {

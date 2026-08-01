@@ -241,27 +241,27 @@ Implementation note: the durable local collaboration core, live Slack-like UI,
 open/private channels with discover/join semantics, agent activation/replies, typed context picker, resolved backlinks, approvals, retry-safe resume handoffs, retries, provider
 profiles, cross-surface Chat handoffs, and mobile channel drawer are now shipped
 on `feat/harness`. The unchecked items below are not placeholders for that work;
-they identify the remaining gaps: provider-native resumability/billing, richer policies,
+they identify the remaining gaps: provider-native resumability/billing, richer policy evidence,
 causality evidence, external adapters, and broad automated UI/load verification.
 
-- [ ] Model a workspace conversation as channels, threads, direct messages, and
+- [x] Model a workspace conversation as channels, threads, direct messages, and
   group DMs. Keep channel membership as the authorization boundary, with explicit
   open/private/DM visibility and no implicit cross-project access.
-- [ ] Store messages as durable events with author identity, timestamps, replies,
+- [x] Store messages as durable events with author identity, timestamps, replies,
   reactions, attachments, and delivery state. Index the same event stream for
   full-text search alongside transcripts, findings, runs, and artifacts.
-- [ ] Add typed context flags to messages and threads instead of relying on copied
+- [x] Add typed context flags to messages and threads instead of relying on copied
   prose. A flag may reference a project/path, session, trace event, finding,
   board task, scheduled job, agent run, terminal, domain, or sensitive resource.
   Flags are immutable references with a human-readable snapshot for safe display.
-- [ ] Provide compose-time context chips and a side panel that can attach or
+- [x] Provide compose-time context chips and a side panel that can attach or
   remove references. Selecting a flag opens the existing deep link; selecting an
   entity elsewhere offers “discuss in channel” with the reference attached.
-- [ ] Treat agents as channel members with explicit capabilities. A mention or
+- [x] Treat agents as channel members with explicit capabilities. A mention or
   message trigger creates a proposed harness action, never an implicit shell
   command. Show the proposed tool, provider, model, project, context flags,
   permissions, cost cap, and expected artifacts before execution.
-- [ ] Require approval for write, network, GitHub CLI, secret-sensitive, or
+- [x] Require approval for write, network, GitHub CLI, secret-sensitive, or
   destructive actions. Read-only investigation can run automatically when the
   channel policy permits it; every action links back to the originating message,
   thread, agent run, trace, and audit record.
@@ -271,6 +271,4 @@ causality evidence, external adapters, and broad automated UI/load verification.
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.
 
-Recommended first slice: channels + threads, typed context flags, one explicit
-“Ask agent” action that creates an approval-backed harness run, and backlinks from
-runs/findings/sessions into the originating thread.
+Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native tool-call streaming and billing, followed by richer causality evidence and external adapters.

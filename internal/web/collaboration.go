@@ -110,17 +110,18 @@ func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r 
 		return
 	}
 	var req struct {
-		ID         string   `json:"id"`
-		Kind       string   `json:"kind"`
-		Visibility string   `json:"visibility"`
-		Name       string   `json:"name"`
-		Topic      string   `json:"topic"`
-		Project    string   `json:"project"`
-		Host       string   `json:"host"`
-		Tool       string   `json:"tool"`
-		Model      string   `json:"model"`
-		MCPServers []string `json:"mcpServers"`
-		AgentIDs   []string `json:"agentIds"`
+		ID         string                         `json:"id"`
+		Kind       string                         `json:"kind"`
+		Visibility string                         `json:"visibility"`
+		Name       string                         `json:"name"`
+		Topic      string                         `json:"topic"`
+		Project    string                         `json:"project"`
+		Host       string                         `json:"host"`
+		Tool       string                         `json:"tool"`
+		Model      string                         `json:"model"`
+		MCPServers []string                       `json:"mcpServers"`
+		AgentIDs   []string                       `json:"agentIds"`
+		Policy     collaboration.CapabilityPolicy `json:"policy"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
 		jsonError(w, "name is required", http.StatusBadRequest)
@@ -156,6 +157,7 @@ func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r 
 	conversation, event, err := s.collab.CreateConversation(collaboration.Conversation{
 		ID: req.ID, Kind: req.Kind, Visibility: req.Visibility, Name: strings.TrimSpace(req.Name), Topic: req.Topic,
 		Project: req.Project, Host: req.Host,
+		Policy: req.Policy,
 	}, members)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusConflict)
@@ -184,6 +186,28 @@ func (s *server) syncCollaborationAgentRoster(conversationID string) error {
 		}
 	}
 	return s.chatMgr.SetAgentTools(conversationID, tools)
+}
+
+func (s *server) handleUpdateCollaborationPolicy(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var req collaboration.CapabilityPolicy
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid conversation policy", http.StatusBadRequest)
+		return
+	}
+	policy, event, err := s.collab.UpdateConversationPolicy(r.PathValue("id"), localActorID, req)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "access denied") || strings.Contains(err.Error(), "owner or admin") {
+			status = http.StatusForbidden
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"policy": policy, "event": event})
 }
 
 func (s *server) handleAddCollaborationMember(w http.ResponseWriter, r *http.Request) {
@@ -448,7 +472,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, "content is required", http.StatusBadRequest)
 		return
 	}
-	_, _, err := s.collab.GetConversation(id, localActorID)
+	conversation, _, err := s.collab.GetConversation(id, localActorID)
 	if err != nil {
 		jsonError(w, "conversation not found", http.StatusNotFound)
 		return
@@ -532,8 +556,16 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		}
 		return
 	}
+	approvalCapabilities, blockedCapabilities := conversation.Policy.ApprovalCapabilities(capabilities)
+	if len(blockedCapabilities) > 0 && len(agentTargets) > 0 {
+		if idempotencyReserved {
+			_ = s.collab.ReleaseIdempotency(idempotencyScope, idempotencyKey, messageID)
+		}
+		jsonError(w, "conversation policy denies: "+strings.Join(blockedCapabilities, ", "), http.StatusForbidden)
+		return
+	}
 	messageStatus := "sent"
-	if len(capabilities) > 0 && len(agentTargets) > 0 {
+	if len(approvalCapabilities) > 0 && len(agentTargets) > 0 {
 		messageStatus = "waiting_approval"
 	}
 	stored, event, err := s.collab.AddMessage(collaboration.Message{
@@ -554,10 +586,10 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 			return
 		}
 	}
-	if len(capabilities) > 0 && len(agentTargets) > 0 {
+	if len(approvalCapabilities) > 0 && len(agentTargets) > 0 {
 		approval, approvalEvent, err := s.collab.CreateApproval(collaboration.Approval{
 			ConversationID: id, ThreadID: turnThreadID, MessageID: stored.ID, RequestedBy: localActorID,
-			Capabilities: capabilities, Reason: strings.TrimSpace(req.Reason), Tool: req.Tool, Model: req.Model,
+			Capabilities: approvalCapabilities, Reason: strings.TrimSpace(req.Reason), Tool: req.Tool, Model: req.Model,
 			MCPServers: req.MCPServers, Tools: agentTargets,
 		})
 		if err != nil {

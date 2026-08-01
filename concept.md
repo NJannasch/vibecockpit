@@ -9,8 +9,8 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread.
 
-Remaining work is provider-native resumable execution and billing,
-richer policy and causality evidence, external adapters, and
+Remaining work is provider-native resumable execution and billing, richer policy evidence
+and causality correlation, external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
@@ -183,6 +183,8 @@ behavior trace, diff, files, cost, board task, and terminal when those exist.
 
 The collaboration layer should orchestrate these capabilities through their
 existing domain APIs. It should not copy their business logic into chat handlers.
+
+Conversation policy is durable per channel or group. New conversations conservatively require approval for write, network, GitHub, terminal, sensitive-read, and destructive capabilities. Owners and admins can make a capability auto-run or deny it completely from the chat header; denied capabilities are rejected before message persistence or agent activation. Sensitive context automatically adds the sensitive-read gate. Policy changes are stored as auditable events and are visible in the conversation payload so a thread always explains why an agent paused.
 
 ## Attach Context Flow
 
