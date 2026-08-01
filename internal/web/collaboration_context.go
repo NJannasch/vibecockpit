@@ -383,7 +383,14 @@ func (s *server) resolveCollaborationContext(refs []collaboration.ContextRef) []
 				ref.Authorized = true
 				ref.Source = "agents"
 				ref.Route = "/agents/" + url.PathEscape(id)
-				ref.Snapshot = strings.TrimSpace(strings.Join([]string{run.Status, run.Tool, run.Model, run.Project, run.WorkDir}, " · "))
+				details := []string{run.Status, run.Tool, run.Model, run.Project, run.WorkDir}
+				if run.Cost > 0 {
+					details = append(details, "$"+fmt.Sprintf("%.2f", run.Cost))
+				}
+				if run.Duration > 0 {
+					details = append(details, fmt.Sprintf("%.1fs", run.Duration))
+				}
+				ref.Snapshot = strings.TrimSpace(strings.Join(details, " · "))
 				ref.Availability = run.Status
 			}
 		case "scheduled_job":
