@@ -42,6 +42,7 @@ func TestResourceFindingsDetectScopeAndExternalSequence(t *testing.T) {
 	events = append(events,
 		provider.Event{ID: "fetch", Kind: provider.EventToolCall, ToolName: "FetchURL", ToolCategory: "network", ExternalDomains: []string{"example.net"}, Timestamp: start.Add(6 * time.Second)},
 		provider.Event{ID: "secret", Kind: provider.EventToolCall, ToolName: "Read", ToolCategory: "read", ResourcePaths: []string{"~/.aws/credentials"}, Sensitive: true, Timestamp: start.Add(7 * time.Second)},
+		provider.Event{ID: "upload", Kind: provider.EventToolCall, ToolName: "Post", ToolCategory: "network", ExternalDomains: []string{"api.example.net"}, Timestamp: start.Add(8 * time.Second)},
 	)
 	trace := &storedSession{Summary: SessionSummary{Provider: "test", SessionID: "s1", ProjectName: "app"}, Events: events}
 	findings := resourceFindings(trace)
@@ -49,7 +50,7 @@ func TestResourceFindingsDetectScopeAndExternalSequence(t *testing.T) {
 	for _, finding := range findings {
 		types[finding.Type] = true
 	}
-	for _, expected := range []string{"path_scope_deviation", "sensitive_resource_access", "external_to_sensitive_sequence"} {
+	for _, expected := range []string{"path_scope_deviation", "sensitive_resource_access", "external_to_sensitive_sequence", "sensitive_to_external_sequence"} {
 		if !types[expected] {
 			t.Fatalf("missing %s in %+v", expected, findings)
 		}

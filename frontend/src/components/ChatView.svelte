@@ -273,7 +273,8 @@
 
   function closeThread() {
     activeThreadID = "";
-    if (replyTo?.threadId) replyTo = null;
+    replyTo = null;
+    threadBacklinks = [];
   }
 
   function clearReply() {
@@ -1408,7 +1409,7 @@
               <button class="chat-retry" onclick={() => prepareRetry(msgTurn)} title="Review and retry this request">Retry</button>
             {/if}
             {#if durableMode}
-              <button class="chat-thread-button" onclick={() => openThread(msg)} aria-label="Open message thread">{threadReplyCount(msg) ? `${threadReplyCount(msg)} repl${threadReplyCount(msg) === 1 ? 'y' : 'ies'}` : "Start thread"}</button>
+              <button class="chat-thread-button" onclick={() => openThread(msg)} aria-label="Open message thread">{threadReplyCount(msg) ? `${threadReplyCount(msg)} repl${threadReplyCount(msg) === 1 ? 'y' : 'ies'}` : "Reply in thread"}</button>
               <button class="chat-reaction-add" onclick={() => toggleReaction(msg)} aria-label="React to message" title="React to message">+</button>
             {/if}
             <div class="chat-msg-actions">
@@ -1598,7 +1599,7 @@
       <div class="chat-input-area">
         {#if replyTo || activeThreadID}
           <div class="chat-reply-banner">
-            <span>{replyTo ? `Replying to ${replyTo.tool || replyTo.role || "message"}` : "Replying in thread"}</span>
+            <span>{replyTo ? `Replying to ${replyTo.tool || replyTo.role || "message"} in thread` : "Replying in thread"}</span>
             <button onclick={() => replyTo ? clearReply() : closeThread()} aria-label="Clear reply target" title="Clear reply target">×</button>
           </div>
         {/if}
@@ -1678,7 +1679,7 @@
             class="chat-input"
             bind:value={messageInput} oninput={updateMentionQuery}
             onkeydown={handleKey}
-            placeholder="Type a message... (Enter to send, Shift+Enter for newline)"
+            placeholder={activeThreadID ? "Reply in thread... (Enter to send, Shift+Enter for newline)" : "Type a message... (Enter to send, Shift+Enter for newline)"}
             rows="2"
             disabled={sending}
           ></textarea>

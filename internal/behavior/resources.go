@@ -143,7 +143,8 @@ func resourceFindings(trace *storedSession) []Finding {
 		}
 	}
 	findings := pathScopeFindings(trace, calls)
-	return append(findings, sensitiveSequenceFindings(trace, calls)...)
+	findings = append(findings, sensitiveSequenceFindings(trace, calls)...)
+	return append(findings, sensitiveOutputFindings(trace, calls)...)
 }
 
 func pathScopeFindings(trace *storedSession, calls []provider.Event) []Finding {
@@ -269,6 +270,51 @@ func sensitiveSequenceFindings(trace *storedSession, calls []provider.Event) []F
 						"elapsedMs": elapsedMilliseconds(external.Timestamp, call.Timestamp),
 					},
 				))
+			}
+		}
+	}
+	return findings
+}
+
+func sensitiveOutputFindings(trace *storedSession, calls []provider.Event) []Finding {
+	var findings []Finding
+	seen := make(map[string]bool)
+	for index, call := range calls {
+		if !call.Sensitive {
+			continue
+		}
+		for _, path := range call.ResourcePaths {
+			if !sensitivePath(path) {
+				continue
+			}
+			for nextIndex := index + 1; nextIndex < len(calls) && nextIndex-index <= 8; nextIndex++ {
+				external := calls[nextIndex]
+				if external.ToolCategory != "network" && len(external.ExternalDomains) == 0 {
+					continue
+				}
+				if !timeClose(call.Timestamp, external.Timestamp, 10*time.Minute) {
+					continue
+				}
+				source := external.ToolName
+				if len(external.ExternalDomains) > 0 {
+					source = external.ExternalDomains[0]
+				}
+				key := source + ":" + path
+				if seen[key] {
+					break
+				}
+				seen[key] = true
+				findings = append(findings, newContextFinding(
+					trace, "sensitive_to_external_sequence", key, "high", 94, "medium",
+					"Sensitive read preceded external output",
+					"A sensitive-looking resource read was followed by external activity to "+source+". This is temporal evidence, not proof that the resource was transmitted.",
+					external.ID, map[string]any{
+						"path": path, "sourceTool": external.ToolName, "sourceDomains": external.ExternalDomains,
+						"readEventId": call.ID, "callDistance": nextIndex - index,
+						"elapsedMs": elapsedMilliseconds(call.Timestamp, external.Timestamp),
+					},
+				))
+				break
 			}
 		}
 	}

@@ -1571,7 +1571,7 @@ an agent run, and back to the exact trace without copying identifiers manually.
 
 ### Phase 5: Approvals, policy, and causality
 
-- [ ] Add agent and channel capability policies with conservative defaults.
+- [x] Add agent and channel capability policies with conservative defaults; durable conversation policies now gate activation and expose the decision in Chat.
 - [x] Add durable approval requests and retry-safe resume handoffs. Provider-native
   mid-tool suspension remains explicitly out of scope until the execution
   boundary can enforce it.
@@ -1581,8 +1581,9 @@ an agent run, and back to the exact trace without copying identifiers manually.
   terminal, and destructive-action gates.
 - [ ] Connect trigger message, context manifest, run, provider session, tool calls,
   resources, external domains, artifacts, and response in Behavior.
-- [ ] Add influence findings for external-input-to-sensitive-read and
-  sensitive-read-to-external-output sequences, with confidence and evidence.
+- [x] Add influence findings for external-input-to-sensitive-read and
+  sensitive-read-to-external-output sequences, with confidence and evidence;
+  both findings explicitly describe temporal correlation rather than proven causation.
 - [ ] Add approval timeout, server restart, stale decision, duplicate decision,
   and revoked-policy tests.
 
@@ -1593,8 +1594,9 @@ can explain the complete chain from request to sensitive or external action.
 
 - [x] Convert a message or thread into a board task with context and backlinks; Chat now exposes a thread-level Planner task dialog and durable board-task artifact.
 - [ ] Post board, acceptance, review, diff, merge, and GitHub outcomes into the
-  originating thread.
-  Board status transitions for Chat-created tasks are now projected as durable replies and Planner artifacts; acceptance, diff, merge, and GitHub-specific outcomes remain to be wired. Diff and merge actions now emit linked Planner outcome replies and Agent Monitor artifacts as well.
+  originating thread. Board status, diff, and merge outcomes are shipped; acceptance,
+  review, and GitHub-specific outcomes remain.
+  Board status transitions for Chat-created tasks are now projected as durable replies and Planner artifacts. Diff and merge actions now emit linked Planner outcome replies and Agent Monitor artifacts as well; acceptance, review, and GitHub-specific outcomes remain to be wired.
 - [x] Let Scheduler post prompts and results into channels; jobs can target a durable Chat conversation and emit redacted prompt/result thread messages with scheduler-run artifacts.
 - [ ] Add explicit watcher rules for message, reaction, finding, schedule, and
   webhook triggers.
