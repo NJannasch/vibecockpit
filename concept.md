@@ -6,10 +6,10 @@ Status: draft
 
 The local collaboration slice is implemented on `feat/harness`: durable DMs,
 channels and threads; agent profiles and threaded replies; Slack-like desktop
-and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, deep links, approvals,
-recovery, retries, live updates, and Chat handoffs across cockpit surfaces.
+and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, deep links, approvals,
+recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread.
 
-Remaining work is durable artifacts, provider-native resumable execution
+Remaining work is provider-native resumable execution
 and costs, richer policy and causality evidence, external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references

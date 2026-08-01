@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"strings"
 
 	"time"
 	"vibecockpit/internal/audit"
@@ -92,6 +93,10 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 					fmt.Fprintf(os.Stderr, "collaboration agent message projection failed: %v\n", err)
 				}
 			}
+
+			if triggerMessage, messageErr := s.collab.GetMessage(turn.MessageID, localActorID); messageErr == nil {
+				createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn)
+			}
 			_, _, _ = s.collab.UpdateTurn(durableTurn)
 			reactionKind := "completed"
 			if turn.Status == "failed" {
@@ -106,6 +111,37 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 		s.auditLog.Log("terminal."+event.Kind, map[string]any{"initiator": "web", "terminal": event.Info}, nil, 1)
 	})
 	return s
+}
+
+func createCollaborationArtifacts(store *collaboration.Store, chatID string, reply chat.Message, trigger collaboration.Message, turn collaboration.Turn) {
+	message := collaboration.Message{ID: reply.ID, ConversationID: chatID, ThreadID: reply.ThreadID, ReplyToID: reply.ReplyToID}
+	for _, ref := range trigger.Context {
+		if !ref.Resolved || !ref.Authorized || strings.TrimSpace(ref.EntityID) == "" {
+			continue
+		}
+		kind := strings.ToLower(strings.TrimSpace(ref.Kind))
+		artifactKind := "link"
+		switch {
+		case kind == "terminal" || strings.HasPrefix(kind, "terminal_"):
+			artifactKind = "terminal"
+		case kind == "agent_run" || kind == "run":
+			artifactKind = "report"
+		case kind == "finding" || kind == "board_task" || kind == "session":
+			artifactKind = kind
+		}
+		sensitivity := "normal"
+		if ref.Sensitive {
+			sensitivity = "sensitive"
+		}
+		_, _, err := store.CreateArtifact(collaboration.Artifact{
+			ConversationID: chatID, ThreadID: message.ThreadID, MessageID: message.ID, TurnID: turn.ID,
+			Kind: artifactKind, Title: ref.Label, EntityID: ref.EntityID, Route: ref.Route,
+			Sensitivity: sensitivity, Summary: ref.Snapshot,
+		}, localActorID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "collaboration artifact projection failed: %v\n", err)
+		}
+	}
 }
 
 // NewServer constructs the application handler without binding a listener or

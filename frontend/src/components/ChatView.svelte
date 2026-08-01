@@ -101,6 +101,12 @@
     const conversation = data.conversation || {};
     const turns = data.turns || [];
     const manifests = data.contextManifests || [];
+    const artifacts = data.artifacts || [];
+    const artifactsByMessage = new Map();
+    for (const artifact of artifacts) {
+      const current = artifactsByMessage.get(artifact.messageId) || [];
+      artifactsByMessage.set(artifact.messageId, [...current, artifact]);
+    }
     const manifestsByMessage = new Map();
     for (const manifest of manifests) {
       const current = manifestsByMessage.get(manifest.messageId) || [];
@@ -113,9 +119,9 @@
       const turn = turnByID.get(message.agentTurnId) || turnByMessage.get(message.id);
       const isAgent = message.actorKind === "agent";
       const receivedContext = (manifestsByMessage.get(message.id) || []).flatMap(manifest => (manifest.items || []).map(item => ({ ...item, agent: turnByID.get(manifest.turnId)?.provider || "agent" })));
-      return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "", receivedContext };
+      return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "", receivedContext, artifacts: artifactsByMessage.get(message.id) || [] };
     });
-    return { ...conversation, source: "collaboration", messages, members: data.members || [], approvals: data.approvals || [], contextManifests: manifests, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
+    return { ...conversation, source: "collaboration", messages, members: data.members || [], approvals: data.approvals || [], contextManifests: manifests, artifacts, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
   }
 
   async function loadDurable() {
@@ -258,6 +264,10 @@
     const key = contextKey(ref);
     attachedContext = attachedContext.filter(existing => contextKey(existing) !== key);
   }
+  function openArtifact(artifact) {
+    openContextRef({ route: artifact?.route });
+  }
+
   function openContextRef(ref) {
     const route = String(ref?.route || "");
     if (!route.startsWith("/") || route.startsWith("//")) return;
@@ -1258,6 +1268,17 @@
                 </div>
               </details>
             {/if}
+            {#if msg.artifacts?.length}
+              <div class="chat-artifacts" aria-label="Linked artifacts">
+                {#each msg.artifacts as artifact (artifact.id)}
+                  <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
+                    <span class="chat-artifact-kind">{artifact.kind}</span>
+                    <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}</span>
+                    <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
             {#if msg.reactions?.length}
               <div class="chat-msg-reactions" aria-label="Message reactions">
                 {#each msg.reactions as reaction (reaction.actorId + reaction.kind)}
@@ -1359,6 +1380,17 @@
                 <article class="chat-thread-message">
                   <div class="chat-thread-author">{reply.role === "user" ? "You" : (reply.tool || activeChat.tool)} <time>{new Date(reply.createdAt || reply.timestamp).toLocaleString()}</time></div>
                   {#if reply.deletedAt || reply.status === "deleted"}<div class="chat-thread-content chat-msg-deleted">Message deleted</div>{:else if reply.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(reply.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{reply.content}</div>{/if}
+                  {#if reply.artifacts?.length}
+                    <div class="chat-artifacts chat-artifacts-thread" aria-label="Linked artifacts">
+                      {#each reply.artifacts as artifact (artifact.id)}
+                        <button class="chat-artifact" onclick={() => openArtifact(artifact)} disabled={!artifact.route} title={artifact.route ? "Open linked cockpit item" : "Artifact has no local route"}>
+                          <span class="chat-artifact-kind">{artifact.kind}</span>
+                          <span class="chat-artifact-main"><strong>{artifact.title}</strong>{#if artifact.summary}<small>{artifact.summary}</small>{/if}</span>
+                          <span class="chat-artifact-open" aria-hidden="true">{artifact.route ? "↗" : "·"}</span>
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
                   {#if replyTurn && ["failed", "cancelled", "interrupted"].includes(replyTurn.status)}
                     <button class="chat-retry" onclick={() => prepareRetry(replyTurn)} title="Review and retry this request">Retry</button>
                   {/if}
@@ -1628,6 +1660,17 @@
   .chat-received-context-list { display: flex; flex-direction: column; gap: .25rem; margin-top: .3rem; }
   .chat-received-context-item { display: flex; align-items: baseline; gap: .3rem; flex-wrap: wrap; color: var(--text-muted); }
   .chat-received-context-item strong { color: var(--text); font-size: .67rem; }
+
+  .chat-artifacts { display: flex; flex-direction: column; gap: .25rem; margin-top: .45rem; max-width: 32rem; }
+  .chat-artifacts-thread { margin-top: .45rem; }
+  .chat-artifact { display: flex; align-items: center; gap: .45rem; width: 100%; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); padding: .35rem .45rem; text-align: left; cursor: pointer; font: inherit; }
+  .chat-artifact:hover:not(:disabled) { border-color: var(--primary); background: var(--surface); }
+  .chat-artifact:disabled { cursor: default; opacity: .72; }
+  .chat-artifact-kind { flex: 0 0 auto; color: var(--primary); font-size: .58rem; font-weight: 700; text-transform: uppercase; }
+  .chat-artifact-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
+  .chat-artifact-main strong { overflow: hidden; font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-artifact-main small { overflow: hidden; color: var(--text-muted); font-size: .62rem; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-artifact-open { color: var(--text-muted); font-size: .75rem; }
   .chat-approval-reason { width: 100%; box-sizing: border-box; margin-bottom: .45rem; padding: .35rem .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: .7rem; }
   .chat-received-context-item small { width: 100%; color: var(--text-muted); white-space: pre-wrap; word-break: break-word; }
   .chat-received-context-item em { color: var(--warning, #f59e0b); font-style: normal; font-size: .58rem; }

@@ -23,6 +23,7 @@ type collaborationConversationResponse struct {
 	Threads      []collaboration.Thread          `json:"threads"`
 	Approvals    []collaboration.Approval        `json:"approvals"`
 	Manifests    []collaboration.ContextManifest `json:"contextManifests"`
+	Artifacts    []collaboration.Artifact        `json:"artifacts"`
 }
 
 func contextRefsForAgent(refs []collaboration.ContextRef) []chat.ContextRef {
@@ -252,6 +253,31 @@ func (s *server) handleRemoveCollaborationMember(w http.ResponseWriter, r *http.
 	_ = json.NewEncoder(w).Encode(map[string]any{"member": member, "event": event})
 }
 
+func (s *server) handleCreateCollaborationArtifact(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var artifact collaboration.Artifact
+	if err := json.NewDecoder(r.Body).Decode(&artifact); err != nil {
+		jsonError(w, "invalid artifact", http.StatusBadRequest)
+		return
+	}
+	artifact.ConversationID = r.PathValue("id")
+	created, event, err := s.collab.CreateArtifact(artifact, localActorID)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "access denied") {
+			status = http.StatusForbidden
+		} else if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"artifact": created, "event": event})
+}
+
 func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *http.Request) {
 	if !s.collaborationReady(w) {
 		return
@@ -288,7 +314,12 @@ func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *ht
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads, Approvals: approvals, Manifests: manifests})
+	artifacts, err := s.collab.ListArtifacts(id, localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads, Approvals: approvals, Manifests: manifests, Artifacts: artifacts})
 }
 
 func (s *server) handleDeleteCollaborationConversation(w http.ResponseWriter, r *http.Request) {

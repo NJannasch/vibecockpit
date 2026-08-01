@@ -241,8 +241,7 @@ Implementation note: the durable local collaboration core, live Slack-like UI,
 open/private channels with discover/join semantics, agent activation/replies, typed context picker, resolved backlinks, approvals, retries, provider
 profiles, cross-surface Chat handoffs, and mobile channel drawer are now shipped
 on `feat/harness`. The unchecked items below are not placeholders for that work;
-they identify the remaining gaps: durable artifacts,
-provider-native resumability/cost projections, richer policies,
+they identify the remaining gaps: provider-native resumability/cost projections, richer policies,
 causality evidence, external adapters, and broad automated UI/load verification.
 
 - [ ] Model a workspace conversation as channels, threads, direct messages, and
@@ -266,9 +265,9 @@ causality evidence, external adapters, and broad automated UI/load verification.
   destructive actions. Read-only investigation can run automatically when the
   channel policy permits it; every action links back to the originating message,
   thread, agent run, trace, and audit record.
-- [ ] Stream agent progress and final artifacts back into the thread, including
-  run status, tool-call summary, diff, terminal link, and “resume/stop/retry”
-  actions. A failed run remains inspectable rather than becoming a chat error.
+- [x] Project resolved context links into durable artifact cards in the agent reply thread; the cards expose local routes for sessions, terminals, findings, tasks, and runs.
+- [ ] Stream richer agent progress and provider artifacts into the thread, including
+  tool-call summary, diff, terminal link, and “resume/stop/retry” actions. A failed run remains inspectable rather than becoming a chat error.
 - [ ] Start with local persistence and existing HTTP/WebSocket contracts. Defer
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.

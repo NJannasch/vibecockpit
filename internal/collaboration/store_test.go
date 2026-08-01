@@ -423,3 +423,40 @@ func TestOpenConversationVisibilityAndJoin(t *testing.T) {
 		t.Fatal("private channel should not be joinable")
 	}
 }
+
+func TestArtifactsPersistAndDeduplicate(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	conversation, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Artifacts"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message, _, err := s.AddMessage(Message{ConversationID: conversation.ID, ActorID: "local-user", ActorKind: "human", Content: "inspect"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, event, err := s.CreateArtifact(Artifact{ConversationID: conversation.ID, MessageID: message.ID, Kind: "terminal", Title: "Shell session", EntityID: "term-1", Route: "/terminal?session=term-1", Summary: "active"}, "local-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Kind != "artifact.created" || first.ID == "" {
+		t.Fatalf("unexpected artifact event: %+v %+v", first, event)
+	}
+	second, duplicateEvent, err := s.CreateArtifact(Artifact{ConversationID: conversation.ID, MessageID: message.ID, Kind: "terminal", Title: "Shell session", EntityID: "term-1", Route: "/terminal?session=term-1"}, "local-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicateEvent.ID != "" || second.ID != first.ID {
+		t.Fatalf("artifact was not deduplicated: first=%+v second=%+v event=%+v", first, second, duplicateEvent)
+	}
+	artifacts, err := s.ListArtifacts(conversation.ID, "local-user")
+	if err != nil || len(artifacts) != 1 || artifacts[0].Route != first.Route {
+		t.Fatalf("unexpected artifacts: %+v err=%v", artifacts, err)
+	}
+	if _, _, err := s.CreateArtifact(Artifact{ConversationID: conversation.ID, MessageID: message.ID, Kind: "link", Title: "External", Route: "https://example.com"}, "local-user"); err == nil {
+		t.Fatal("expected external artifact route rejection")
+	}
+}
