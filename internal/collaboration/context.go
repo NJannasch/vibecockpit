@@ -78,6 +78,11 @@ func NormalizeContextRefs(refs []ContextRef) ([]ContextRef, error) {
 		if len(ref.Kind) > 80 || len(ref.EntityID) > 512 || len(ref.Label) > 180 || len(ref.Route) > 512 {
 			return nil, errors.New("context reference metadata is too long")
 		}
+		if ref.Route != "" {
+			if !strings.HasPrefix(ref.Route, "/") || strings.HasPrefix(ref.Route, "//") || strings.ContainsAny(ref.Route, "\r\n") {
+				return nil, errors.New("context reference routes must point to a local cockpit path")
+			}
+		}
 		ref.Route = strings.TrimSpace(strings.ReplaceAll(ref.Route, "\x00", ""))
 		ref.Snapshot, _ = sanitizeContextSnapshot(ref.Snapshot)
 		if len(ref.Snapshot) > maxContextFieldBytes {

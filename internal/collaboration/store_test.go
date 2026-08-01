@@ -323,5 +323,10 @@ func TestNormalizeContextRefsBoundsAndRedacts(t *testing.T) {
 	}
 	if _, err := NormalizeContextRefs(tooMany); err == nil {
 		t.Fatal("expected too many context references to be rejected")
+		for _, route := range []string{"https://example.com", "//example.com", "/chat\nX-Injected: yes"} {
+			if _, err := NormalizeContextRefs([]ContextRef{{Kind: "session", EntityID: "s", Label: "session", Route: route}}); err == nil {
+				t.Fatalf("expected unsafe route %q to be rejected", route)
+			}
+		}
 	}
 }
