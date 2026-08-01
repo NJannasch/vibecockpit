@@ -106,7 +106,7 @@ func TestStoreRecoversInFlightTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn, _, err := s.CreateTurn(Turn{ConversationID: c.ID, MessageID: m.ID, AgentID: "agent-codex", Provider: "codex", Project: "/work/project", SessionID: "session-1", CostUSD: 1.25, Status: "running"})
+	turn, _, err := s.CreateTurn(Turn{ConversationID: c.ID, MessageID: m.ID, AgentID: "agent-codex", Provider: "codex", Project: "/work/project", SessionID: "session-1", CostUSD: 1.25, InputTokens: 120, OutputTokens: 45, CacheReadTokens: 30, TotalTokens: 195, Status: "running"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestStoreRecoversInFlightTurns(t *testing.T) {
 		t.Fatalf("recovery count=%d err=%v", count, err)
 	}
 	turns, err := s.ListTurns(c.ID, "local-user")
-	if err != nil || len(turns) != 1 || turns[0].Status != "interrupted" || turns[0].ID != turn.ID || turns[0].Project != "/work/project" || turns[0].SessionID != "session-1" || turns[0].CostUSD != 1.25 {
+	if err != nil || len(turns) != 1 || turns[0].Status != "interrupted" || turns[0].ID != turn.ID || turns[0].Project != "/work/project" || turns[0].SessionID != "session-1" || turns[0].CostUSD != 1.25 || turns[0].InputTokens != 120 || turns[0].OutputTokens != 45 || turns[0].CacheReadTokens != 30 || turns[0].TotalTokens != 195 {
 		t.Fatalf("recovered turns=%+v err=%v", turns, err)
 	}
 }

@@ -44,18 +44,24 @@ type ContextRef struct {
 }
 
 type Turn struct {
-	ID          string  `json:"id"`
-	MessageID   string  `json:"messageId"`
-	Status      string  `json:"status"`
-	Tool        string  `json:"tool"`
-	Model       string  `json:"model,omitempty"`
-	Project     string  `json:"project,omitempty"`
-	SessionID   string  `json:"sessionId,omitempty"`
-	CostUSD     float64 `json:"costUsd,omitempty"`
-	StartedAt   string  `json:"startedAt,omitempty"`
-	CompletedAt string  `json:"completedAt,omitempty"`
-	Error       string  `json:"error,omitempty"`
-	Progress    string  `json:"progress,omitempty"`
+	ID               string  `json:"id"`
+	MessageID        string  `json:"messageId"`
+	Status           string  `json:"status"`
+	Tool             string  `json:"tool"`
+	Model            string  `json:"model,omitempty"`
+	Project          string  `json:"project,omitempty"`
+	SessionID        string  `json:"sessionId,omitempty"`
+	CostUSD          float64 `json:"costUsd,omitempty"`
+	InputTokens      int64   `json:"inputTokens,omitempty"`
+	OutputTokens     int64   `json:"outputTokens,omitempty"`
+	CacheReadTokens  int64   `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens  int64   `json:"reasoningTokens,omitempty"`
+	TotalTokens      int64   `json:"totalTokens,omitempty"`
+	StartedAt        string  `json:"startedAt,omitempty"`
+	CompletedAt      string  `json:"completedAt,omitempty"`
+	Error            string  `json:"error,omitempty"`
+	Progress         string  `json:"progress,omitempty"`
 }
 
 type Participant struct {

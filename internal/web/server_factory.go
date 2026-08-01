@@ -65,6 +65,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				ID: turn.ID, ConversationID: chatID, MessageID: turn.MessageID,
 				AgentID: "agent-" + turn.Tool, Provider: turn.Tool, Model: turn.Model,
 				Project: turn.Project, SessionID: turn.SessionID, CostUSD: turn.CostUSD,
+				InputTokens: turn.InputTokens, OutputTokens: turn.OutputTokens, CacheReadTokens: turn.CacheReadTokens, CacheWriteTokens: turn.CacheWriteTokens, ReasoningTokens: turn.ReasoningTokens, TotalTokens: turn.TotalTokens,
 				Status: turn.Status, Error: turn.Error, Progress: turn.Progress, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 				StartedAt: turn.StartedAt, CompletedAt: turn.CompletedAt,
 			}
@@ -133,6 +134,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				ID: turn.ID, ConversationID: chatID, MessageID: turn.MessageID,
 				AgentID: "agent-" + turn.Tool, Provider: turn.Tool, Model: turn.Model,
 				Project: turn.Project, SessionID: turn.SessionID, CostUSD: turn.CostUSD,
+				InputTokens: turn.InputTokens, OutputTokens: turn.OutputTokens, CacheReadTokens: turn.CacheReadTokens, CacheWriteTokens: turn.CacheWriteTokens, ReasoningTokens: turn.ReasoningTokens, TotalTokens: turn.TotalTokens,
 				Status: turn.Status, Error: turn.Error, Progress: turn.Progress,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
 				StartedAt: turn.StartedAt, CompletedAt: turn.CompletedAt,
@@ -170,6 +172,12 @@ func (s *server) enrichChatTurnTelemetry(turn chat.Turn) chat.Turn {
 	if found {
 		turn.SessionID = best.ID
 		turn.CostUSD = best.EstCostUSD
+		turn.InputTokens = best.Tokens.InputTokens
+		turn.OutputTokens = best.Tokens.OutputTokens
+		turn.CacheReadTokens = best.Tokens.CacheReadTokens
+		turn.CacheWriteTokens = best.Tokens.CacheWriteTokens
+		turn.ReasoningTokens = best.Tokens.ReasoningTokens
+		turn.TotalTokens = best.Tokens.TotalTokens
 	}
 	return turn
 }
