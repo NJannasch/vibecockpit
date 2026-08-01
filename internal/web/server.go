@@ -69,6 +69,8 @@ type server struct {
 	chatMgr            *chat.Manager
 	collab             *collaboration.Store
 	collabHub          *collaborationHub
+	toolActivityMu     sync.Mutex
+	toolActivityStops  map[string]context.CancelFunc
 	ghSync             *harness.GitHubSync
 	dispatcher         *harness.Dispatcher
 	webhooks           *harness.WebhookReceiver
@@ -128,6 +130,12 @@ func (s *server) Close() error {
 		if s.collabHub != nil {
 			s.collabHub.close()
 		}
+		s.toolActivityMu.Lock()
+		for turnID, cancel := range s.toolActivityStops {
+			cancel()
+			delete(s.toolActivityStops, turnID)
+		}
+		s.toolActivityMu.Unlock()
 		if s.collab != nil {
 			if err := s.collab.Close(); err != nil && firstErr == nil {
 				firstErr = err

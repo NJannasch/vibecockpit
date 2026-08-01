@@ -482,3 +482,43 @@ func TestToolCallArtifactsPersistRedactedSummary(t *testing.T) {
 		t.Fatalf("unexpected tool artifact: %+v", artifacts[0])
 	}
 }
+
+func TestLiveToolActivityPostsIntoOriginThread(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, err := collaboration.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	conversation, _, err := store.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Live activity"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureActor(collaboration.Actor{ID: "agent-codex", Kind: "agent", Name: "Codex"}); err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := store.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Inspect the repository"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &server{collab: store}
+	server.postLiveToolActivity(conversation.ID, chat.Message{ID: root.ID}, chat.Turn{ID: "turn-live", Tool: "codex"}, provider.Event{
+		ID: "call-live", Provider: "codex", SessionID: "session-live", Kind: provider.EventToolCall,
+		ToolName: "Read", ToolCategory: "read", CallID: "call-live",
+		Arguments: map[string]any{"path": "/home/.ssh/id_ed25519", "token": "ghp_123456789012345678901234567890123456"},
+	}, nil)
+	messages, err := store.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var activity collaboration.Message
+	for _, message := range messages {
+		if message.Status == "tool_call" {
+			activity = message
+			break
+		}
+	}
+	if len(messages) != 2 || activity.ID == "" || activity.ThreadID != root.ID || activity.ReplyToID != root.ID || strings.Contains(activity.Content, "ghp_") {
+		t.Fatalf("unexpected live activity messages: %+v", messages)
+	}
+}

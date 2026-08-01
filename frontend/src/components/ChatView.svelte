@@ -1575,12 +1575,12 @@
             {:else}
               {#each threadReplies() as reply (reply.id)}
                 {@const replyTurn = messageTurn(reply)}
-                <article class="chat-thread-message">
+                <article class="chat-thread-message" class:chat-thread-tool-call={reply.status === "tool_call"}>
                   <div class="chat-thread-author">{messageActorLabel(reply, activeChat.tool)}
                     {#if reply.externalSource}<span class="chat-thread-source">{messageSourceLabel(reply)}</span>{/if}
                     {#if reply.status && reply.status !== "sent" && reply.status !== "responded"}<span class="chat-thread-status">{reply.status}</span>{/if}
                     <time>{new Date(reply.createdAt || reply.timestamp).toLocaleString()}</time></div>
-                  {#if reply.deletedAt || reply.status === "deleted"}<div class="chat-thread-content chat-msg-deleted">Message deleted</div>{:else if reply.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(reply.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{reply.content}</div>{/if}
+                  {#if reply.deletedAt || reply.status === "deleted"}<div class="chat-thread-content chat-msg-deleted">Message deleted</div>{:else if reply.status === "tool_call"}<div class="chat-thread-content chat-tool-call-content"><span class="chat-tool-call-glyph" aria-hidden="true">↳</span>{reply.content}</div>{:else if reply.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(reply.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{reply.content}</div>{/if}
                   {#if reply.artifacts?.length}
                     <div class="chat-artifacts chat-artifacts-thread" aria-label="Linked artifacts">
                       {#each reply.artifacts as artifact (artifact.id)}
@@ -1978,6 +1978,9 @@
   .chat-thread-backlink small { color: var(--text-muted); font-size: .6rem; }
   .chat-thread-replies { flex: 1; min-height: 0; overflow-y: auto; padding: .2rem .7rem .8rem; }
   .chat-thread-message { padding: .65rem 0; border-bottom: 1px solid var(--border); }
+  .chat-thread-tool-call { padding: .42rem .45rem; margin: 0 -.45rem; border-left: 2px solid color-mix(in srgb, var(--primary) 55%, var(--border)); background: color-mix(in srgb, var(--primary) 4%, transparent); }
+  .chat-tool-call-content { display: flex; align-items: baseline; gap: .35rem; color: var(--text-muted); font-family: var(--font-mono, ui-monospace, monospace); font-size: .7rem; }
+  .chat-tool-call-glyph { color: var(--primary); font-weight: 700; }
   .chat-thread-author { display: flex; align-items: baseline; gap: .35rem; color: var(--text); font-size: .68rem; font-weight: 650; }
   .chat-thread-author time { margin-left: auto; color: var(--text-muted); font-size: .6rem; font-weight: 400; white-space: nowrap; }
   .chat-thread-content { margin-top: .3rem; color: var(--text); font-size: .78rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }

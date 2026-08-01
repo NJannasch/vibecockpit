@@ -268,12 +268,12 @@ correlation wording.
   channel policy permits it; every action links back to the originating message,
   thread, agent run, trace, and audit record.
 - [x] Project resolved context links into durable artifact cards in the agent reply thread; the cards expose local routes for sessions, terminals, findings, tasks, and runs.
-- [x] Stream redacted provider progress lines and durable turn activity into the thread; completed turns now add redacted provider-native tool-call artifacts linked to Behavior traces, while live tool-call streaming, diffs, and usage-based costs remain pending. Failed/interrupted turns retain retry and monitor actions.
+- [x] Stream redacted provider progress lines and durable turn activity into the thread; completed turns add redacted provider-native tool-call artifacts linked to Behavior traces, and running turns now project redacted tool-call replies into the originating thread; resumable execution, diffs, and usage-based costs remain pending. Failed/interrupted turns retain retry and monitor actions.
 - [ ] Start with local persistence and existing HTTP/WebSocket contracts. Defer
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.
 
-Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls, and backlinks from runs/findings/sessions into the originating thread. The next slice is live provider-native tool-call streaming and billing, followed by richer causality evidence and external adapters. Scheduler prompt/result delivery into Chat is now shipped.
+Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native resumable execution and usage-based billing, followed by richer causality evidence and external adapters. Scheduler prompt/result delivery into Chat is now shipped.
 
 The next structured-work slice is also shipped: a thread Task action creates a Planner task from the root message and typed context, then persists a board-task artifact for navigation back to Planner.
 

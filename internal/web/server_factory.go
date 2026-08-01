@@ -36,6 +36,7 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 		}
 		return nil
 	}()}
+	s.toolActivityStops = make(map[string]context.CancelFunc)
 	s.collabHub = newCollaborationHub()
 	if store, err := collaboration.Open(""); err == nil {
 		s.collab = store
@@ -87,6 +88,11 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				}
 				_, _, _ = s.collab.SetReaction(turn.MessageID, "agent-"+turn.Tool, "claimed")
 				return
+			}
+			if turn.Status == "running" {
+				s.startLiveToolActivity(chatID, message, turn)
+			} else {
+				s.stopLiveToolActivity(turn.ID)
 			}
 			if turn.Status != "running" && message.Role == "assistant" {
 				refs := make([]collaboration.ContextRef, 0, len(message.Context))
