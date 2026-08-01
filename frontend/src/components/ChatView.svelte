@@ -469,6 +469,10 @@
     };
   }
 
+  function messageTurn(message) {
+    return activeChat?.activeTurns?.find(turn => turn.id === message?.agentTurnId) || null;
+  }
+
   function hasActiveTurns(chat) {
     return (chat?.activeTurns || []).some(t => t.status === "queued" || t.status === "running");
   }
@@ -706,6 +710,17 @@
 
   function scrollToBottom() {
     setTimeout(() => { messagesEnd?.scrollIntoView({ behavior: "smooth" }); }, 50);
+  }
+  function prepareRetry(turn) {
+    if (!activeChat || !turn?.messageId) return;
+    const original = activeChat.messages?.find(message => message.id === turn.messageId);
+    if (!original || original.deletedAt) return;
+    messageInput = original.content || "";
+    attachedContext = [...(original.context || [])];
+    activeThreadID = original.threadId || original.id || "";
+    replyTo = original;
+    contextOpen = false;
+    setTimeout(() => document.querySelector(".chat-input")?.focus(), 0);
   }
 
   function renderMarkdown(text) {
@@ -977,6 +992,7 @@
           <div class="chat-empty-msg">Start the conversation. The agent has access to VibeCockpit MCP — ask it to create tasks, schedule jobs, check costs, etc.</div>
         {/if}
         {#each activeChat.messages.filter(isMainMessage) as msg, i (msg.id || i)}
+          {@const msgTurn = messageTurn(msg)}
           <div class="chat-msg chat-msg-{msg.role}">
             <div class="chat-msg-role">
               {msg.role === 'user' ? 'You' : (msg.tool || activeChat.tool)}
@@ -1037,6 +1053,9 @@
                   <span class="chat-reaction" title={reaction.actorId}>{reaction.kind}</span>
                 {/each}
               </div>
+            {/if}
+            {#if msgTurn && ["failed", "cancelled", "interrupted"].includes(msgTurn.status)}
+              <button class="chat-retry" onclick={() => prepareRetry(msgTurn)} title="Review and retry this request">Retry</button>
             {/if}
             {#if durableMode}
               <button class="chat-thread-button" onclick={() => openThread(msg)} aria-label="Open message thread">{threadReplyCount(msg) ? `${threadReplyCount(msg)} repl${threadReplyCount(msg) === 1 ? 'y' : 'ies'}` : "Start thread"}</button>
@@ -1111,9 +1130,13 @@
               <div class="chat-thread-empty">No replies yet. Send a message below to start this thread.</div>
             {:else}
               {#each threadReplies() as reply (reply.id)}
+                {@const replyTurn = messageTurn(reply)}
                 <article class="chat-thread-message">
                   <div class="chat-thread-author">{reply.role === "user" ? "You" : (reply.tool || activeChat.tool)} <time>{new Date(reply.createdAt || reply.timestamp).toLocaleString()}</time></div>
                   {#if reply.deletedAt || reply.status === "deleted"}<div class="chat-thread-content chat-msg-deleted">Message deleted</div>{:else if reply.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(reply.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{reply.content}</div>{/if}
+                  {#if replyTurn && ["failed", "cancelled", "interrupted"].includes(replyTurn.status)}
+                    <button class="chat-retry" onclick={() => prepareRetry(replyTurn)} title="Review and retry this request">Retry</button>
+                  {/if}
                   <button class="chat-thread-reply" onclick={() => setReplyTo(reply)}>Reply</button>
                 </article>
               {/each}
@@ -1433,6 +1456,7 @@
   }
   .chat-empty-msg {
     text-align: center; color: var(--text-muted); font-size: .85rem;
+  .chat-retry { margin-left: .35rem; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .12rem .35rem; background: var(--surface); color: var(--primary); cursor: pointer; font: inherit; font-size: .65rem; }
     padding: 2rem 1rem; max-width: 400px; margin: auto;
   }
 
