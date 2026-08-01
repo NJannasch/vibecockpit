@@ -787,6 +787,105 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "turn": result.Turn, "turns": result.Turns})
 }
 
+// handleExternalCollaborationMessage is the transport-neutral inbound
+// adapter boundary. Telegram, Slack bridges, or a local relay can translate
+// their native update into this small payload without gaining direct access
+// to the collaboration store. The normal conversation membership, watcher,
+// thread, and deduplication rules still apply.
+func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	adapter := strings.ToLower(strings.TrimSpace(r.PathValue("adapter")))
+	if !validExternalAdapterID(adapter) {
+		jsonError(w, "invalid adapter", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		ConversationID       string `json:"conversationId"`
+		ExternalConversation string `json:"externalConversationId"`
+		ExternalMessage      string `json:"externalMessageId"`
+		Sender               string `json:"sender"`
+		Content              string `json:"content"`
+		ThreadID             string `json:"threadId"`
+		ReplyToID            string `json:"replyToId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid adapter message", http.StatusBadRequest)
+		return
+	}
+	req.ConversationID = strings.TrimSpace(req.ConversationID)
+	req.ExternalConversation = strings.TrimSpace(req.ExternalConversation)
+	req.ExternalMessage = strings.TrimSpace(req.ExternalMessage)
+	req.Sender = strings.TrimSpace(req.Sender)
+	req.Content = strings.TrimSpace(sanitize.Text(req.Content))
+	if req.ConversationID == "" || req.ExternalConversation == "" || req.ExternalMessage == "" || req.Content == "" {
+		jsonError(w, "conversationId, externalConversationId, externalMessageId, and content are required", http.StatusBadRequest)
+		return
+	}
+	if len(req.Content) > 20000 {
+		jsonError(w, "external message is too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	conversation, _, err := s.collab.GetConversation(req.ConversationID, localActorID)
+	if err != nil {
+		jsonError(w, "conversation not found", http.StatusNotFound)
+		return
+	}
+	if existing, lookupErr := s.collab.FindMessageByExternal(adapter, req.ExternalMessage, localActorID); lookupErr == nil && existing.ConversationID == conversation.ID {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{"message": existing, "idempotent": true})
+		return
+	}
+	actorID := "external-" + adapter
+	actorName := strings.Title(strings.ReplaceAll(adapter, "-", " "))
+	if req.Sender != "" {
+		actorName += " · " + req.Sender
+	}
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: actorID, Kind: "external", Name: actorName}); err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	threadID := strings.TrimSpace(req.ThreadID)
+	replyToID := strings.TrimSpace(req.ReplyToID)
+	if replyToID != "" {
+		reply, replyErr := s.collab.GetMessage(replyToID, localActorID)
+		if replyErr != nil || reply.ConversationID != conversation.ID {
+			jsonError(w, "reply target not found", http.StatusBadRequest)
+			return
+		}
+		if threadID == "" {
+			threadID = firstNonEmpty(reply.ThreadID, reply.ID)
+		}
+	}
+	message, event, err := s.collab.AddMessage(collaboration.Message{
+		ConversationID: conversation.ID, ThreadID: threadID, ReplyToID: replyToID,
+		ActorID: actorID, ActorKind: "external", Content: req.Content, Status: "sent",
+		ExternalSource: adapter, ExternalMessageID: req.ExternalMessage,
+	})
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusConflict)
+		return
+	}
+	s.dispatchWatchersForMessage(conversation.ID, message)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "event": event, "externalConversationId": req.ExternalConversation})
+}
+
+func validExternalAdapterID(value string) bool {
+	if value == "" || len(value) > 40 {
+		return false
+	}
+	for _, r := range value {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *http.Request) {
 	if !s.collaborationReady(w) {
 		return

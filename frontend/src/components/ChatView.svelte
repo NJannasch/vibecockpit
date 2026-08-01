@@ -118,11 +118,19 @@
   }
 
   function messageActorLabel(message, fallback = "Agent") {
-    if (!message || message.role === "user") return "You";
+    if (!message) return "You";
+    if (message.externalSource && !["github", "review", "planner", "scheduler", "finding", "reaction"].includes(String(message.externalSource).toLowerCase())) {
+      return messageSourceLabel(message);
+    }
+    if (message.role === "user") return "You";
     if (message.externalSource === "github") return "GitHub";
     if (message.externalSource === "review") return "Reviewer";
     if (message.externalSource === "planner") return "Planner";
     if (message.externalSource === "scheduler") return "Scheduler";
+    if (message.externalSource === "finding") return "Behavior";
+    if (message.externalSource === "reaction") return "Reaction";
+    if (message.externalSource === "finding") return "Behavior";
+    if (message.externalSource === "reaction") return "Reaction";
     return message.tool || fallback || "Agent";
   }
 
@@ -132,6 +140,8 @@
     if (source === "review") return "Reviewer";
     if (source === "planner") return "Planner";
     if (source === "scheduler") return "Scheduler";
+    if (source === "finding") return "Behavior";
+    if (source === "reaction") return "Reaction";
     return source ? source.replace(/[-_]+/g, " ") : "";
   }
 

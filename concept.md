@@ -10,7 +10,7 @@ and mobile chat; open/private channel visibility, discoverable channels, and exp
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions.
 
 Remaining work is provider-native resumable execution and usage-based billing, richer policy evidence
-and causality correlation, external adapters, and
+and causality correlation, outbound external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
@@ -833,6 +833,13 @@ message maps to a conversation and durable message with external IDs. Outbound
 agent messages and status reactions are delivered through the adapter and retain
 delivery state. Deduplication keys prevent echo loops.
 
+The local release now exposes an authenticated, transport-neutral inbound
+adapter bridge at `/api/collaboration/adapters/{adapter}/messages`. It preserves
+external IDs, deduplicates retries, renders the adapter as a first-class author,
+and routes the message through normal thread and watcher activation. Full
+outbound adapters still require delivery receipts, reactions, typing, approvals,
+and platform-specific credentials.
+
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
 
@@ -1611,7 +1618,9 @@ board or scheduler redundant.
 
 ### Phase 7: External adapters and hardening
 
-- [ ] Define the adapter interface for receive, send, react, typing, approval
+- [x] Add the authenticated inbound adapter bridge with external-ID deduplication
+  and normal Chat watcher activation.
+- [ ] Define the complete adapter interface for receive, send, react, typing, approval
   controls, threads, attachments, and delivery receipts.
 - [ ] Add Telegram as the first adapter using the proven `nono-agent` interaction
   vocabulary.

@@ -331,6 +331,33 @@ func TestSchedulerWatcherStartsDurableAgentTurn(t *testing.T) {
 	}
 }
 
+func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "External bridge"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	s.registerRoutes(mux)
+	payload := `{"conversationId":"` + conversation.ID + `","externalConversationId":"telegram-chat-42","externalMessageId":"telegram-msg-7","sender":"nils","content":"Please inspect the deployment"}`
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodPost, "/api/collaboration/adapters/telegram/messages", strings.NewReader(payload)))
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("first adapter message status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodPost, "/api/collaboration/adapters/telegram/messages", strings.NewReader(payload)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("duplicate adapter message status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) != 1 || messages[0].ExternalSource != "telegram" || messages[0].ActorID != "external-telegram" {
+		t.Fatalf("unexpected external messages=%+v err=%v", messages, err)
+	}
+}
+
 func TestPlannerStatusProjectsIntoChatThread(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
