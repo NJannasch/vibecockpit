@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -43,18 +44,18 @@ type ContextRef struct {
 }
 
 type Turn struct {
-	ID          string `json:"id"`
-	MessageID   string `json:"messageId"`
-	Status      string `json:"status"`
-	Tool        string `json:"tool"`
-	Model       string `json:"model,omitempty"`
-	Project     string `json:"project,omitempty"`
-	SessionID   string `json:"sessionId,omitempty"`
+	ID          string  `json:"id"`
+	MessageID   string  `json:"messageId"`
+	Status      string  `json:"status"`
+	Tool        string  `json:"tool"`
+	Model       string  `json:"model,omitempty"`
+	Project     string  `json:"project,omitempty"`
+	SessionID   string  `json:"sessionId,omitempty"`
 	CostUSD     float64 `json:"costUsd,omitempty"`
-	StartedAt   string `json:"startedAt,omitempty"`
-	CompletedAt string `json:"completedAt,omitempty"`
-	Error       string `json:"error,omitempty"`
-	Progress    string `json:"progress,omitempty"`
+	StartedAt   string  `json:"startedAt,omitempty"`
+	CompletedAt string  `json:"completedAt,omitempty"`
+	Error       string  `json:"error,omitempty"`
+	Progress    string  `json:"progress,omitempty"`
 }
 
 type Participant struct {
@@ -76,6 +77,7 @@ type Chat struct {
 	Kind         string        `json:"kind,omitempty"`
 	Participants []Participant `json:"participants,omitempty"`
 	AgentTools   []string      `json:"agentTools,omitempty"`
+	Watchers     []string      `json:"watchers,omitempty"`
 	ActiveTurns  []Turn        `json:"activeTurns,omitempty"`
 	CreatedAt    string        `json:"createdAt"`
 	UpdatedAt    string        `json:"updatedAt"`
@@ -179,6 +181,35 @@ func (m *Manager) SetAgentTools(id string, tools []string) error {
 		seen[key] = struct{}{}
 		c.AgentTools = append(c.AgentTools, tool)
 	}
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return m.saveChat(c)
+}
+
+// SetAgentWatchers updates the durable projection used by channel/group
+// activation. Watchers are intentionally separate from membership: an agent
+// can be linked to a room but only watch it when explicitly configured.
+func (m *Manager) SetAgentWatchers(id string, watchers []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.loadChat(id)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(watchers))
+	c.Watchers = c.Watchers[:0]
+	for _, watcher := range watchers {
+		watcher = strings.TrimSpace(watcher)
+		if watcher == "" {
+			continue
+		}
+		key := strings.ToLower(watcher)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		c.Watchers = append(c.Watchers, watcher)
+	}
+	sort.Strings(c.Watchers)
 	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	return m.saveChat(c)
 }

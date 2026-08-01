@@ -854,7 +854,13 @@
     const next = current.includes(capability) ? current.filter(value => value !== capability) : [...current, capability];
     const otherKind = kind === "requireApproval" ? "denied" : "requireApproval";
     const other = policyList(otherKind).filter(value => value !== capability);
-    void saveConversationPolicy(kind === "requireApproval" ? { requireApproval: next, denied: other } : { requireApproval: other, denied: next });
+    void saveConversationPolicy({ requireApproval: kind === "requireApproval" ? next : other, denied: kind === "requireApproval" ? other : next, watchers: policyList("watchers") });
+  }
+
+  function toggleConversationWatcher(agent) {
+    const current = policyList("watchers");
+    const next = current.includes(agent) ? current.filter(value => value !== agent) : [...current, agent];
+    void saveConversationPolicy({ requireApproval: policyList("requireApproval"), denied: policyList("denied"), watchers: next });
   }
 
   async function decideApproval(approval, decision) {
@@ -1240,6 +1246,7 @@
           <div class="chat-policy-columns">
             <div><span class="chat-policy-label">Require approval</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("requireApproval").includes(capability)} onchange={() => toggleConversationPolicy("requireApproval", capability)} disabled={policyBusy || policyList("denied").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
             <div><span class="chat-policy-label">Deny completely</span>{#each capabilityNames as capability (capability)}<label><input type="checkbox" checked={policyList("denied").includes(capability)} onchange={() => toggleConversationPolicy("denied", capability)} disabled={policyBusy || policyList("requireApproval").includes(capability)} /> {capabilityLabels[capability]}</label>{/each}</div>
+            <div><span class="chat-policy-label">Always watch</span>{#each (activeChat.agentTools || []) as agent (agent)}<label><input type="checkbox" checked={policyList("watchers").includes(agent)} onchange={() => toggleConversationWatcher(agent)} disabled={policyBusy} /> {agent}</label>{/each}{#if !(activeChat.agentTools || []).length}<span class="chat-policy-empty">Link an agent to enable watching.</span>{/if}</div>
           </div>
           {#if policyError}<p class="chat-policy-error" role="alert">{policyError}</p>{/if}
         </div>
@@ -1934,10 +1941,11 @@
   .chat-policy-heading { display: flex; flex-direction: column; gap: .12rem; }
   .chat-policy-heading strong { font-size: .75rem; }
   .chat-policy-heading span { color: var(--text-muted); font-size: .65rem; }
-  .chat-policy-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+  .chat-policy-columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
   .chat-policy-columns > div { display: flex; flex-direction: column; gap: .2rem; }
   .chat-policy-columns label { color: var(--text-muted); font-size: .67rem; }
   .chat-policy-label { margin-bottom: .1rem; color: var(--text); font-size: .65rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+  .chat-policy-empty { color: var(--text-muted); font-size: .67rem; }
   .chat-policy-error { margin: 0; color: var(--danger, #ef4444); font-size: .67rem; }
   .chat-participants { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
   .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }
@@ -2084,6 +2092,7 @@
     .chat-thread-panel { position: absolute; inset: 0 0 0 auto; width: min(100%, 360px); min-width: 0; z-index: 3; box-shadow: -10px 0 24px color-mix(in srgb, var(--text) 12%, transparent); }
     .chat-messages { padding: .75rem; }
     .chat-msg { max-width: 92%; }
+    .chat-policy-columns { grid-template-columns: 1fr; gap: .55rem; }
   }
   .chat-msg-action { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: .05rem .2rem; font-size: .8rem; opacity: .7; }
   .chat-msg-action:hover { color: var(--primary); opacity: 1; }

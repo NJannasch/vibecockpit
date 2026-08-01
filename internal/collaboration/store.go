@@ -493,7 +493,7 @@ func (s *Store) CreateConversation(c Conversation, members []Membership) (Conver
 	if c.Visibility != "open" && c.Visibility != "private" {
 		return c, Event{}, errors.New("visibility must be open or private")
 	}
-	if len(c.Policy.RequireApproval) == 0 && len(c.Policy.Denied) == 0 {
+	if len(c.Policy.RequireApproval) == 0 && len(c.Policy.Denied) == 0 && len(c.Policy.Watchers) == 0 {
 		c.Policy = DefaultCapabilityPolicy()
 	} else {
 		var policyErr error

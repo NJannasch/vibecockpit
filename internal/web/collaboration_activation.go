@@ -41,6 +41,11 @@ func collaborationAgentTargets(c *chat.Chat, content, replyToID string, explicit
 	for _, tool := range explicit {
 		add(tool)
 	}
+	if c.Kind == "channel" || c.Kind == "group" {
+		for _, tool := range c.Watchers {
+			add(tool)
+		}
+	}
 	for _, match := range collaborationMentionPattern.FindAllStringSubmatch(content, -1) {
 		if len(match) == 2 {
 			add(match[1])

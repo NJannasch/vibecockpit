@@ -15,6 +15,9 @@ import (
 type CapabilityPolicy struct {
 	RequireApproval []string `json:"requireApproval,omitempty"`
 	Denied          []string `json:"denied,omitempty"`
+	// Watchers receive new root messages in a channel or group without an
+	// explicit mention. They are still limited to the conversation's members.
+	Watchers []string `json:"watchers,omitempty"`
 }
 
 func DefaultCapabilityPolicy() CapabilityPolicy {
@@ -44,7 +47,26 @@ func NormalizeCapabilityPolicy(policy CapabilityPolicy) (CapabilityPolicy, error
 			return CapabilityPolicy{}, fmt.Errorf("capability %q cannot be both required and denied", capability)
 		}
 	}
-	return CapabilityPolicy{RequireApproval: requireApproval, Denied: denied}, nil
+	return CapabilityPolicy{RequireApproval: requireApproval, Denied: denied, Watchers: normalizeWatchers(policy.Watchers)}, nil
+}
+
+func normalizeWatchers(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		key := strings.ToLower(value)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
 }
 
 func (p CapabilityPolicy) ApprovalCapabilities(requested []string) ([]string, []string) {

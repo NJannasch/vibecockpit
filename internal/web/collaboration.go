@@ -173,6 +173,7 @@ func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r 
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	_ = s.chatMgr.SetAgentWatchers(conversation.ID, conversation.Policy.Watchers)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"conversation": conversation, "event": event})
 }
@@ -181,7 +182,7 @@ func (s *server) syncCollaborationAgentRoster(conversationID string) error {
 	if s.collab == nil {
 		return errors.New("collaboration store is unavailable")
 	}
-	_, members, err := s.collab.GetConversation(conversationID, localActorID)
+	conversation, members, err := s.collab.GetConversation(conversationID, localActorID)
 	if err != nil {
 		return err
 	}
@@ -191,7 +192,10 @@ func (s *server) syncCollaborationAgentRoster(conversationID string) error {
 			tools = append(tools, strings.TrimPrefix(member.ActorID, "agent-"))
 		}
 	}
-	return s.chatMgr.SetAgentTools(conversationID, tools)
+	if err := s.chatMgr.SetAgentTools(conversationID, tools); err != nil {
+		return err
+	}
+	return s.chatMgr.SetAgentWatchers(conversationID, conversation.Policy.Watchers)
 }
 
 func (s *server) handleCreateCollaborationTask(w http.ResponseWriter, r *http.Request) {
@@ -313,6 +317,7 @@ func (s *server) handleUpdateCollaborationPolicy(w http.ResponseWriter, r *http.
 		jsonError(w, err.Error(), status)
 		return
 	}
+	_ = s.chatMgr.SetAgentWatchers(r.PathValue("id"), policy.Watchers)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"policy": policy, "event": event})
 }

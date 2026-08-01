@@ -27,6 +27,9 @@ func (s *server) migrateLegacyChats() {
 	}
 	for _, legacy := range legacyChats {
 		if legacy.ID == "" || s.collab.HasConversation(legacy.ID) {
+			if legacy.ID != "" {
+				_ = s.syncCollaborationAgentRoster(legacy.ID)
+			}
 			continue
 		}
 		tools := append([]string(nil), legacy.AgentTools...)
@@ -49,6 +52,7 @@ func (s *server) migrateLegacyChats() {
 			fmt.Printf("collaboration migration for %s skipped: %v\n", legacy.ID, err)
 			continue
 		}
+		_ = s.syncCollaborationAgentRoster(legacy.ID)
 		messageIDs := make(map[string]string, len(legacy.Messages))
 		for _, message := range legacy.Messages {
 			id := message.ID

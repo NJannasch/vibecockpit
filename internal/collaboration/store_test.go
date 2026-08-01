@@ -488,7 +488,7 @@ func TestConversationPolicyDefaultsAndOwnerUpdate(t *testing.T) {
 	if len(conversation.Policy.RequireApproval) != len(approvalCapabilityNames) || len(conversation.Policy.Denied) != 0 {
 		t.Fatalf("unexpected conservative default: %+v", conversation.Policy)
 	}
-	policy, event, err := s.UpdateConversationPolicy(conversation.ID, "local-user", CapabilityPolicy{RequireApproval: []string{"write"}, Denied: []string{"network"}})
+	policy, event, err := s.UpdateConversationPolicy(conversation.ID, "local-user", CapabilityPolicy{RequireApproval: []string{"write"}, Denied: []string{"network"}, Watchers: []string{"codex", "codex"}})
 	if err != nil || event.Kind != "conversation.policy.updated" {
 		t.Fatalf("policy=%+v event=%+v err=%v", policy, event, err)
 	}
@@ -499,7 +499,7 @@ func TestConversationPolicyDefaultsAndOwnerUpdate(t *testing.T) {
 		t.Fatal("non-owner should not update policy")
 	}
 	loaded, _, err := s.GetConversation(conversation.ID, "local-user")
-	if err != nil || len(loaded.Policy.RequireApproval) != 1 || loaded.Policy.RequireApproval[0] != "write" || len(loaded.Policy.Denied) != 1 {
+	if err != nil || len(loaded.Policy.RequireApproval) != 1 || loaded.Policy.RequireApproval[0] != "write" || len(loaded.Policy.Denied) != 1 || len(loaded.Policy.Watchers) != 1 || loaded.Policy.Watchers[0] != "codex" {
 		t.Fatalf("policy was not persisted: %+v err=%v", loaded.Policy, err)
 	}
 }

@@ -18,6 +18,10 @@ func TestCollaborationAgentTargets(t *testing.T) {
 	if got := collaborationAgentTargets(base, "please continue", "agent-msg", nil); len(got) != 1 || got[0] != "codex" {
 		t.Fatalf("reply activation=%v", got)
 	}
+	base.Watchers = []string{"codex"}
+	if got := collaborationAgentTargets(base, "hello everyone", "", nil); len(got) != 1 || got[0] != "codex" {
+		t.Fatalf("watcher activation=%v", got)
+	}
 	dm := &chat.Chat{Kind: "dm", AgentTools: []string{"kimi"}}
 	if got := collaborationAgentTargets(dm, "hello", "", nil); len(got) != 1 || got[0] != "kimi" {
 		t.Fatalf("DM activation=%v", got)
