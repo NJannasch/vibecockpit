@@ -70,6 +70,40 @@ func (s *server) handleCollaborationConversations(w http.ResponseWriter, _ *http
 	_ = json.NewEncoder(w).Encode(conversations)
 }
 
+func (s *server) handleDiscoverCollaborationConversations(w http.ResponseWriter, _ *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	conversations, err := s.collab.ListOpenConversations(localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(conversations)
+}
+
+func (s *server) handleJoinCollaborationConversation(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	member, event, err := s.collab.JoinConversation(r.PathValue("id"), localActorID)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "no rows") {
+			status = http.StatusNotFound
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	if err := s.syncCollaborationAgentRoster(r.PathValue("id")); err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"member": member, "event": event})
+}
+
 func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r *http.Request) {
 	if !s.collaborationReady(w) {
 		return
@@ -77,6 +111,7 @@ func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r 
 	var req struct {
 		ID         string   `json:"id"`
 		Kind       string   `json:"kind"`
+		Visibility string   `json:"visibility"`
 		Name       string   `json:"name"`
 		Topic      string   `json:"topic"`
 		Project    string   `json:"project"`
@@ -118,7 +153,7 @@ func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r 
 		members = append(members, collaboration.Membership{ConversationID: req.ID, ActorID: profile.ActorID, Role: "bot"})
 	}
 	conversation, event, err := s.collab.CreateConversation(collaboration.Conversation{
-		ID: req.ID, Kind: req.Kind, Name: strings.TrimSpace(req.Name), Topic: req.Topic,
+		ID: req.ID, Kind: req.Kind, Visibility: req.Visibility, Name: strings.TrimSpace(req.Name), Topic: req.Topic,
 		Project: req.Project, Host: req.Host,
 	}, members)
 	if err != nil {

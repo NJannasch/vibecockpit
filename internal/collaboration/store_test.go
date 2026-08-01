@@ -390,3 +390,36 @@ func TestNormalizeContextRefsBoundsAndRedacts(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenConversationVisibilityAndJoin(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.EnsureActor(Actor{ID: "guest", Kind: "human", Name: "Guest"}); err != nil {
+		t.Fatal(err)
+	}
+	open, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Public", Visibility: "open"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Private", Visibility: "private"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := s.ListOpenConversations("guest")
+	if err != nil || len(found) != 1 || found[0].ID != open.ID || found[0].Visibility != "open" {
+		t.Fatalf("discoverable=%+v err=%v", found, err)
+	}
+	member, event, err := s.JoinConversation(open.ID, "guest")
+	if err != nil || event.Kind != "membership.joined" || member.Role != "member" {
+		t.Fatalf("member=%+v event=%+v err=%v", member, event, err)
+	}
+	if found, err := s.ListOpenConversations("guest"); err != nil || len(found) != 0 {
+		t.Fatalf("joined channel remained discoverable: %+v err=%v", found, err)
+	}
+	if _, _, err := s.JoinConversation(private.ID, "guest"); err == nil {
+		t.Fatal("private channel should not be joinable")
+	}
+}

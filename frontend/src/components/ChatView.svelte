@@ -5,6 +5,7 @@
 
   let chats = $state([]);
   let durableConversations = $state([]);
+  let discoverableChats = $state([]);
   let collaborationProfiles = $state([]);
   let durableConversationIDs = $state(new Set());
   let durableMode = $state(false);
@@ -17,7 +18,7 @@
   let showFiles = $state(false);
   let viewingFile = $state(null);
   let showNewChat = $state(false);
-  let newChatForm = $state({ name: "", kind: "dm", tool: "claude", model: "", project: "", topic: "", mcpServers: "vibecockpit" });
+  let newChatForm = $state({ name: "", kind: "dm", visibility: "private", tool: "claude", model: "", project: "", topic: "", mcpServers: "vibecockpit" });
   let linkedAgentTools = $state([]);
   let knownProjects = $state([]);
   let modelsByProvider = $state({});
@@ -85,6 +86,17 @@
     return chat.messageCount ?? chat.messages?.length ?? 0;
   }
 
+  function visibilityLabel(chat) {
+    if (chat?.kind === "dm") return "private";
+    return chat?.visibility === "open" ? "open" : "private";
+  }
+
+  function visibilityIcon(chat) {
+    if (chat?.kind === "dm") return "@";
+    if (chat?.visibility === "open") return chat.kind === "group" ? "◉" : "#";
+    return "🔒";
+  }
+
   function normalizeDurable(data) {
     const conversation = data.conversation || {};
     const turns = data.turns || [];
@@ -110,10 +122,12 @@
     try {
       collaborationProfiles = await requestJSON("/api/collaboration/profiles", {}, "Agent profiles are unavailable");
       durableConversations = await requestJSON("/api/collaboration/conversations", {}, "Conversation list is unavailable");
+      discoverableChats = await requestJSON("/api/collaboration/discoverable", {}, "Discoverable channels are unavailable");
       durableConversationIDs = new Set(durableConversations.map(c => c.id));
     } catch {
       collaborationProfiles = [];
       durableConversations = [];
+      discoverableChats = [];
       durableConversationIDs = new Set();
     }
   }
@@ -582,12 +596,24 @@
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
+  async function joinConversation(id) {
+    if (!id) return;
+    try {
+      await requestJSON(`/api/collaboration/conversations/${encodeURIComponent(id)}/join`, { method: "POST", headers: JSON_HEADERS }, "Could not join channel");
+      await loadChats();
+      await selectChat(id);
+    } catch (err) {
+      alert(err?.message || "Could not join channel");
+    }
+  }
+
   async function createChat() {
     if (!newChatForm.name.trim()) return;
     try {
       const body = {
         name: newChatForm.name,
         kind: newChatForm.kind,
+        visibility: newChatForm.visibility,
         topic: newChatForm.topic,
         tool: newChatForm.tool,
         model: newChatForm.model,
@@ -598,7 +624,7 @@
       const created = await requestJSON("/api/collaboration/conversations", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }, "Could not create conversation");
       const c = created.conversation || created;
       showNewChat = false;
-      newChatForm = { name: "", kind: "dm", tool: "claude", model: "", project: "", topic: "", mcpServers: "vibecockpit" };
+      newChatForm = { name: "", kind: "dm", visibility: "private", tool: "claude", model: "", project: "", topic: "", mcpServers: "vibecockpit" };
       linkedAgentTools = [];
       await loadChats();
       await selectChat(c.id);
@@ -912,21 +938,33 @@
       <div class="chat-sidebar-section">Channels</div>
       {#each channelChats as c (c.id)}
         <button class="chat-item" class:chat-item-active={activeChat?.id === c.id} onclick={() => selectChat(c.id)}>
-          <div class="chat-item-name"><span class="chat-item-prefix">#</span>{c.name}</div>
+          <div class="chat-item-name"><span class="chat-item-prefix">{visibilityIcon(c)}</span>{c.name}</div>
           <div class="chat-item-meta">
-            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "channel"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
+            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "channel"} · {visibilityLabel(c)} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
             {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
           </div>
         </button>
+      {/each}
+    {/if}
+    {#if discoverableChats.length}
+      <div class="chat-sidebar-section chat-sidebar-section-discover">Discover channels</div>
+      {#each discoverableChats as c (c.id)}
+        <div class="chat-discover-item">
+          <div class="chat-discover-copy">
+            <div class="chat-item-name"><span class="chat-item-prefix">{visibilityIcon(c)}</span>{c.name}</div>
+            <div class="chat-item-meta">{c.topic || "Open workspace channel"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""}</div>
+          </div>
+          <button class="chat-join-btn" onclick={() => joinConversation(c.id)} title={`Join ${c.name}`}>Join</button>
+        </div>
       {/each}
     {/if}
     {#if groupChats.length}
       <div class="chat-sidebar-section">Groups</div>
       {#each groupChats as c (c.id)}
         <button class="chat-item" class:chat-item-active={activeChat?.id === c.id} onclick={() => selectChat(c.id)}>
-          <div class="chat-item-name"><span class="chat-item-prefix">◉</span>{c.name}</div>
+          <div class="chat-item-name"><span class="chat-item-prefix">{visibilityIcon(c)}</span>{c.name}</div>
           <div class="chat-item-meta">
-            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "group"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
+            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "group"} · {visibilityLabel(c)} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
             {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
           </div>
         </button>
@@ -936,9 +974,9 @@
       <div class="chat-sidebar-section">Direct messages</div>
       {#each directChats as c (c.id)}
         <button class="chat-item" class:chat-item-active={activeChat?.id === c.id} onclick={() => selectChat(c.id)}>
-          <div class="chat-item-name"><span class="chat-item-prefix">@</span>{c.name}</div>
+          <div class="chat-item-name"><span class="chat-item-prefix">{visibilityIcon(c)}</span>{c.name}</div>
           <div class="chat-item-meta">
-            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
+            <span>{c.source === "collaboration" ? "durable · " : ""}{c.kind || "dm"} · {visibilityLabel(c)} · {agentCount(c)} agent{agentCount(c) !== 1 ? "s" : ""} · {messageCount(c)} msgs</span>
             {#if c.unreadCount > 0}<span class="chat-item-unread">{c.unreadCount}</span>{/if}
           </div>
         </button>
@@ -969,6 +1007,14 @@
             <option value="channel">Project channel</option>
           </select>
         </div>
+        <div class="chat-form-field">
+            <label for="chat-visibility">Visibility</label>
+            <select id="chat-visibility" bind:value={newChatForm.visibility} disabled={newChatForm.kind === "dm"}>
+              <option value="private">Private · invited members</option>
+              <option value="open">Open · members can discover and join</option>
+            </select>
+            <span class="chat-form-hint">Direct chats are always private.</span>
+          </div>
         <div class="chat-form-row">
           <div class="chat-form-field">
             <label for="chat-tool">Tool</label>
@@ -1035,7 +1081,7 @@
               {collaborationConnection === "live" ? "Live" : collaborationConnection === "reconnecting" ? "Reconnecting" : "Offline"}
             </span>
           {/if}
-          <span class="chat-header-meta">{activeChat.kind || "dm"}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
+          <span class="chat-header-meta">{activeChat.kind || "dm"} · {visibilityLabel(activeChat)}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
           {#if activeChat.topic}<span class="chat-header-topic">{activeChat.topic}</span>{/if}
         </div>
         <div class="chat-header-actions">
@@ -1474,6 +1520,11 @@
   .chat-sidebar-section { margin: .75rem .35rem .3rem; color: var(--text-muted); font-size: .62rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
   .chat-item-prefix { display: inline-block; width: 1rem; color: var(--text-muted); font-weight: 500; }
 
+  .chat-sidebar-section-discover { color: var(--primary); }
+  .chat-discover-item { display: flex; align-items: center; gap: .35rem; padding: .34rem .5rem; border: 1px dashed var(--border); margin: .15rem .35rem; border-radius: var(--radius-sm); }
+  .chat-discover-copy { min-width: 0; flex: 1; }
+  .chat-discover-copy .chat-item-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-join-btn { flex-shrink: 0; border: 1px solid var(--primary); border-radius: var(--radius-sm); background: transparent; color: var(--primary); padding: .18rem .42rem; font: inherit; font-size: .68rem; cursor: pointer; }
   .chat-item {
     width: 100%; padding: .5rem .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm);
     background: var(--surface); cursor: pointer; font-family: inherit; color: var(--text);
