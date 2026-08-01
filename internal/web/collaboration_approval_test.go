@@ -57,7 +57,7 @@ func TestCollaborationApprovalResumesAgentTurn(t *testing.T) {
 	}
 
 	decision := httptest.NewRecorder()
-	handler.ServeHTTP(decision, localTestRequest(http.MethodPost, "/api/collaboration/approvals/"+pending.Approval.ID+"/decision", bytes.NewBufferString(`{"decision":"approved"}`)))
+	handler.ServeHTTP(decision, localTestRequest(http.MethodPost, "/api/collaboration/approvals/"+pending.Approval.ID+"/decision", bytes.NewBufferString(`{"decision":"approved","scope":"conversation"}`)))
 	if decision.Code != http.StatusOK {
 		t.Fatalf("decision status=%d body=%s", decision.Code, decision.Body.String())
 	}
@@ -81,10 +81,14 @@ func TestCollaborationApprovalResumesAgentTurn(t *testing.T) {
 				ID, ThreadID, ReplyToID, ActorKind, Content, Status string
 				Context                                             []struct{ Kind, Snapshot string } `json:"context"`
 			} `json:"messages"`
-			Turns     []struct{ Status string } `json:"turns"`
-			Approvals []struct{ State string }  `json:"approvals"`
+			Turns          []struct{ Status string } `json:"turns"`
+			Approvals      []struct{ State string }  `json:"approvals"`
+			ApprovalGrants []struct {
+				Capabilities []string `json:"capabilities"`
+				Scope        string   `json:"scope"`
+			} `json:"approvalGrants"`
 		}
-		if json.Unmarshal(get.Body.Bytes(), &snapshot) == nil && len(snapshot.Messages) == 2 && len(snapshot.Messages[0].Context) == 1 && snapshot.Messages[0].Context[0].Kind == "policy" && strings.Contains(snapshot.Messages[0].Context[0].Snapshot, "write") && len(snapshot.Turns) == 1 && snapshot.Turns[0].Status == "responded" && snapshot.Messages[1].ActorKind == "agent" && snapshot.Messages[1].Content == "approved reply" && snapshot.Messages[1].ThreadID == snapshot.Messages[0].ID && snapshot.Messages[1].ReplyToID == snapshot.Messages[0].ID && snapshot.Approvals[0].State == "approved" {
+		if json.Unmarshal(get.Body.Bytes(), &snapshot) == nil && len(snapshot.Messages) == 2 && len(snapshot.Messages[0].Context) == 1 && snapshot.Messages[0].Context[0].Kind == "policy" && strings.Contains(snapshot.Messages[0].Context[0].Snapshot, "write") && len(snapshot.Turns) == 1 && snapshot.Turns[0].Status == "responded" && snapshot.Messages[1].ActorKind == "agent" && snapshot.Messages[1].Content == "approved reply" && snapshot.Messages[1].ThreadID == snapshot.Messages[0].ID && snapshot.Messages[1].ReplyToID == snapshot.Messages[0].ID && snapshot.Approvals[0].State == "approved" && len(snapshot.ApprovalGrants) == 1 && snapshot.ApprovalGrants[0].Scope == "conversation" && len(snapshot.ApprovalGrants[0].Capabilities) == 1 && snapshot.ApprovalGrants[0].Capabilities[0] == "write" {
 			return
 		}
 	}

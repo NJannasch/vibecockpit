@@ -22,14 +22,15 @@ import (
 const localActorID = "local-user"
 
 type collaborationConversationResponse struct {
-	Conversation collaboration.Conversation      `json:"conversation"`
-	Members      []collaboration.Membership      `json:"members"`
-	Messages     []collaboration.Message         `json:"messages"`
-	Turns        []collaboration.Turn            `json:"turns"`
-	Threads      []collaboration.Thread          `json:"threads"`
-	Approvals    []collaboration.Approval        `json:"approvals"`
-	Manifests    []collaboration.ContextManifest `json:"contextManifests"`
-	Artifacts    []collaboration.Artifact        `json:"artifacts"`
+	Conversation   collaboration.Conversation      `json:"conversation"`
+	Members        []collaboration.Membership      `json:"members"`
+	Messages       []collaboration.Message         `json:"messages"`
+	Turns          []collaboration.Turn            `json:"turns"`
+	Threads        []collaboration.Thread          `json:"threads"`
+	Approvals      []collaboration.Approval        `json:"approvals"`
+	ApprovalGrants []collaboration.ApprovalGrant   `json:"approvalGrants"`
+	Manifests      []collaboration.ContextManifest `json:"contextManifests"`
+	Artifacts      []collaboration.Artifact        `json:"artifacts"`
 }
 
 func contextRefsForAgent(refs []collaboration.ContextRef) []chat.ContextRef {
@@ -449,6 +450,11 @@ func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *ht
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	approvalGrants, err := s.collab.ListApprovalGrants(id, localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	manifests, err := s.collab.ListContextManifests(id, localActorID)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusInternalServerError)
@@ -460,7 +466,7 @@ func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *ht
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads, Approvals: approvals, Manifests: manifests, Artifacts: artifacts})
+	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads, Approvals: approvals, ApprovalGrants: approvalGrants, Manifests: manifests, Artifacts: artifacts})
 }
 
 func (s *server) handleDeleteCollaborationConversation(w http.ResponseWriter, r *http.Request) {
@@ -744,10 +750,34 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	approvalCapabilities, blockedCapabilities := conversation.Policy.ApprovalCapabilities(capabilities)
+	grantedCapabilities, grantErr := s.collab.ActiveApprovalCapabilities(id, localActorID, capabilities)
+	if grantErr != nil {
+		jsonError(w, grantErr.Error(), http.StatusInternalServerError)
+		if idempotencyReserved {
+			_ = s.collab.ReleaseIdempotency(idempotencyScope, idempotencyKey, messageID)
+		}
+		return
+	}
+	if len(grantedCapabilities) > 0 {
+		granted := make(map[string]struct{}, len(grantedCapabilities))
+		for _, capability := range grantedCapabilities {
+			granted[capability] = struct{}{}
+		}
+		filtered := approvalCapabilities[:0]
+		for _, capability := range approvalCapabilities {
+			if _, ok := granted[capability]; !ok {
+				filtered = append(filtered, capability)
+			}
+		}
+		approvalCapabilities = filtered
+	}
 	if len(capabilities) > 0 && len(contextRefs) < 32 {
 		parts := []string{"requested: " + strings.Join(capabilities, ", ")}
 		if len(approvalCapabilities) > 0 {
 			parts = append(parts, "approval: "+strings.Join(approvalCapabilities, ", "))
+		}
+		if len(grantedCapabilities) > 0 {
+			parts = append(parts, "granted: "+strings.Join(grantedCapabilities, ", "))
 		}
 		contextRefs = append(contextRefs, collaboration.ContextRef{
 			Kind: "policy", EntityID: "capabilities:" + messageID, Label: "Execution policy",
@@ -1038,12 +1068,13 @@ func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *htt
 	}
 	var req struct {
 		Decision string `json:"decision"`
+		Scope    string `json:"scope"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		jsonError(w, "invalid approval decision", http.StatusBadRequest)
 		return
 	}
-	approval, event, err := s.collab.DecideApproval(r.PathValue("id"), localActorID, req.Decision)
+	approval, event, err := s.collab.DecideApproval(r.PathValue("id"), localActorID, req.Decision, req.Scope)
 	if err != nil {
 		// A browser retry can arrive after the decision committed but before the
 		// response reached it. Treat an already-approved request as resumable
@@ -1113,6 +1144,23 @@ func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *htt
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (s *server) handleRevokeCollaborationGrant(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	event, err := s.collab.RevokeApprovalGrant(r.PathValue("id"), localActorID)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "no rows") {
+			status = http.StatusNotFound
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "event": event})
 }
 
 func (s *server) handleCollaborationReplay(w http.ResponseWriter, r *http.Request) {

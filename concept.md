@@ -9,8 +9,7 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
-Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer policy evidence beyond the durable execution-policy flag
-and causality graph replay/aggregation, adapter parity for reactions/attachments/approval controls, and
+Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, adapter parity for reactions/attachments/approval controls, and
 Playwright/accessibility/load verification. The first Telegram adapter worker now polls,
 threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
@@ -288,9 +287,10 @@ An agent determines that it needs to write files, access a new domain, use the
 GitHub CLI, read a sensitive path, or perform a destructive operation. Its turn
 moves to `waiting_approval` and an approval message appears in the thread.
 
-The user can allow once, allow for this turn, allow for this channel policy, deny,
-or edit the proposed scope. Approval resumes the same run. The decision and its
-scope are audited and remain linked to the triggering message.
+The user can approve once, or allow the requested capabilities in this conversation
+for a bounded 24-hour grant. Deny remains explicit. Approval resumes the same run;
+the decision, expiry, and scope are audited and remain linked to the triggering message.
+Provider-native tool-level suspension and editable action scopes remain future work.
 
 ### Continue in a terminal
 
@@ -763,13 +763,10 @@ reference.
 | External mutation | GitHub comment, issue, PR, API write | Ask |
 | Destructive | Delete, force operation, terminate shared process | Always ask |
 
-Approval scope options should be constrained and understandable:
-
-- Allow once.
-- Allow for this turn.
-- Allow this exact action for this channel.
-- Deny.
-- Edit scope.
+Approval scope options should be constrained and understandable. The current UI
+ships the first two safe choices as “Approve once” and “Allow 24h” (conversation
+scope). Exact-action grants, editable scope, and provider-native tool interception
+remain gated future work.
 
 Broad session-wide sandbox disabling should not be the default approval option.
 
@@ -1588,8 +1585,10 @@ an agent run, and back to the exact trace without copying identifiers manually.
 - [x] Add durable approval requests and retry-safe resume handoffs. Provider-native
   mid-tool suspension remains explicitly out of scope until the execution
   boundary can enforce it.
-- [ ] Provide allow-once, allow-turn, exact channel rule, edit-scope, and deny
-  decisions with expiry and audit records.
+- [x] Provide approve-once and bounded conversation grants with expiry, visible
+  active-grant status, and audit events; deny decisions remain explicit.
+- [ ] Add exact-action/channel rules, editable scope, and provider-native mid-tool
+  interception rather than only preflight approval.
 - [ ] Integrate write, network, GitHub, sensitive-read, secret-use, merge, push,
   terminal, and destructive-action gates.
 - [x] Connect trigger message, context manifest, run, provider session, tool calls,

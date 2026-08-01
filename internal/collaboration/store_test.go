@@ -238,6 +238,33 @@ func TestStoreApprovalLifecycle(t *testing.T) {
 	if _, _, err := s.CreateApproval(Approval{ConversationID: c.ID, MessageID: m.ID, RequestedBy: "local-user", Capabilities: []string{"unknown"}}); err == nil {
 		t.Fatal("expected unknown capability to be rejected")
 	}
+	m2, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "continue in this room", Status: "waiting_approval"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversationApproval, _, err := s.CreateApproval(Approval{ConversationID: c.ID, MessageID: m2.ID, RequestedBy: "local-user", Capabilities: []string{"network"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decidedConversation, grantEvent, err := s.DecideApproval(conversationApproval.ID, "local-user", ApprovalApproved, ApprovalScopeConversation)
+	if err != nil || decidedConversation.Scope != ApprovalScopeConversation || grantEvent.Kind != "approval.decided" {
+		t.Fatalf("conversation approval=%+v event=%+v err=%v", decidedConversation, grantEvent, err)
+	}
+	grants, err := s.ListApprovalGrants(c.ID, "local-user")
+	if err != nil || len(grants) != 1 || grants[0].Capabilities[0] != "network" {
+		t.Fatalf("grants=%+v err=%v", grants, err)
+	}
+	active, err := s.ActiveApprovalCapabilities(c.ID, "local-user", []string{"network", "write"})
+	if err != nil || len(active) != 1 || active[0] != "network" {
+		t.Fatalf("active=%+v err=%v", active, err)
+	}
+	if _, err := s.RevokeApprovalGrant(grants[0].ID, "local-user"); err != nil {
+		t.Fatal(err)
+	}
+	active, err = s.ActiveApprovalCapabilities(c.ID, "local-user", []string{"network"})
+	if err != nil || len(active) != 0 {
+		t.Fatalf("revoked active=%+v err=%v", active, err)
+	}
 }
 
 func TestStoreContextManifestRedactsAndPersists(t *testing.T) {
