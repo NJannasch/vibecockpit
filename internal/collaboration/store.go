@@ -276,7 +276,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS memberships (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), role TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL DEFAULT '', external_source TEXT NOT NULL DEFAULT '', external_message_id TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS message_revisions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, revision INTEGER NOT NULL, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(message_id, revision))`,
-		`CREATE TABLE IF NOT EXISTS context_refs (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, entity_id TEXT NOT NULL DEFAULT '', label TEXT NOT NULL, route TEXT NOT NULL DEFAULT '', snapshot TEXT NOT NULL DEFAULT '', PRIMARY KEY (message_id, ordinal))`,
+		`CREATE TABLE IF NOT EXISTS context_refs (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, entity_id TEXT NOT NULL, label TEXT NOT NULL, route TEXT NOT NULL, snapshot TEXT NOT NULL, source TEXT NOT NULL, sensitive INTEGER NOT NULL, availability TEXT NOT NULL, resolved INTEGER NOT NULL, authorized INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))`,
 		`CREATE TABLE IF NOT EXISTS context_manifests (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, budget_bytes INTEGER NOT NULL, truncated_count INTEGER NOT NULL DEFAULT 0, items_json TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, root_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, state TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(conversation_id, root_message_id))`,
 		`CREATE TABLE IF NOT EXISTS reactions (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), kind TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (message_id, actor_id, kind))`,
@@ -316,6 +316,21 @@ func (s *Store) migrate() error {
 		{name: "external_message_id", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.ensureColumn("messages", column.name, column.definition); err != nil {
+			return fmt.Errorf("collaboration migration: %w", err)
+		}
+	}
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
+		{name: "source", definition: "TEXT NOT NULL DEFAULT 0"},
+		{name: "sensitive", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{name: "availability", definition: "TEXT NOT NULL DEFAULT 0"},
+		{name: "resolved", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{name: "authorized", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{name: "reason", definition: "TEXT NOT NULL DEFAULT 0"},
+	} {
+		if err := s.ensureColumn("context_refs", column.name, column.definition); err != nil {
 			return fmt.Errorf("collaboration migration: %w", err)
 		}
 	}
@@ -665,7 +680,7 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 		if len(ref.Snapshot) > 4096 {
 			ref.Snapshot = ref.Snapshot[:4096] + "..."
 		}
-		if _, err := tx.Exec(`INSERT INTO context_refs(message_id, ordinal, kind, entity_id, label, route, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)`, message.ID, i, ref.Kind, ref.EntityID, ref.Label, ref.Route, ref.Snapshot); err != nil {
+		if _, err := tx.Exec(`INSERT INTO context_refs(message_id, ordinal, kind, entity_id, label, route, snapshot, source, sensitive, availability, resolved, authorized, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, message.ID, i, ref.Kind, ref.EntityID, ref.Label, ref.Route, ref.Snapshot, ref.Source, boolInt(ref.Sensitive), ref.Availability, boolInt(ref.Resolved), boolInt(ref.Authorized), ref.Reason); err != nil {
 			return message, Event{}, err
 		}
 	}
@@ -827,7 +842,7 @@ func (s *Store) ListTurns(conversationID, actorID string) ([]Turn, error) {
 }
 
 func (s *Store) loadContext(messageID string) ([]ContextRef, error) {
-	rows, err := s.db.Query(`SELECT kind, entity_id, label, route, snapshot FROM context_refs WHERE message_id = ? ORDER BY ordinal`, messageID)
+	rows, err := s.db.Query(`SELECT kind, entity_id, label, route, snapshot, source, sensitive, availability, resolved, authorized, reason FROM context_refs WHERE message_id = ? ORDER BY ordinal`, messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -835,9 +850,13 @@ func (s *Store) loadContext(messageID string) ([]ContextRef, error) {
 	var result []ContextRef
 	for rows.Next() {
 		var ref ContextRef
-		if err := rows.Scan(&ref.Kind, &ref.EntityID, &ref.Label, &ref.Route, &ref.Snapshot); err != nil {
+		var sensitive, resolved, authorized int
+		if err := rows.Scan(&ref.Kind, &ref.EntityID, &ref.Label, &ref.Route, &ref.Snapshot, &ref.Source, &sensitive, &ref.Availability, &resolved, &authorized, &ref.Reason); err != nil {
 			return nil, err
 		}
+		ref.Sensitive = sensitive != 0
+		ref.Resolved = resolved != 0
+		ref.Authorized = authorized != 0
 		result = append(result, ref)
 	}
 	return result, rows.Err()

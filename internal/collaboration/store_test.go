@@ -278,7 +278,11 @@ func TestContextManifestPreservesResolutionStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := BuildContextManifest(c, m, "turn-1")
+	reloaded, err := s.GetMessage(m.ID, "local-user")
+	if err != nil || len(reloaded.Context) != 1 || !reloaded.Context[0].Resolved || reloaded.Context[0].Authorized {
+		t.Fatalf("context resolution did not survive reload: %+v err=%v", reloaded.Context, err)
+	}
+	manifest := BuildContextManifest(c, reloaded, "turn-1")
 	if len(manifest.Items) != 2 || manifest.Items[1].Authorized || manifest.Items[1].Reason != "reference is stale" {
 		t.Fatalf("manifest lost resolution status: %+v", manifest)
 	}
