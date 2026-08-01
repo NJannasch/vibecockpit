@@ -37,6 +37,7 @@
   let requestedCapabilities = $state([]);
   let approvalBusy = $state({});
   let editingMessage = $state(null);
+  let mentionQuery = $state(null);
   let editInput = $state("");
   let lifecycleBusy = $state({});
   let revisionsByMessage = $state({});
@@ -328,6 +329,7 @@
     mobileSidebarOpen = false;
     activeThreadID = "";
     approvalReason = "";
+    mentionQuery = null;
     requestedCapabilities = [];
     try {
       durableMode = isDurableChat(id);
@@ -722,6 +724,25 @@
     contextOpen = false;
     setTimeout(() => document.querySelector(".chat-input")?.focus(), 0);
   }
+  function updateMentionQuery() {
+    scheduleDraftSave();
+    const match = messageInput.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
+    mentionQuery = match ? match[1].toLowerCase() : null;
+  }
+
+  let mentionCandidates = $derived.by(() => {
+    const linked = activeChat?.agentTools || [];
+    const query = mentionQuery || "";
+    return linked.filter(agent => agent.toLowerCase().includes(query));
+  });
+
+  function insertMention(agent) {
+    const next = messageInput.replace(/(?:^|\s)@[a-z0-9_-]*$/i, match => `${match.startsWith(" ") ? " " : ""}@${agent} `);
+    messageInput = next;
+    mentionQuery = null;
+    scheduleDraftSave();
+    setTimeout(() => document.querySelector(".chat-input")?.focus(), 0);
+  }
 
   function renderMarkdown(text) {
     let html = text
@@ -740,6 +761,10 @@
   }
 
   function handleKey(e) {
+    if (mentionQuery !== null && mentionCandidates.length > 0) {
+      if (e.key === "Escape") { e.preventDefault(); mentionQuery = null; return; }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); insertMention(mentionCandidates[0]); return; }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
@@ -1213,10 +1238,20 @@
             </div>
           </details>
         {/if}
+        {#if mentionQuery !== null && mentionCandidates.length > 0}
+          <div class="chat-mention-menu" role="listbox" aria-label="Mention an agent">
+            <span class="chat-mention-hint">Mention an agent</span>
+            {#each mentionCandidates as agent (agent)}
+              <button class="chat-mention-option" onclick={() => insertMention(agent)} role="option" aria-selected="false">
+                <span class="chat-mention-avatar">{agent.slice(0, 1).toUpperCase()}</span><span>@{agent}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
         <div class="chat-input-row">
           <textarea
             class="chat-input"
-            bind:value={messageInput} oninput={scheduleDraftSave}
+            bind:value={messageInput} oninput={updateMentionQuery}
             onkeydown={handleKey}
             placeholder="Type a message... (Enter to send, Shift+Enter for newline)"
             rows="2"
@@ -1391,6 +1426,11 @@
   .chat-approval-options summary { display: flex; justify-content: space-between; cursor: pointer; color: var(--text); font-weight: 600; }
   .chat-approval-options summary b { color: var(--warning, #f59e0b); font-size: .65rem; }
   .chat-approval-options p { margin: .35rem 0; color: var(--text-muted); font-size: .65rem; }
+  .chat-mention-menu { display: flex; align-items: center; gap: .25rem; flex-wrap: wrap; margin-bottom: .35rem; padding: .3rem .4rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
+  .chat-mention-hint { color: var(--text-muted); font-size: .65rem; margin-right: .15rem; }
+  .chat-mention-option { display: inline-flex; align-items: center; gap: .25rem; border: 1px solid var(--border); border-radius: 999px; padding: .18rem .38rem; background: var(--surface); color: var(--text); cursor: pointer; font: inherit; font-size: .68rem; }
+  .chat-mention-option:hover { border-color: var(--primary); color: var(--primary); }
+  .chat-mention-avatar { display: inline-flex; align-items: center; justify-content: center; width: .9rem; height: .9rem; border-radius: 50%; background: var(--primary-glow, rgba(99,102,241,.12)); color: var(--primary); font-size: .58rem; font-weight: 700; }
   .chat-capability-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
   .chat-capability-grid label { display: flex; align-items: center; gap: .25rem; color: var(--text-muted); font-size: .68rem; }
 
