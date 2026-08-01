@@ -1062,6 +1062,68 @@ func validExternalAdapterID(value string) bool {
 	return true
 }
 
+func (s *server) decideCollaborationApproval(id, decision, scope string) (map[string]any, error) {
+	approval, event, err := s.collab.DecideApproval(id, localActorID, decision, scope)
+	if err != nil {
+		// A browser retry can arrive after the decision committed but before the
+		// response reached it. Treat an already-approved request as resumable
+		// state, not as a second decision.
+		if strings.Contains(err.Error(), "approval is already approved") {
+			approval, err = s.collab.GetApproval(id, localActorID)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, err
+		}
+	}
+	response := map[string]any{"approval": approval, "event": event}
+	if approval.State != collaboration.ApprovalApproved {
+		return response, nil
+	}
+	claimedApproval, resumeEvent, claimed, err := s.collab.ClaimApprovalResume(approval.ID, localActorID)
+	if err != nil {
+		return nil, err
+	}
+	approval = claimedApproval
+	response["approval"] = approval
+	if resumeEvent.ID != "" {
+		response["resumeEvent"] = resumeEvent
+	}
+	if !claimed {
+		response["status"] = map[string]string{
+			collaboration.ApprovalResumeStarting: "resuming",
+			collaboration.ApprovalResumeResumed:  "resumed",
+			collaboration.ApprovalResumeFailed:   "resume_failed",
+		}[approval.ResumeState]
+		response["_httpStatus"] = http.StatusAccepted
+		return response, nil
+	}
+	message, err := s.collab.GetMessage(approval.MessageID, localActorID)
+	if err != nil {
+		_, _, _ = s.collab.MarkApprovalResumeFailed(approval.ID, localActorID, err.Error())
+		return nil, err
+	}
+	legacyContext := contextRefsForAgent(message.Context)
+	result, err := s.chatMgr.SendMessageAsync(s.ctx, approval.ConversationID, chat.SendOpts{
+		Content: message.Content, ThreadID: approval.ThreadID, ReplyToID: firstNonEmpty(message.ReplyToID, approval.ThreadID), MessageID: message.ID,
+		Tool: approval.Tool, Model: approval.Model, MCPServers: approval.MCPServers, Context: legacyContext, Tools: approval.Tools,
+	})
+	if err != nil {
+		_, _, _ = s.collab.MarkApprovalResumeFailed(approval.ID, localActorID, err.Error())
+		return nil, err
+	}
+	if resumed, resumeEvent, markErr := s.collab.MarkApprovalResumed(approval.ID, localActorID, result.Turn.ID); markErr == nil {
+		approval = resumed
+		response["approval"] = approval
+		response["resumeEvent"] = resumeEvent
+	}
+	response["turn"] = result.Turn
+	response["turns"] = result.Turns
+	response["status"] = "resumed"
+	return response, nil
+}
+
 func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *http.Request) {
 	if !s.collaborationReady(w) {
 		return
@@ -1074,75 +1136,20 @@ func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *htt
 		jsonError(w, "invalid approval decision", http.StatusBadRequest)
 		return
 	}
-	approval, event, err := s.collab.DecideApproval(r.PathValue("id"), localActorID, req.Decision, req.Scope)
+	response, err := s.decideCollaborationApproval(r.PathValue("id"), req.Decision, req.Scope)
 	if err != nil {
-		// A browser retry can arrive after the decision committed but before the
-		// response reached it. Treat an already-approved request as resumable
-		// state, not as a second decision.
-		if strings.Contains(err.Error(), "approval is already approved") {
-			approval, err = s.collab.GetApproval(r.PathValue("id"), localActorID)
-			if err != nil {
-				jsonError(w, err.Error(), http.StatusConflict)
-				return
-			}
-		} else {
-			status := http.StatusConflict
-			if strings.Contains(err.Error(), "no rows") {
-				status = http.StatusNotFound
-			}
-			jsonError(w, err.Error(), status)
-			return
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "no rows") {
+			status = http.StatusNotFound
 		}
-	}
-	response := map[string]any{"approval": approval, "event": event}
-	if approval.State == collaboration.ApprovalApproved {
-		claimedApproval, resumeEvent, claimed, err := s.collab.ClaimApprovalResume(approval.ID, localActorID)
-		if err != nil {
-			jsonError(w, err.Error(), http.StatusConflict)
-			return
-		}
-		approval = claimedApproval
-		response["approval"] = approval
-		if resumeEvent.ID != "" {
-			response["resumeEvent"] = resumeEvent
-		}
-		if !claimed {
-			response["status"] = map[string]string{
-				collaboration.ApprovalResumeStarting: "resuming",
-				collaboration.ApprovalResumeResumed:  "resumed",
-				collaboration.ApprovalResumeFailed:   "resume_failed",
-			}[approval.ResumeState]
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(response)
-			return
-		}
-		message, err := s.collab.GetMessage(approval.MessageID, localActorID)
-		if err != nil {
-			_, _, _ = s.collab.MarkApprovalResumeFailed(approval.ID, localActorID, err.Error())
-			jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		legacyContext := contextRefsForAgent(message.Context)
-		result, err := s.chatMgr.SendMessageAsync(s.ctx, approval.ConversationID, chat.SendOpts{
-			Content: message.Content, ThreadID: approval.ThreadID, ReplyToID: firstNonEmpty(message.ReplyToID, approval.ThreadID), MessageID: message.ID,
-			Tool: approval.Tool, Model: approval.Model, MCPServers: approval.MCPServers, Context: legacyContext, Tools: approval.Tools,
-		})
-		if err != nil {
-			_, _, _ = s.collab.MarkApprovalResumeFailed(approval.ID, localActorID, err.Error())
-			jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if resumed, resumeEvent, markErr := s.collab.MarkApprovalResumed(approval.ID, localActorID, result.Turn.ID); markErr == nil {
-			approval = resumed
-			response["approval"] = approval
-			response["resumeEvent"] = resumeEvent
-		}
-		response["turn"] = result.Turn
-		response["turns"] = result.Turns
-		response["status"] = "resumed"
+		jsonError(w, err.Error(), status)
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if code, ok := response["_httpStatus"].(int); ok {
+		delete(response, "_httpStatus")
+		w.WriteHeader(code)
+	}
 	_ = json.NewEncoder(w).Encode(response)
 }
 

@@ -76,3 +76,95 @@ func TestTelegramAdapterThreadsInboundAndDeliversReplies(t *testing.T) {
 		t.Fatalf("delivered message repeated: %v", sent)
 	}
 }
+
+func TestTelegramApprovalButtonsAndCallbackAuthorization(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var sent []map[string]any
+	var callbacks []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			sent = append(sent, payload)
+		}
+		if strings.HasSuffix(r.URL.Path, "/answerCallbackQuery") {
+			if text, ok := payload["text"].(string); ok {
+				callbacks = append(callbacks, text)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+	}))
+	defer api.Close()
+
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Telegram approvals"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.TelegramConfig{Enabled: true, BotToken: "test", ConversationID: conversation.ID, AllowedUsers: []string{"42"}, APIBaseURL: api.URL}
+	worker := &telegramWorker{server: s, cfg: cfg, api: newTelegramAPI(cfg), done: make(chan struct{}), status: telegramAdapterStatus{Adapter: telegramAdapterName, Enabled: true}}
+	worker.botName = "vibebot"
+	root := telegramUpdate{ID: 1, Message: &telegramMessage{ID: 10, From: &telegramUser{ID: 42}, Chat: telegramChat{ID: -100, Type: "private"}, Text: "Need approval"}}
+	if err := worker.handleUpdate(s.ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	pendingMessage, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Apply the change", Status: "waiting_approval"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, _, err := s.collab.CreateApproval(collaboration.Approval{ConversationID: conversation.ID, MessageID: pendingMessage.ID, RequestedBy: localActorID, Capabilities: []string{"write"}, Reason: "reviewed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.deliverOutbox(s.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 {
+		t.Fatalf("sent=%v", sent)
+	}
+	markup, ok := sent[0]["reply_markup"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing approval markup: %#v", sent[0])
+	}
+	rawRows, ok := markup["inline_keyboard"].([]any)
+	if !ok || len(rawRows) != 1 {
+		t.Fatalf("markup=%#v", markup)
+	}
+	rawButtons, ok := rawRows[0].([]any)
+	if !ok || len(rawButtons) != 3 {
+		t.Fatalf("markup=%#v", markup)
+	}
+	firstButton, ok := rawButtons[0].(map[string]any)
+	if !ok || !strings.Contains(firstButton["callback_data"].(string), approval.ID+":once") {
+		t.Fatalf("callback=%#v", rawButtons)
+	}
+
+	unauthorized := telegramUpdate{ID: 2, CallbackQuery: &telegramCallbackQuery{ID: "cb-unauth", From: &telegramUser{ID: 99}, Data: "vibecockpit:approval:" + approval.ID + ":deny", Message: &telegramMessage{Chat: telegramChat{ID: -100, Type: "private"}}}}
+	if err := worker.handleUpdate(s.ctx, unauthorized); err != nil {
+		t.Fatal(err)
+	}
+	stillPending, err := s.collab.GetApproval(approval.ID, localActorID)
+	if err != nil || stillPending.State != collaboration.ApprovalPending {
+		t.Fatalf("unauthorized approval=%+v err=%v", stillPending, err)
+	}
+
+	denied := telegramUpdate{ID: 3, CallbackQuery: &telegramCallbackQuery{ID: "cb-deny", From: &telegramUser{ID: 42}, Data: "vibecockpit:approval:" + approval.ID + ":deny", Message: &telegramMessage{Chat: telegramChat{ID: -100, Type: "private"}}}}
+	if err := worker.handleUpdate(s.ctx, denied); err != nil {
+		t.Fatal(err)
+	}
+	decided, err := s.collab.GetApproval(approval.ID, localActorID)
+	if err != nil || decided.State != collaboration.ApprovalDenied {
+		t.Fatalf("denied approval=%+v err=%v", decided, err)
+	}
+	if len(callbacks) == 0 || callbacks[len(callbacks)-1] != "Denied" {
+		t.Fatalf("callbacks=%v", callbacks)
+	}
+	if err := worker.handleUpdate(s.ctx, denied); err != nil {
+		t.Fatal(err)
+	}
+	if len(callbacks) < 2 || callbacks[len(callbacks)-1] != "Already decided" {
+		t.Fatalf("duplicate callbacks=%v", callbacks)
+	}
+}

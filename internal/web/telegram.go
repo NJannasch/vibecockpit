@@ -61,9 +61,17 @@ type telegramMessage struct {
 	ReplyToMessage  *telegramMessage `json:"reply_to_message"`
 }
 
-type telegramUpdate struct {
-	ID      int64            `json:"update_id"`
+type telegramCallbackQuery struct {
+	ID      string           `json:"id"`
+	From    *telegramUser    `json:"from"`
+	Data    string           `json:"data"`
 	Message *telegramMessage `json:"message"`
+}
+
+type telegramUpdate struct {
+	ID            int64                  `json:"update_id"`
+	Message       *telegramMessage       `json:"message"`
+	CallbackQuery *telegramCallbackQuery `json:"callback_query"`
 }
 
 type telegramAdapterStatus struct {
@@ -138,20 +146,32 @@ func (a *telegramAPI) updates(ctx context.Context, offset int64, timeout int) ([
 	return updates, a.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
 		"timeout":         timeout,
-		"allowed_updates": []string{"message"},
+		"allowed_updates": []string{"message", "callback_query"},
 	}, &updates)
 }
 
 func (a *telegramAPI) sendMessage(ctx context.Context, chatID, text string) error {
+	return a.sendMessageMarkup(ctx, chatID, text, nil)
+}
+
+func (a *telegramAPI) sendMessageMarkup(ctx context.Context, chatID, text string, replyMarkup any) error {
 	if len([]rune(text)) == 0 {
 		return nil
 	}
-	for _, chunk := range telegramChunks(text, 4096) {
-		if err := a.call(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": chunk}, nil); err != nil {
+	for index, chunk := range telegramChunks(text, 4096) {
+		params := map[string]any{"chat_id": chatID, "text": chunk}
+		if index == 0 && replyMarkup != nil {
+			params["reply_markup"] = replyMarkup
+		}
+		if err := a.call(ctx, "sendMessage", params, nil); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (a *telegramAPI) answerCallbackQuery(ctx context.Context, callbackID, text string) error {
+	return a.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": callbackID, "text": text, "show_alert": false}, nil)
 }
 
 func (a *telegramAPI) typing(ctx context.Context, chatID string) error {
@@ -298,7 +318,72 @@ func (w *telegramWorker) pollOnce(ctx context.Context) error {
 	return w.deliverOutbox(ctx)
 }
 
+func (w *telegramWorker) handleCallback(ctx context.Context, callback *telegramCallbackQuery) error {
+	if callback == nil || callback.From == nil || callback.Message == nil || callback.Message.Chat.ID == 0 {
+		return nil
+	}
+	chatID := strconv.FormatInt(callback.Message.Chat.ID, 10)
+	userID := strconv.FormatInt(callback.From.ID, 10)
+	isGroup := callback.Message.Chat.Type == "group" || callback.Message.Chat.Type == "supergroup"
+	if !w.allowed(userID, chatID, isGroup) {
+		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Not authorized")
+		return nil
+	}
+	parts := strings.Split(callback.Data, ":")
+	if len(parts) != 4 || parts[0] != "vibecockpit" || parts[1] != "approval" {
+		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Unknown action")
+		return nil
+	}
+	approvalID := strings.TrimSpace(parts[2])
+	scope := strings.TrimSpace(parts[3])
+	mappedConversation, err := w.server.collab.ExternalConversation(telegramAdapterName, strings.TrimSpace(w.cfg.ConversationID))
+	if err != nil || mappedConversation != chatID {
+		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Chat mapping is no longer active")
+		return nil
+	}
+	approval, err := w.server.collab.GetApproval(approvalID, localActorID)
+	if err != nil || approval.ConversationID != strings.TrimSpace(w.cfg.ConversationID) {
+		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Approval is unavailable")
+		return nil
+	}
+	decision := collaboration.ApprovalDenied
+	if scope == collaboration.ApprovalScopeOnce || scope == collaboration.ApprovalScopeConversation {
+		decision = collaboration.ApprovalApproved
+	} else if scope != "deny" {
+		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Unknown approval scope")
+		return nil
+	}
+	decisionScope := scope
+	if decision == collaboration.ApprovalDenied {
+		decisionScope = ""
+	}
+	response, err := w.server.decideCollaborationApproval(approvalID, decision, decisionScope)
+	if err != nil {
+		if strings.Contains(err.Error(), "already") {
+			_ = w.api.answerCallbackQuery(ctx, callback.ID, "Already decided")
+			return nil
+		}
+		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Approval failed")
+		return err
+	}
+	_ = response
+	label := "Denied"
+	if decision == collaboration.ApprovalApproved {
+		label = "Approved; agent resuming"
+		if scope == collaboration.ApprovalScopeConversation {
+			label = "Approved for this conversation for 24h"
+		}
+	}
+	if err := w.api.answerCallbackQuery(ctx, callback.ID, label); err != nil {
+		w.setState("degraded", err.Error())
+	}
+	return w.api.sendMessage(ctx, chatID, label+".")
+}
+
 func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate) error {
+	if update.CallbackQuery != nil {
+		return w.handleCallback(ctx, update.CallbackQuery)
+	}
 	message := update.Message
 	if message == nil || message.From == nil || message.Chat.ID == 0 {
 		return nil
@@ -377,7 +462,18 @@ func (w *telegramWorker) deliverOutbox(ctx context.Context) error {
 		return err
 	}
 	for _, item := range items {
-		err := w.api.sendMessage(ctx, item.ExternalConversationID, sanitize.Text(item.Message.Content))
+		var markup any
+		if item.Message.Status == "waiting_approval" {
+			if approvals, approvalErr := w.server.collab.ListApprovals(conversationID, localActorID); approvalErr == nil {
+				for _, approval := range approvals {
+					if approval.MessageID == item.Message.ID && approval.State == collaboration.ApprovalPending {
+						markup = telegramApprovalKeyboard(approval.ID)
+						break
+					}
+				}
+			}
+		}
+		err := w.api.sendMessageMarkup(ctx, item.ExternalConversationID, sanitize.Text(item.Message.Content), markup)
 		if completeErr := w.server.collab.CompleteExternalDelivery(telegramAdapterName, item.Message.ID, err == nil, errorString(err)); completeErr != nil && err == nil {
 			err = completeErr
 		}
@@ -390,6 +486,14 @@ func (w *telegramWorker) deliverOutbox(ctx context.Context) error {
 		w.mu.Unlock()
 	}
 	return nil
+}
+
+func telegramApprovalKeyboard(approvalID string) map[string]any {
+	return map[string]any{"inline_keyboard": [][]map[string]string{{
+		{"text": "Approve once", "callback_data": "vibecockpit:approval:" + approvalID + ":once"},
+		{"text": "Allow 24h", "callback_data": "vibecockpit:approval:" + approvalID + ":conversation"},
+		{"text": "Deny", "callback_data": "vibecockpit:approval:" + approvalID + ":deny"},
+	}}}
 }
 
 func errorString(err error) string {
