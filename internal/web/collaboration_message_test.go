@@ -322,3 +322,39 @@ func TestPlannerStatusProjectsIntoChatThread(t *testing.T) {
 		t.Fatalf("missing planner status artifact: %+v err=%v", artifacts, err)
 	}
 }
+
+func TestPlannerAcceptanceProjectsIntoChatThread(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Acceptance work"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: localActorID, ActorKind: "human", Content: "Implement and verify the release checklist"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := board.CreateBoard("acceptance-board", ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.AddTask("Release checklist", "high", "")
+	task := &b.Tasks[len(b.Tasks)-1]
+	task.ID = "acceptance-task"
+	task.ChatConversationID = conversation.ID
+	task.ChatMessageID = root.ID
+	task.ChatThreadID = root.ID
+	if err := b.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s.handleRunnerRunEvent(runner.RunEvent{Phase: "acceptance", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Iteration: 1, Status: "failed", Failed: []string{"run: go test ./..."}, Output: "FAIL: go test ./...\nghp_123456789012345678901234567890123456"})
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) != 2 || messages[1].ThreadID != root.ID || !strings.Contains(messages[1].Content, "Acceptance checks failed") || strings.Contains(messages[1].Content, "secret=redacted") {
+		t.Fatalf("unexpected acceptance messages: %+v err=%v", messages, err)
+	}
+	artifacts, err := s.collab.ListArtifacts(conversation.ID, localActorID)
+	if err != nil || len(artifacts) != 1 || artifacts[0].Kind != "acceptance" || !strings.Contains(artifacts[0].Route, "acceptance-board") {
+		t.Fatalf("missing acceptance artifact: %+v err=%v", artifacts, err)
+	}
+}

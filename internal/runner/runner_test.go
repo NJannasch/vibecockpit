@@ -545,3 +545,13 @@ func TestSupportedToolsIncludesCoreChatProviders(t *testing.T) {
 		}
 	}
 }
+
+func TestRunObserverReceivesEvents(t *testing.T) {
+	var got RunEvent
+	SetRunObserver(func(event RunEvent) { got = event })
+	defer SetRunObserver(nil)
+	notifyRun(RunEvent{Phase: "acceptance", TaskID: "task-1", Status: "passed"})
+	if got.Phase != "acceptance" || got.TaskID != "task-1" || got.Status != "passed" {
+		t.Fatalf("observer event = %+v", got)
+	}
+}

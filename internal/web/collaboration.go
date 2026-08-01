@@ -14,6 +14,7 @@ import (
 	"vibecockpit/internal/chat"
 	"vibecockpit/internal/collaboration"
 	"vibecockpit/internal/harness"
+	"vibecockpit/internal/runner"
 	"vibecockpit/internal/sanitize"
 	"vibecockpit/internal/scheduler"
 )
@@ -987,6 +988,37 @@ func (s *server) handleSchedulerRunEvent(event scheduler.RunEvent) {
 	}, localActorID)
 }
 
+func (s *server) handleRunnerRunEvent(event runner.RunEvent) {
+	if event.Phase != "acceptance" || strings.TrimSpace(event.TaskID) == "" {
+		return
+	}
+	b, task := s.findBoardTask(event.TaskID)
+	if b == nil || task == nil {
+		return
+	}
+	status := "completed"
+	title := "Acceptance checks passed"
+	if event.Status != "passed" {
+		status = "failed"
+		title = "Acceptance checks failed"
+	}
+	content := fmt.Sprintf("%s · iteration %d\n\n", title, event.Iteration)
+	if len(event.Failed) > 0 {
+		content += "Failed criteria:\n"
+		for _, criterion := range event.Failed {
+			content += "- " + sanitize.Text(criterion) + "\n"
+		}
+	}
+	if output := strings.TrimSpace(sanitize.Text(event.Output)); output != "" {
+		if len(output) > 7000 {
+			output = output[:7000] + "\n... [truncated]"
+		}
+		content += "\nOutput:\n" + output
+	}
+	entityID := fmt.Sprintf("%s:acceptance:%d:%s", event.TaskID, event.Iteration, event.Status)
+	route := "/planner/" + url.PathEscape(b.Name) + "?task=" + url.QueryEscape(event.TaskID)
+	s.postPlannerLinkedOutcome(task, b.Name, "acceptance", title, entityID, route, content, status)
+}
 func (s *server) handleBoardTaskMove(b *board.Board, task *board.Task, from, to string) {
 	if s.collab == nil || b == nil || task == nil || from == to || strings.TrimSpace(task.ChatConversationID) == "" {
 		return

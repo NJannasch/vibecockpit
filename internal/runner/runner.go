@@ -144,6 +144,7 @@ func Run(cfg *config.Config, opts RunOpts) error {
 	}
 
 	args := buildArgs(tc, model, prompt, readonly)
+	notifyRun(RunEvent{Phase: "started", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Project: b.Project, Tool: tool, Model: model})
 
 	fmt.Printf("Spawning %s on task %q\n", tool, task.ID)
 	fmt.Printf("  Project: %s\n", workDir)
@@ -225,14 +226,19 @@ func Run(cfg *config.Config, opts RunOpts) error {
 		}
 		trackEnd(task.ID, exitCode)
 
-		if maxIter <= 1 {
-			break
-		}
-
-		// Check automated acceptance criteria
+		// Check automated acceptance criteria after every iteration so
+		// observers and the Planner thread have a durable result even for
+		// single-pass runs.
 		failed, output := checkAcceptanceCriteria(task, workDir)
+		status := "passed"
+		if waitErr != nil || len(failed) > 0 {
+			status = "failed"
+		}
+		notifyRun(RunEvent{Phase: "acceptance", TaskID: task.ID, BoardName: b.Name, TaskTitle: task.Title, Project: b.Project, Tool: tool, Model: model, Iteration: iter, Status: status, Failed: failed, Output: output})
 		if len(failed) == 0 {
 			fmt.Fprintf(os.Stderr, "All acceptance criteria passed on iteration %d\n", iter)
+		}
+		if maxIter <= 1 || len(failed) == 0 {
 			break
 		}
 
