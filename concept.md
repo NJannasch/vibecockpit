@@ -2,6 +2,18 @@
 
 Status: draft
 
+## Implementation Status
+
+The local collaboration slice is implemented on `feat/harness`: durable DMs,
+channels and threads; agent profiles and threaded replies; Slack-like desktop
+and mobile chat; context search, typed attachments, deep links, approvals,
+recovery, retries, live updates, and Chat handoffs across cockpit surfaces.
+
+Remaining work is server-side entity resolution, durable artifacts/backlinks,
+provider-native resumable execution and costs, causality evidence, external
+adapters, and Playwright/accessibility/load verification. These remain tracked
+in the implementation plan below.
+
 ## Summary
 
 VibeCockpit should grow from a dashboard that observes and launches agents into a

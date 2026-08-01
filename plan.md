@@ -232,9 +232,18 @@ behavior changes with broad visual restyling.
 ## Collaboration Layer: Channels, Threads, and Agent Work
 
 The existing Chat surface should evolve into a local-first collaboration layer that
+
 fuses Harness and Sessions without replacing either one. Chat is the coordination
 record; the harness remains the execution plane and the session/behavior indexes
 remain the evidence plane.
+
+Implementation note: the durable local collaboration core, live Slack-like UI,
+agent activation/replies, typed context picker, approvals, retries, provider
+profiles, cross-surface Chat handoffs, and mobile channel drawer are now shipped
+on `feat/harness`. The unchecked items below are not placeholders for that work;
+they identify the remaining gaps: server-side reference resolution, artifacts
+and backlinks, provider-native resumability/cost projections, richer policies,
+causality evidence, external adapters, and broad automated UI/load verification.
 
 - [ ] Model a workspace conversation as channels, threads, direct messages, and
   group DMs. Keep channel membership as the authorization boundary, with explicit
