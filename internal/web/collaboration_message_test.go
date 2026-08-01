@@ -356,6 +356,17 @@ func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
 	if err != nil || len(messages) != 1 || messages[0].ExternalSource != "telegram" || messages[0].ActorID != "external-telegram" {
 		t.Fatalf("unexpected external messages=%+v err=%v", messages, err)
 	}
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: "agent-claude", Kind: "agent", Name: "Claude", Provider: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "I will inspect the deployment."}); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, localTestRequest(http.MethodGet, "/api/collaboration/adapters/telegram/outbox?conversationId="+conversation.ID, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "I will inspect the deployment") {
+		t.Fatalf("adapter outbox status=%d body=%s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestPlannerStatusProjectsIntoChatThread(t *testing.T) {

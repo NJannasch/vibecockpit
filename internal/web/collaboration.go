@@ -832,6 +832,10 @@ func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *ht
 		jsonError(w, "conversation not found", http.StatusNotFound)
 		return
 	}
+	if err := s.collab.UpsertExternalMapping(adapter, req.ExternalConversation, conversation.ID); err != nil {
+		jsonError(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if existing, lookupErr := s.collab.FindMessageByExternal(adapter, req.ExternalMessage, localActorID); lookupErr == nil && existing.ConversationID == conversation.ID {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
@@ -872,6 +876,61 @@ func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *ht
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": message, "event": event, "externalConversationId": req.ExternalConversation})
+}
+
+func (s *server) handleExternalCollaborationOutbox(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	adapter := strings.ToLower(strings.TrimSpace(r.PathValue("adapter")))
+	if !validExternalAdapterID(adapter) {
+		jsonError(w, "invalid adapter", http.StatusBadRequest)
+		return
+	}
+	conversationID := strings.TrimSpace(r.URL.Query().Get("conversationId"))
+	if conversationID == "" {
+		jsonError(w, "conversationId is required", http.StatusBadRequest)
+		return
+	}
+	if _, _, err := s.collab.GetConversation(conversationID, localActorID); err != nil {
+		jsonError(w, "conversation not found", http.StatusNotFound)
+		return
+	}
+	externalConversationID, err := s.collab.ExternalConversation(adapter, conversationID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			jsonError(w, "external conversation is not mapped", http.StatusNotFound)
+			return
+		}
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	after := strings.TrimSpace(r.URL.Query().Get("after"))
+	limit := queryLimit(r, 100)
+	if limit > 200 {
+		limit = 200
+	}
+	messages, err := s.collab.ListMessages(conversationID, localActorID, 500)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	type outbound struct {
+		Message                collaboration.Message `json:"message"`
+		ExternalConversationID string                `json:"externalConversationId"`
+	}
+	items := make([]outbound, 0, limit)
+	for _, message := range messages {
+		if len(items) >= limit || message.ExternalSource == adapter || (message.ActorKind != "agent" && message.ActorKind != "system") {
+			continue
+		}
+		if after != "" && message.CreatedAt <= after {
+			continue
+		}
+		items = append(items, outbound{Message: message, ExternalConversationID: externalConversationID})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"messages": items, "externalConversationId": externalConversationID})
 }
 
 func validExternalAdapterID(value string) bool {

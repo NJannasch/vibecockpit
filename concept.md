@@ -837,8 +837,10 @@ The local release now exposes an authenticated, transport-neutral inbound
 adapter bridge at `/api/collaboration/adapters/{adapter}/messages`. It preserves
 external IDs, deduplicates retries, renders the adapter as a first-class author,
 and routes the message through normal thread and watcher activation. Full
-outbound adapters still require delivery receipts, reactions, typing, approvals,
-and platform-specific credentials.
+outbound delivery can poll the protected `/api/collaboration/adapters/{adapter}/outbox`
+endpoint using the durable adapter-to-conversation mapping; delivery receipts,
+reactions, typing, approvals, and platform-specific credentials remain adapter
+work.
 
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
@@ -1620,6 +1622,8 @@ board or scheduler redundant.
 
 - [x] Add the authenticated inbound adapter bridge with external-ID deduplication
   and normal Chat watcher activation.
+- [x] Add durable adapter-to-conversation mappings and a protected outbound
+  message outbox for adapter workers.
 - [ ] Define the complete adapter interface for receive, send, react, typing, approval
   controls, threads, attachments, and delivery receipts.
 - [ ] Add Telegram as the first adapter using the proven `nono-agent` interaction
