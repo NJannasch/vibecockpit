@@ -98,6 +98,7 @@ func (s *server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/collaboration/conversations/{id}/read", s.handleMarkCollaborationRead)
 	mux.HandleFunc("DELETE /api/collaboration/conversations/{id}", s.handleDeleteCollaborationConversation)
 	mux.HandleFunc("POST /api/collaboration/conversations/{id}/messages", s.handleAddCollaborationMessage)
+	mux.HandleFunc("POST /api/collaboration/approvals/{id}/decision", s.handleDecideCollaborationApproval)
 	mux.HandleFunc("POST /api/collaboration/messages/{messageId}/reactions", s.handleSetCollaborationReaction)
 	mux.HandleFunc("DELETE /api/collaboration/messages/{messageId}/reactions", s.handleRemoveCollaborationReaction)
 	mux.HandleFunc("GET /api/collaboration/events", s.handleCollaborationReplay)

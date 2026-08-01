@@ -19,6 +19,7 @@ type collaborationConversationResponse struct {
 	Messages     []collaboration.Message    `json:"messages"`
 	Turns        []collaboration.Turn       `json:"turns"`
 	Threads      []collaboration.Thread     `json:"threads"`
+	Approvals    []collaboration.Approval   `json:"approvals"`
 }
 
 func (s *server) collaborationReady(w http.ResponseWriter) bool {
@@ -143,8 +144,13 @@ func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *ht
 		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	approvals, err := s.collab.ListApprovals(id, localActorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads})
+	_ = json.NewEncoder(w).Encode(collaborationConversationResponse{Conversation: conversation, Members: members, Messages: messages, Turns: turns, Threads: threads, Approvals: approvals})
 }
 
 func (s *server) handleDeleteCollaborationConversation(w http.ResponseWriter, r *http.Request) {
@@ -200,14 +206,16 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	}
 	id := r.PathValue("id")
 	var req struct {
-		Content    string                     `json:"content"`
-		ThreadID   string                     `json:"threadId"`
-		ReplyToID  string                     `json:"replyToId"`
-		Tool       string                     `json:"tool"`
-		Model      string                     `json:"model"`
-		MCPServers []string                   `json:"mcpServers"`
-		Context    []collaboration.ContextRef `json:"context"`
-		Tools      []string                   `json:"tools"`
+		Content      string                     `json:"content"`
+		ThreadID     string                     `json:"threadId"`
+		ReplyToID    string                     `json:"replyToId"`
+		Tool         string                     `json:"tool"`
+		Model        string                     `json:"model"`
+		MCPServers   []string                   `json:"mcpServers"`
+		Context      []collaboration.ContextRef `json:"context"`
+		Tools        []string                   `json:"tools"`
+		Capabilities []string                   `json:"capabilities"`
+		Reason       string                     `json:"reason"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Content) == "" {
 		jsonError(w, "content is required", http.StatusBadRequest)
@@ -217,14 +225,38 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		jsonError(w, "conversation not found", http.StatusNotFound)
 		return
 	}
+	capabilities, err := collaboration.NormalizeApprovalCapabilities(req.Capabilities)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	messageID := collaboration.NewMessageID()
+	messageStatus := "sent"
+	if len(capabilities) > 0 {
+		messageStatus = "waiting_approval"
+	}
 	stored, event, err := s.collab.AddMessage(collaboration.Message{
 		ID: messageID, ConversationID: id, ThreadID: req.ThreadID, ReplyToID: req.ReplyToID,
-		ActorID: localActorID, ActorKind: "human", Content: strings.TrimSpace(req.Content), Status: "sent",
+		ActorID: localActorID, ActorKind: "human", Content: strings.TrimSpace(req.Content), Status: messageStatus,
 		Context: req.Context,
 	})
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if len(capabilities) > 0 {
+		approval, approvalEvent, err := s.collab.CreateApproval(collaboration.Approval{
+			ConversationID: id, ThreadID: req.ThreadID, MessageID: stored.ID, RequestedBy: localActorID,
+			Capabilities: capabilities, Reason: strings.TrimSpace(req.Reason), Tool: req.Tool, Model: req.Model,
+			MCPServers: req.MCPServers, Tools: req.Tools,
+		})
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "approval": approval, "approvalEvent": approvalEvent, "status": "waiting_approval"})
 		return
 	}
 	legacyContext := make([]chat.ContextRef, 0, len(req.Context))
@@ -242,6 +274,52 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "turn": result.Turn, "turns": result.Turns})
+}
+
+func (s *server) handleDecideCollaborationApproval(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var req struct {
+		Decision string `json:"decision"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid approval decision", http.StatusBadRequest)
+		return
+	}
+	approval, event, err := s.collab.DecideApproval(r.PathValue("id"), localActorID, req.Decision)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "no rows") {
+			status = http.StatusNotFound
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	response := map[string]any{"approval": approval, "event": event}
+	if approval.State == collaboration.ApprovalApproved {
+		message, err := s.collab.GetMessage(approval.MessageID, localActorID)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		legacyContext := make([]chat.ContextRef, 0, len(message.Context))
+		for _, ref := range message.Context {
+			legacyContext = append(legacyContext, chat.ContextRef{Kind: ref.Kind, ID: ref.EntityID, Label: ref.Label, Route: ref.Route, Snapshot: ref.Snapshot})
+		}
+		result, err := s.chatMgr.SendMessageAsync(s.ctx, approval.ConversationID, chat.SendOpts{
+			Content: message.Content, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID, MessageID: message.ID,
+			Tool: approval.Tool, Model: approval.Model, MCPServers: approval.MCPServers, Context: legacyContext, Tools: approval.Tools,
+		})
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		response["turn"] = result.Turn
+		response["turns"] = result.Turns
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(response)
 }
 
 func (s *server) handleCollaborationReplay(w http.ResponseWriter, r *http.Request) {

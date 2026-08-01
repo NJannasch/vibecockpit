@@ -32,6 +32,8 @@
   let attachedContext = $state([]);
   let replyTo = $state(null);
   let contextSearching = $state(false);
+  let requestedCapabilities = $state([]);
+  let approvalBusy = $state({});
   let draftSaveTimer = $state(null);
   let collaborationSocket = $state(null);
   let collaborationReconnectTimer = $state(null);
@@ -75,7 +77,7 @@
       const isAgent = message.actorKind === "agent";
       return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "" };
     });
-    return { ...conversation, source: "collaboration", messages, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
+    return { ...conversation, source: "collaboration", messages, approvals: data.approvals || [], agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
   }
 
   async function loadDurable() {
@@ -227,6 +229,7 @@
     messageInput = "";
     attachedContext = [];
     replyTo = null;
+    requestedCapabilities = [];
     try {
       durableMode = isDurableChat(id);
       activeChat = await fetchChat(id);
@@ -463,6 +466,31 @@
     } catch { /* keep the message view usable */ }
   }
 
+  function toggleCapability(capability) {
+    requestedCapabilities = requestedCapabilities.includes(capability)
+      ? requestedCapabilities.filter(value => value !== capability)
+      : [...requestedCapabilities, capability];
+  }
+
+  async function decideApproval(approval, decision) {
+    if (!approval?.id || approvalBusy[approval.id]) return;
+    approvalBusy = { ...approvalBusy, [approval.id]: true };
+    try {
+      await requestJSON(`/api/collaboration/approvals/${encodeURIComponent(approval.id)}/decision`, {
+        method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ decision }),
+      }, "Approval decision failed");
+      if (activeChat?.id) {
+        activeChat = await fetchChat(activeChat.id);
+        if (hasActiveTurns(activeChat)) watchTurns(activeChat.id);
+      }
+    } catch { /* the live stream or next refresh will reconcile the decision */ }
+    finally {
+      const next = { ...approvalBusy };
+      delete next[approval.id];
+      approvalBusy = next;
+    }
+  }
+
   async function sendMessage() {
     if (!messageInput.trim() || !activeChat || sending) return;
     const content = messageInput.trim();
@@ -478,6 +506,7 @@
       const body = { content };
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
+      if (durableMode && requestedCapabilities.length) body.capabilities = [...requestedCapabilities];
       if (replyTo) {
         body.threadId = replyTo.threadId || replyTo.id;
         body.replyToId = replyTo.id;
@@ -495,6 +524,7 @@
       if (result.turn) watchTurns(activeChat.id);
       attachedContext = [];
       replyTo = null;
+      requestedCapabilities = [];
     } catch (e) {
       activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + e.message, timestamp: new Date().toISOString(), status: "failed" }];
     }
@@ -684,6 +714,29 @@
         </div>
       {/if}
 
+      {#if durableMode && activeChat.approvals?.length}
+        <div class="chat-approvals" aria-label="Approval requests">
+          {#each activeChat.approvals as approval (approval.id)}
+            <div class="chat-approval" class:chat-approval-pending={approval.state === "pending"}>
+              <div class="chat-approval-main">
+                <strong>{approval.state === "pending" ? "Approval needed" : `Approval ${approval.state}`}</strong>
+                <span>{approval.capabilities?.join(" · ")}</span>
+                {#if approval.reason}<small>{approval.reason}</small>{/if}
+              </div>
+              {#if approval.state === "pending"}
+                <div class="chat-approval-actions">
+                  <button class="chat-approval-approve" onclick={() => decideApproval(approval, "approved")} disabled={approvalBusy[approval.id]}>Approve</button>
+                  <button class="chat-approval-deny" onclick={() => decideApproval(approval, "denied")} disabled={approvalBusy[approval.id]}>Deny</button>
+                </div>
+              {:else if approval.decidedAt}
+                <time>{new Date(approval.decidedAt).toLocaleString()}</time>
+              {/if}
+            </div>
+          {/each}
+
+        </div>
+      {/if}
+
       {#if showFiles && chatFiles.length > 0}
         <div class="chat-files-panel">
           {#if viewingFile}
@@ -809,6 +862,23 @@
             {/if}
           </div>
         {/if}
+        {#if durableMode}
+          <details class="chat-approval-options">
+            <summary>
+              <span>Preflight capabilities</span>
+              {#if requestedCapabilities.length}<b>{requestedCapabilities.length} selected</b>{/if}
+            </summary>
+            <p>Selected capabilities pause the request for your approval before an agent starts.</p>
+            <div class="chat-capability-grid">
+              <label><input type="checkbox" checked={requestedCapabilities.includes("write")} onchange={() => toggleCapability("write")} /> Write files</label>
+              <label><input type="checkbox" checked={requestedCapabilities.includes("network")} onchange={() => toggleCapability("network")} /> Network / API</label>
+              <label><input type="checkbox" checked={requestedCapabilities.includes("github")} onchange={() => toggleCapability("github")} /> GitHub changes</label>
+              <label><input type="checkbox" checked={requestedCapabilities.includes("sensitive-read")} onchange={() => toggleCapability("sensitive-read")} /> Sensitive reads</label>
+              <label><input type="checkbox" checked={requestedCapabilities.includes("terminal")} onchange={() => toggleCapability("terminal")} /> Terminal access</label>
+              <label><input type="checkbox" checked={requestedCapabilities.includes("destructive")} onchange={() => toggleCapability("destructive")} /> Destructive actions</label>
+            </div>
+          </details>
+        {/if}
         <div class="chat-input-row">
           <textarea
             class="chat-input"
@@ -911,6 +981,17 @@
   .chat-turn-hint { margin-left: auto; color: var(--text-muted); font-size: .7rem; }
   .chat-turn-cancel { margin-left: .3rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .12rem .3rem; font: inherit; font-size: .62rem; cursor: pointer; }
   .chat-turn-cancel:hover { border-color: var(--danger, #ef4444); color: var(--danger, #ef4444); }
+  .chat-approvals { display: flex; flex-direction: column; gap: .35rem; padding: .55rem 1rem; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--warning, #f59e0b) 7%, var(--surface)); }
+  .chat-approval { display: flex; align-items: center; gap: .7rem; padding: .45rem .55rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font-size: .72rem; }
+  .chat-approval-pending { border-color: color-mix(in srgb, var(--warning, #f59e0b) 55%, var(--border)); }
+  .chat-approval-main { display: flex; flex-direction: column; gap: .12rem; min-width: 0; flex: 1; }
+  .chat-approval-main span { color: var(--primary); font-size: .65rem; text-transform: uppercase; letter-spacing: .03em; }
+  .chat-approval-main small, .chat-approval time { color: var(--text-muted); font-size: .65rem; }
+  .chat-approval-actions { display: flex; gap: .3rem; flex-shrink: 0; }
+  .chat-approval-actions button { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .22rem .45rem; font: inherit; font-size: .68rem; cursor: pointer; }
+  .chat-approval-approve { color: var(--success, #22c55e); background: color-mix(in srgb, var(--success, #22c55e) 8%, var(--surface)); }
+  .chat-approval-deny { color: var(--danger, #ef4444); background: var(--surface); }
+  .chat-approval-actions button:disabled { opacity: .5; cursor: wait; }
   .chat-msg-status { margin-left: .4rem; color: var(--primary); text-transform: none; font-weight: 500; }
   @keyframes chat-pulse {
     50% { opacity: .35; transform: scale(.85); }
@@ -943,6 +1024,12 @@
   .chat-context-result-main small { color: var(--text-muted); font-size: .65rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat-context-add { color: var(--primary); font-weight: 700; }
   .chat-context-empty { padding: .5rem .25rem .2rem; color: var(--text-muted); font-size: .7rem; }
+  .chat-approval-options { margin-bottom: .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); padding: .35rem .45rem; font-size: .7rem; }
+  .chat-approval-options summary { display: flex; justify-content: space-between; cursor: pointer; color: var(--text); font-weight: 600; }
+  .chat-approval-options summary b { color: var(--warning, #f59e0b); font-size: .65rem; }
+  .chat-approval-options p { margin: .35rem 0; color: var(--text-muted); font-size: .65rem; }
+  .chat-capability-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
+  .chat-capability-grid label { display: flex; align-items: center; gap: .25rem; color: var(--text-muted); font-size: .68rem; }
 
   .chat-participants { display: flex; align-items: center; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
   .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }

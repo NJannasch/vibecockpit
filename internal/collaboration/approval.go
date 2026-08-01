@@ -1,0 +1,245 @@
+package collaboration
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	ApprovalPending  = "pending"
+	ApprovalApproved = "approved"
+	ApprovalDenied   = "denied"
+	ApprovalExpired  = "expired"
+)
+
+var approvalCapabilityNames = map[string]struct{}{
+	"destructive": {}, "github": {}, "network": {},
+	"sensitive-read": {}, "terminal": {}, "write": {},
+}
+
+// NormalizeApprovalCapabilities keeps policy labels bounded and stable so
+// clients can render and audit them without trusting arbitrary input.
+func NormalizeApprovalCapabilities(values []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(strings.ToLower(value))
+		if value == "" {
+			continue
+		}
+		if _, ok := approvalCapabilityNames[value]; !ok {
+			return nil, fmt.Errorf("unknown approval capability %q", value)
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result, nil
+}
+
+func (s *Store) GetMessage(messageID, actorID string) (Message, error) {
+	var message Message
+	if err := s.db.QueryRow(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at FROM messages WHERE id = ?`, messageID).Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt); err != nil {
+		return Message{}, err
+	}
+	if err := s.requireMembership(message.ConversationID, actorID); err != nil {
+		return Message{}, err
+	}
+	var err error
+	message.Context, err = s.loadContext(message.ID)
+	if err != nil {
+		return Message{}, err
+	}
+	message.Reactions, err = s.loadReactions(message.ID)
+	if err != nil {
+		return Message{}, err
+	}
+	return message, nil
+}
+
+func (s *Store) CreateApproval(approval Approval) (Approval, Event, error) {
+	if approval.ConversationID == "" || approval.MessageID == "" || approval.RequestedBy == "" {
+		return approval, Event{}, errors.New("conversation, message, and requester are required")
+	}
+	caps, err := NormalizeApprovalCapabilities(approval.Capabilities)
+	if err != nil {
+		return approval, Event{}, err
+	}
+	if len(caps) == 0 {
+		return approval, Event{}, errors.New("at least one approval capability is required")
+	}
+	approval.Capabilities = caps
+	if approval.ID == "" {
+		approval.ID = newID("approval")
+	}
+	if approval.State == "" {
+		approval.State = ApprovalPending
+	}
+	if approval.State != ApprovalPending {
+		return approval, Event{}, errors.New("new approvals must be pending")
+	}
+	if approval.Scope == "" {
+		approval.Scope = "turn"
+	}
+	if approval.CreatedAt == "" {
+		approval.CreatedAt = now()
+	}
+	if approval.ExpiresAt == "" {
+		approval.ExpiresAt = time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339Nano)
+	}
+	capabilities, err := json.Marshal(approval.Capabilities)
+	if err != nil {
+		return approval, Event{}, err
+	}
+	servers, err := json.Marshal(approval.MCPServers)
+	if err != nil {
+		return approval, Event{}, err
+	}
+	tools, err := json.Marshal(approval.Tools)
+	if err != nil {
+		return approval, Event{}, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return approval, Event{}, err
+	}
+	defer tx.Rollback()
+	var messageConversation string
+	if err := tx.QueryRow(`SELECT conversation_id FROM messages WHERE id = ?`, approval.MessageID).Scan(&messageConversation); err != nil {
+		return approval, Event{}, err
+	}
+	if messageConversation != approval.ConversationID {
+		return approval, Event{}, errors.New("approval message is not in the conversation")
+	}
+	var allowed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, approval.ConversationID, approval.RequestedBy).Scan(&allowed); err != nil || allowed == 0 {
+		return approval, Event{}, errors.New("conversation access denied")
+	}
+	if _, err := tx.Exec(`INSERT INTO approvals(id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, approval.ID, approval.ConversationID, approval.ThreadID, approval.MessageID, approval.RequestedBy, string(capabilities), approval.Reason, approval.State, approval.Scope, approval.Tool, approval.Model, string(servers), string(tools), approval.CreatedAt, approval.ExpiresAt, approval.DecidedAt, approval.DecidedBy); err != nil {
+		return approval, Event{}, err
+	}
+	event, err := appendEventTx(tx, "approval.created", approval.ConversationID, approval.ThreadID, approval.RequestedBy, approval)
+	if err != nil {
+		return approval, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return approval, Event{}, err
+	}
+	s.emitEvent(event)
+	return approval, event, nil
+}
+
+func (s *Store) GetApproval(id, actorID string) (Approval, error) {
+	var approval Approval
+	if err := scanApproval(s.db.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by FROM approvals WHERE id = ?`, id), &approval); err != nil {
+		return Approval{}, err
+	}
+	if err := s.requireMembership(approval.ConversationID, actorID); err != nil {
+		return Approval{}, err
+	}
+	return approval, nil
+}
+
+func (s *Store) ListApprovals(conversationID, actorID string) ([]Approval, error) {
+	if err := s.requireMembership(conversationID, actorID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by FROM approvals WHERE conversation_id = ? ORDER BY created_at, id`, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []Approval
+	for rows.Next() {
+		var approval Approval
+		if err := scanApproval(rows, &approval); err != nil {
+			return nil, err
+		}
+		result = append(result, approval)
+	}
+	return result, rows.Err()
+}
+
+func (s *Store) DecideApproval(id, actorID, decision string) (Approval, Event, error) {
+	decision = strings.ToLower(strings.TrimSpace(decision))
+	if decision != ApprovalApproved && decision != ApprovalDenied {
+		return Approval{}, Event{}, errors.New("decision must be approved or denied")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Approval{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var approval Approval
+	if err := scanApproval(tx.QueryRow(`SELECT id, conversation_id, thread_id, message_id, requested_by, capabilities_json, reason, state, scope, tool, model, mcp_servers_json, tools_json, created_at, expires_at, decided_at, decided_by FROM approvals WHERE id = ?`, id), &approval); err != nil {
+		return Approval{}, Event{}, err
+	}
+	var allowed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, approval.ConversationID, actorID).Scan(&allowed); err != nil || allowed == 0 {
+		return Approval{}, Event{}, errors.New("conversation access denied")
+	}
+	if approval.State != ApprovalPending {
+		return approval, Event{}, fmt.Errorf("approval is already %s", approval.State)
+	}
+	if approval.ExpiresAt != "" {
+		if expires, parseErr := time.Parse(time.RFC3339Nano, approval.ExpiresAt); parseErr == nil && time.Now().UTC().After(expires) {
+			approval.State, approval.DecidedAt, approval.DecidedBy = ApprovalExpired, now(), "system"
+			if _, err := tx.Exec(`UPDATE approvals SET state = ?, decided_at = ?, decided_by = ? WHERE id = ? AND state = ?`, approval.State, approval.DecidedAt, approval.DecidedBy, id, ApprovalPending); err != nil {
+				return Approval{}, Event{}, err
+			}
+			event, err := appendEventTx(tx, "approval.expired", approval.ConversationID, approval.ThreadID, approval.DecidedBy, approval)
+			if err != nil {
+				return Approval{}, Event{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return Approval{}, Event{}, err
+			}
+			s.emitEvent(event)
+			return approval, event, errors.New("approval expired")
+		}
+	}
+	approval.State, approval.DecidedAt, approval.DecidedBy = decision, now(), actorID
+	if _, err := tx.Exec(`UPDATE approvals SET state = ?, decided_at = ?, decided_by = ? WHERE id = ? AND state = ?`, approval.State, approval.DecidedAt, approval.DecidedBy, id, ApprovalPending); err != nil {
+		return Approval{}, Event{}, err
+	}
+	if _, err := tx.Exec(`UPDATE messages SET status = ? WHERE id = ?`, approval.State, approval.MessageID); err != nil {
+		return Approval{}, Event{}, err
+	}
+	event, err := appendEventTx(tx, "approval.decided", approval.ConversationID, approval.ThreadID, actorID, approval)
+	if err != nil {
+		return Approval{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Approval{}, Event{}, err
+	}
+	s.emitEvent(event)
+	return approval, event, nil
+}
+
+func scanApproval(scanner interface{ Scan(...any) error }, approval *Approval) error {
+	var capabilitiesJSON, serversJSON, toolsJSON string
+	if err := scanner.Scan(&approval.ID, &approval.ConversationID, &approval.ThreadID, &approval.MessageID, &approval.RequestedBy, &capabilitiesJSON, &approval.Reason, &approval.State, &approval.Scope, &approval.Tool, &approval.Model, &serversJSON, &toolsJSON, &approval.CreatedAt, &approval.ExpiresAt, &approval.DecidedAt, &approval.DecidedBy); err != nil {
+		return err
+	}
+	if err := json.Unmarshal([]byte(capabilitiesJSON), &approval.Capabilities); err != nil {
+		return err
+	}
+	if serversJSON != "" {
+		if err := json.Unmarshal([]byte(serversJSON), &approval.MCPServers); err != nil {
+			return err
+		}
+	}
+	if toolsJSON != "" {
+		if err := json.Unmarshal([]byte(toolsJSON), &approval.Tools); err != nil {
+			return err
+		}
+	}
+	return nil
+}

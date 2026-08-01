@@ -148,6 +148,26 @@ type ReadState struct {
 	UpdatedAt      string `json:"updatedAt"`
 }
 
+type Approval struct {
+	ID             string   `json:"id"`
+	ConversationID string   `json:"conversationId"`
+	ThreadID       string   `json:"threadId,omitempty"`
+	MessageID      string   `json:"messageId"`
+	RequestedBy    string   `json:"requestedBy"`
+	Capabilities   []string `json:"capabilities"`
+	Reason         string   `json:"reason,omitempty"`
+	State          string   `json:"state"`
+	Scope          string   `json:"scope,omitempty"`
+	Tool           string   `json:"tool,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	MCPServers     []string `json:"mcpServers,omitempty"`
+	Tools          []string `json:"tools,omitempty"`
+	CreatedAt      string   `json:"createdAt"`
+	ExpiresAt      string   `json:"expiresAt,omitempty"`
+	DecidedAt      string   `json:"decidedAt,omitempty"`
+	DecidedBy      string   `json:"decidedBy,omitempty"`
+}
+
 type Store struct {
 	db      *sql.DB
 	path    string
@@ -258,6 +278,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS drafts (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL DEFAULT '', thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', context_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE TABLE IF NOT EXISTS read_state (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), last_sequence INTEGER NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE INDEX IF NOT EXISTS idx_read_state_actor ON read_state(actor_id, updated_at)`,
+		`CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, requested_by TEXT NOT NULL REFERENCES actors(id), capabilities_json TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'turn', tool TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', mcp_servers_json TEXT NOT NULL DEFAULT '[]', tools_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, expires_at TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '')`,
 		`CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(message_id UNINDEXED, conversation_id UNINDEXED, content)`,
 	}
 	for _, statement := range statements {

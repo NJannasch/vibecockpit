@@ -182,3 +182,41 @@ func TestStoreDraftReadStateAndUnreadCount(t *testing.T) {
 		t.Fatalf("state=%+v err=%v", state, err)
 	}
 }
+
+func TestStoreApprovalLifecycle(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Approval room"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "run the migration", Status: "waiting_approval"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, created, err := s.CreateApproval(Approval{ConversationID: c.ID, MessageID: m.ID, RequestedBy: "local-user", Capabilities: []string{"write", "github"}, Reason: "Apply the reviewed migration"})
+	if err != nil || created.Kind != "approval.created" || approval.State != ApprovalPending {
+		t.Fatalf("approval=%+v event=%+v err=%v", approval, created, err)
+	}
+	list, err := s.ListApprovals(c.ID, "local-user")
+	if err != nil || len(list) != 1 || len(list[0].Capabilities) != 2 {
+		t.Fatalf("approvals=%+v err=%v", list, err)
+	}
+	decided, event, err := s.DecideApproval(approval.ID, "local-user", ApprovalApproved)
+	if err != nil || event.Kind != "approval.decided" || decided.State != ApprovalApproved {
+		t.Fatalf("decided=%+v event=%+v err=%v", decided, event, err)
+	}
+	message, err := s.GetMessage(m.ID, "local-user")
+	if err != nil || message.Status != ApprovalApproved {
+		t.Fatalf("message=%+v err=%v", message, err)
+	}
+	if _, _, err := s.DecideApproval(approval.ID, "local-user", ApprovalDenied); err == nil {
+		t.Fatal("expected a second decision to be rejected")
+	}
+	if _, _, err := s.CreateApproval(Approval{ConversationID: c.ID, MessageID: m.ID, RequestedBy: "local-user", Capabilities: []string{"unknown"}}); err == nil {
+		t.Fatal("expected unknown capability to be rejected")
+	}
+}
