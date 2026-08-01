@@ -323,6 +323,36 @@
     });
     navigateToPath("/chat?" + params.toString());
   }
+  function openContextChat(ref) {
+    if (!ref?.id) return;
+    const params = new URLSearchParams({
+      contextKind: ref.kind,
+      contextId: ref.id,
+      contextLabel: ref.label || ref.id,
+      contextRoute: ref.route || "",
+      contextSnapshot: (ref.snapshot || "").slice(0, 900),
+    });
+    navigateToPath("/chat?" + params.toString());
+  }
+  function openAgentChat(run) {
+    if (!run?.taskId) return;
+    openContextChat({
+      kind: "agent_run", id: run.taskId,
+      label: run.taskTitle || run.taskId,
+      route: "/agents/" + encodeURIComponent(run.taskId),
+      snapshot: [run.status, run.tool, run.model, run.project, run.workDir].filter(Boolean).join(" · "),
+    });
+  }
+
+  function openSessionChat(session) {
+    if (!session?.id) return;
+    openContextChat({
+      kind: "session", id: session.id,
+      label: session.summary || session.firstPrompt || session.projectName || session.id,
+      route: "/sessions?q=" + encodeURIComponent(session.projectName || session.summary || session.id),
+      snapshot: [session.provider, session.model, session.projectPath].filter(Boolean).join(" · "),
+    });
+  }
 
   function filterByProvider(providerName) {
     activeFilters.set({ provider: providerName });
@@ -803,6 +833,7 @@
     onMemorySearch={openMemorySearch}
     onSessionCosts={openSessionCosts}
     onModelPicker={showModelPicker}
+    onChat={openSessionChat}
     onDelete={confirmDelete}
   />
 {:else if page === "planner"}
@@ -813,7 +844,7 @@
 {:else if page === "agents"}
   <PageHeader title="Agents" subtitle="Monitor spawned agents" />
   <main>
-    <AgentMonitor initialTask={agentTaskFromPath()} sessions={sessionList} onnavigate={navigateTo} onwebterminal={(id, prov, model) => openWebTerminal(id, prov, model)} onlaunch={(id, prov) => launch(id, prov)} onbehavior={(id, prov) => openBehaviorTrace(id, prov)} />
+    <AgentMonitor initialTask={agentTaskFromPath()} sessions={sessionList} onnavigate={navigateTo} onwebterminal={(id, prov, model) => openWebTerminal(id, prov, model)} onlaunch={(id, prov) => launch(id, prov)} onbehavior={(id, prov) => openBehaviorTrace(id, prov)} onchat={openAgentChat} />
   </main>
 {:else if page === "behavior"}
   <PageHeader title="Behavior" subtitle="Tool-call traces and explainable findings" />

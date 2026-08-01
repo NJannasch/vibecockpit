@@ -7,7 +7,7 @@
     sessions = [], searchVal = "", currentViewVal = "list", groupByVal = "none", sortByVal = "modified",
     filterData = { filtered: [], fuzzyTerms: [] }, chipData = {}, activeFiltersVal = {}, isAllActive = true,
     onSearchInput, setView, onGroupChange, onSortChange, toggleChip, onNewProject, onLaunch,
-    onWebTerminal, onBehaviorTrace, onMemorySearch, onSessionCosts, onModelPicker, onDelete
+    onWebTerminal, onBehaviorTrace, onMemorySearch, onSessionCosts, onModelPicker, onDelete, onChat
   } = $props();
   let collapsedGroups = $state(new Set());
   let collapsedTreeNodes = $state(new Set());
@@ -17,6 +17,7 @@
   function openBehaviorTrace(id, provider) { onBehaviorTrace?.(id, provider); }
   function openMemorySearch(session) { onMemorySearch?.(session); }
   function openSessionCosts(session) { onSessionCosts?.(session); }
+  function openChat(session) { onChat?.(session); }
   function showModelPicker(id, provider) { onModelPicker?.(id, provider); }
   function confirmDelete(id, provider, projectName) { onDelete?.(id, provider, projectName); }
   function getGroupKey(session) {
@@ -236,6 +237,7 @@
               </div>
               <div class="card-time">{relativeTime(s.modified)}</div>
               <div class="card-actions">
+                <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openChat(s); }} title="Discuss this session in Chat">Chat</button>
                 <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openMemorySearch(s); }} title="Search this project in memory">Memory</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openSessionCosts(s); }} title="Show costs for this session">Costs</button>
                 <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
                 {#if !s.isActive}
@@ -287,6 +289,7 @@
           </div>
           <div class="card-time">{relativeTime(s.modified)}</div>
           <div class="card-actions">
+            <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openChat(s); }} title="Discuss this session in Chat">Chat</button>
             <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openWebTerminal(s.id, s.provider, s.model); }} title="Open this session in a web terminal">Terminal</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openBehaviorTrace(s.id, s.provider); }} title="Open behavior trace">Behavior</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openMemorySearch(s); }} title="Search this project in memory">Memory</button> <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); openSessionCosts(s); }} title="Show costs for this session">Costs</button>
             <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
             {#if !s.isActive}
