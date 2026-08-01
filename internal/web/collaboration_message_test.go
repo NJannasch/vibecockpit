@@ -299,6 +299,38 @@ func TestSchedulerRunProjectsIntoChatThread(t *testing.T) {
 	}
 }
 
+func TestSchedulerWatcherStartsDurableAgentTurn(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	fake := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf 'scheduled watcher reply'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ProviderPaths = map[string]string{"claude": fake}
+	s := newServerState(cfg, nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Watched schedule"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.chatMgr.CreateChatWithID(conversation.ID, conversation.Name, "claude", "", "", nil, conversation.Kind, []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.chatMgr.SetAgentWatchers(conversation.ID, []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	job := scheduler.Job{ID: "watch-job", Name: "Watch job", Cron: "0 9 * * *", Prompt: "Inspect the latest result", ConversationID: conversation.ID}
+	s.handleSchedulerRunEvent(scheduler.RunEvent{Phase: "started", Job: job, TaskID: "watch-run-1"})
+	turns, err := s.collab.ListTurns(conversation.ID, localActorID)
+	if err != nil || len(turns) != 1 || turns[0].Provider != "claude" {
+		t.Fatalf("expected one durable watcher turn, turns=%+v err=%v", turns, err)
+	}
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) < 1 || messages[0].ExternalSource != "scheduler" {
+		t.Fatalf("expected scheduler root message, messages=%+v err=%v", messages, err)
+	}
+}
+
 func TestPlannerStatusProjectsIntoChatThread(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
