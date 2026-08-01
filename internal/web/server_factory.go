@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -160,6 +161,22 @@ func (s *server) enrichChatTurnTelemetry(turn chat.Turn) chat.Turn {
 
 func createCollaborationArtifacts(store *collaboration.Store, chatID string, reply chat.Message, trigger collaboration.Message, turn collaboration.Turn) {
 	message := collaboration.Message{ID: reply.ID, ConversationID: chatID, ThreadID: reply.ThreadID, ReplyToID: reply.ReplyToID}
+	if strings.TrimSpace(turn.SessionID) != "" {
+		summary := strings.TrimSpace(turn.Provider)
+		if turn.Model != "" {
+			summary = firstNonEmpty(summary, turn.Model) + " / " + turn.Model
+		}
+		if turn.CostUSD > 0 {
+			summary = strings.TrimSpace(summary + fmt.Sprintf(" · ~$%.2f session estimate", turn.CostUSD))
+		}
+		if _, _, err := store.CreateArtifact(collaboration.Artifact{
+			ConversationID: chatID, ThreadID: message.ThreadID, MessageID: message.ID, TurnID: turn.ID,
+			Kind: "session", Title: "Provider session", EntityID: turn.SessionID,
+			Route: "/sessions?session=" + url.QueryEscape(turn.SessionID), Summary: summary,
+		}, localActorID); err != nil {
+			fmt.Fprintf(os.Stderr, "collaboration session artifact projection failed: %v\n", err)
+		}
+	}
 	for _, ref := range trigger.Context {
 		if !ref.Resolved || !ref.Authorized || strings.TrimSpace(ref.EntityID) == "" {
 			continue
