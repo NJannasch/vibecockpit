@@ -606,6 +606,21 @@
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
+
+
+  function turnDuration(turn) {
+    const started = Date.parse(turn?.startedAt || turn?.createdAt || "");
+    const ended = Date.parse(turn?.completedAt || "");
+    if (!Number.isFinite(started)) return "";
+    const seconds = Math.max(0, ((Number.isFinite(ended) ? ended : Date.now()) - started) / 1000);
+    if (seconds < 60) return Math.round(seconds) + "s";
+    return Math.floor(seconds / 60) + "m " + Math.round(seconds % 60) + "s";
+  }
+
+  function openAgentMonitor() {
+    openContextRef({ route: "/agents" });
+  }
+
   async function joinConversation(id) {
     if (!id) return;
     try {
@@ -1335,6 +1350,25 @@
               {#if root.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(root.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{root.content}</div>{/if}
             </article>
             {@const threadTurns = (activeChat.activeTurns || []).filter(turn => (turn.status === "queued" || turn.status === "running") && turn.messageId === root.id)}
+            {@const threadHistory = (activeChat.activeTurns || []).filter(turn => turn.messageId === root.id).sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")))}
+            {#if threadHistory.length > 0}
+              <details class="chat-thread-turn-history" open>
+                <summary>Agent activity · {threadHistory.length} turn{threadHistory.length === 1 ? "" : "s"}</summary>
+                <div class="chat-thread-turn-list">
+                  {#each threadHistory as turn (turn.id)}
+                    <div class="chat-thread-turn-row">
+                      <span class:chat-turn-state-active={turn.status === "running" || turn.status === "queued"} class:chat-turn-state-failed={turn.status === "failed" || turn.status === "interrupted"} class="chat-turn-state">{turn.status}</span>
+                      <span class="chat-thread-turn-main"><strong>{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</strong>{#if turn.error}<small>{turn.error}</small>{/if}</span>
+                      <span class="chat-thread-turn-duration">{turnDuration(turn)}</span>
+                      {#if ["failed", "cancelled", "interrupted"].includes(turn.status)}
+                        <button class="chat-thread-turn-action" onclick={() => prepareRetry(turn)}>Retry</button>
+                      {/if}
+                      <button class="chat-thread-turn-action" onclick={openAgentMonitor} title="Open Agent Monitor">Monitor</button>
+                    </div>
+                  {/each}
+                </div>
+              </details>
+            {/if}
             {#if threadTurns.length > 0}
               <div class="chat-thread-activity" role="status">
                 <span class="chat-turn-pulse" aria-hidden="true"></span>
@@ -1733,6 +1767,20 @@
   .chat-thread-author time { margin-left: auto; color: var(--text-muted); font-size: .6rem; font-weight: 400; white-space: nowrap; }
   .chat-thread-content { margin-top: .3rem; color: var(--text); font-size: .78rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
   .chat-thread-content :global(.chat-code) { display: block; overflow-x: auto; margin: .3rem 0; padding: .35rem; background: var(--bg); font-size: .7rem; white-space: pre; }
+
+  .chat-thread-turn-history { margin: .35rem .7rem .55rem; border: 1px solid var(--border); background: var(--bg); }
+  .chat-thread-turn-history summary { padding: .42rem .5rem; color: var(--text-muted); cursor: pointer; font-size: .68rem; font-weight: 700; }
+  .chat-thread-turn-list { display: flex; flex-direction: column; gap: .2rem; padding: 0 .35rem .35rem; }
+  .chat-thread-turn-row { display: flex; align-items: center; gap: .35rem; min-width: 0; padding: .3rem .35rem; border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent); font-size: .65rem; }
+  .chat-turn-state { flex: 0 0 auto; color: var(--primary); font-size: .58rem; font-weight: 700; text-transform: uppercase; }
+  .chat-turn-state-active { color: var(--primary); }
+  .chat-turn-state-failed { color: var(--danger, #ef4444); }
+  .chat-thread-turn-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
+  .chat-thread-turn-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-thread-turn-main small { overflow: hidden; color: var(--danger, #ef4444); text-overflow: ellipsis; white-space: nowrap; }
+  .chat-thread-turn-duration { color: var(--text-muted); white-space: nowrap; }
+  .chat-thread-turn-action { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .15rem .3rem; cursor: pointer; font: inherit; font-size: .6rem; }
+  .chat-thread-turn-action:hover { border-color: var(--primary); color: var(--primary); }
   .chat-thread-reply { margin-top: .3rem; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; font-size: .65rem; padding: 0; }
   .chat-thread-reply:hover { color: var(--primary); }
   .chat-thread-empty { padding: 1rem .2rem; color: var(--text-muted); font-size: .72rem; }

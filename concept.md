@@ -1528,8 +1528,7 @@ and the conversation UI is useful before agent execution is connected.
 - [ ] Add the `TurnExecutor` adapter over the current Harness and runner.
 - [ ] Translate tracker state, logs, costs, sessions, and completion into turn
   events and normal agent-authored response messages.
-- [ ] Add eye/claimed reaction, typing, summarized progress, stop, retry, and Open
-  in Agent Monitor actions.
+- [x] Add eye/claimed reaction, durable activity history, stop, retry, and Open in Agent Monitor actions. Provider-native tool-call streaming and costs remain pending.
 - [ ] Remove the global synchronous lock from the current Chat request path.
 - [ ] Add tests for simultaneous DMs, several agents in one channel, queued
   messages, provider failures, process crashes, cancellation, and restart recovery.
