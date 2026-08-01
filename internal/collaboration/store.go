@@ -98,6 +98,24 @@ type ContextRef struct {
 	Reason       string `json:"reason,omitempty"`
 }
 
+type Attachment struct {
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId"`
+	ThreadID       string `json:"threadId,omitempty"`
+	MessageID      string `json:"messageId"`
+	Name           string `json:"name"`
+	MediaType      string `json:"mediaType,omitempty"`
+	SizeBytes      int64  `json:"sizeBytes,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	Status         string `json:"status"`
+	Sensitivity    string `json:"sensitivity,omitempty"`
+	ExternalSource string `json:"externalSource,omitempty"`
+	ExternalFileID string `json:"externalFileId,omitempty"`
+	CreatedAt      string `json:"createdAt"`
+	Route          string `json:"route,omitempty"`
+	StoragePath    string `json:"-"`
+}
+
 type Message struct {
 	ID                     string       `json:"id"`
 	ConversationID         string       `json:"conversationId"`
@@ -116,6 +134,7 @@ type Message struct {
 	ExternalMessageID      string       `json:"externalMessageId,omitempty"`
 	Context                []ContextRef `json:"context,omitempty"`
 	Reactions              []Reaction   `json:"reactions,omitempty"`
+	Attachments            []Attachment `json:"attachments,omitempty"`
 }
 
 type Turn struct {
@@ -308,6 +327,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS conversation_policies (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, policy_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS memberships (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), role TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
 		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL DEFAULT '', external_source TEXT NOT NULL DEFAULT '', external_conversation_id TEXT NOT NULL DEFAULT '', external_message_id TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, name TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT '', size_bytes INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', storage_path TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'quarantined', sensitivity TEXT NOT NULL DEFAULT '', external_source TEXT NOT NULL DEFAULT '', external_file_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS message_revisions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, revision INTEGER NOT NULL, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(message_id, revision))`,
 		`CREATE TABLE IF NOT EXISTS context_refs (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, entity_id TEXT NOT NULL, label TEXT NOT NULL, route TEXT NOT NULL, snapshot TEXT NOT NULL, source TEXT NOT NULL, sensitive INTEGER NOT NULL, availability TEXT NOT NULL, resolved INTEGER NOT NULL, authorized INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))`,
 		`CREATE TABLE IF NOT EXISTS context_manifests (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, budget_bytes INTEGER NOT NULL, truncated_count INTEGER NOT NULL DEFAULT 0, items_json TEXT NOT NULL)`,
@@ -886,6 +906,16 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 	if _, err := tx.Exec(`INSERT INTO messages(id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, external_source, external_conversation_id, external_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, message.ID, message.ConversationID, message.ThreadID, message.ReplyToID, message.ActorID, message.ActorKind, message.Content, message.Status, message.AgentTurnID, message.CreatedAt, message.ExternalSource, message.ExternalConversationID, message.ExternalMessageID); err != nil {
 		return message, Event{}, err
 	}
+	for i := range message.Attachments {
+		attachment, err := normalizeAttachment(message.Attachments[i], message.ConversationID, message.ID, message.ThreadID)
+		if err != nil {
+			return message, Event{}, err
+		}
+		if _, err := tx.Exec(`INSERT INTO attachments(id, conversation_id, thread_id, message_id, name, media_type, size_bytes, sha256, storage_path, status, sensitivity, external_source, external_file_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, attachment.ID, attachment.ConversationID, attachment.ThreadID, attachment.MessageID, attachment.Name, attachment.MediaType, attachment.SizeBytes, attachment.SHA256, attachment.StoragePath, attachment.Status, attachment.Sensitivity, attachment.ExternalSource, attachment.ExternalFileID, attachment.CreatedAt); err != nil {
+			return message, Event{}, err
+		}
+		message.Attachments[i] = attachment
+	}
 	for i, ref := range message.Context {
 		if len(ref.Snapshot) > 4096 {
 			ref.Snapshot = ref.Snapshot[:4096] + "..."
@@ -967,6 +997,10 @@ func (s *Store) ListMessages(conversationID, actorID string, limit int) ([]Messa
 			return nil, err
 		}
 		result[i].Reactions, err = s.loadReactions(result[i].ID)
+		if err != nil {
+			return nil, err
+		}
+		result[i].Attachments, err = s.loadAttachments(result[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -1310,7 +1344,16 @@ func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
 		}
 		result = append(result, message)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range result {
+		result[i].Attachments, err = s.loadAttachments(result[i].ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 func (s *Store) GetDraft(conversationID, actorID string) (Draft, error) {

@@ -2,6 +2,7 @@ package collaboration
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -534,5 +535,35 @@ func TestConversationPolicyDefaultsAndOwnerUpdate(t *testing.T) {
 	loaded, _, err := s.GetConversation(conversation.ID, "local-user")
 	if err != nil || len(loaded.Policy.RequireApproval) != 1 || loaded.Policy.RequireApproval[0] != "write" || len(loaded.Policy.Denied) != 1 || len(loaded.Policy.Watchers) != 1 || loaded.Policy.Watchers[0] != "codex" || len(loaded.Policy.WatcherEvents) != 2 || loaded.Policy.WatcherEvents[0] != "finding" {
 		t.Fatalf("policy was not persisted: %+v err=%v", loaded.Policy, err)
+	}
+}
+
+func TestMessageAttachmentsPersistAndAuthorize(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	conversation, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Attachments"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(path, []byte("quarantined"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	message, _, err := s.AddMessage(Message{ConversationID: conversation.ID, ActorID: "local-user", ActorKind: "human", Content: "see file", Attachments: []Attachment{{Name: "../report.txt", MediaType: "text/plain", SizeBytes: 11, SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", Status: "quarantined", StoragePath: path}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := s.GetMessage(message.ID, "local-user")
+	if err != nil || len(loaded.Attachments) != 1 || loaded.Attachments[0].Name != "report.txt" || loaded.Attachments[0].Status != "quarantined" {
+		t.Fatalf("loaded=%+v err=%v", loaded, err)
+	}
+	if _, err := s.GetAttachment(loaded.Attachments[0].ID, "not-a-member"); err == nil {
+		t.Fatal("unauthorized attachment access should fail")
+	}
+	if attachment, err := s.GetAttachment(loaded.Attachments[0].ID, "local-user"); err != nil || attachment.StoragePath != path {
+		t.Fatalf("attachment=%+v err=%v", attachment, err)
 	}
 }

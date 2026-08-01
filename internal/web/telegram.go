@@ -3,11 +3,18 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,6 +68,10 @@ type telegramDocument struct {
 	FileName string `json:"file_name"`
 	MimeType string `json:"mime_type"`
 	FileSize int64  `json:"file_size"`
+}
+
+type telegramFile struct {
+	FilePath string `json:"file_path"`
 }
 
 type telegramMessage struct {
@@ -230,6 +241,54 @@ func (a *telegramAPI) getMe(ctx context.Context) (telegramUser, error) {
 	return user, a.call(ctx, "getMe", map[string]any{}, &user)
 }
 
+func (a *telegramAPI) getFile(ctx context.Context, fileID string) (telegramFile, error) {
+	var file telegramFile
+	err := a.call(ctx, "getFile", map[string]any{"file_id": strings.TrimSpace(fileID)}, &file)
+	return file, err
+}
+
+func (a *telegramAPI) downloadFile(ctx context.Context, filePath string, maxBytes int64) ([]byte, string, error) {
+	filePath = strings.TrimSpace(filePath)
+	if filePath == "" || filepath.IsAbs(filePath) || strings.Contains(filePath, "\x00") {
+		return nil, "", errors.New("telegram file path is invalid")
+	}
+	for _, part := range strings.Split(filepath.ToSlash(filePath), "/") {
+		if part == ".." || part == "" {
+			return nil, "", errors.New("telegram file path is unsafe")
+		}
+	}
+	if maxBytes <= 0 {
+		maxBytes = 20 * 1024 * 1024
+	}
+	parts := strings.Split(filepath.ToSlash(filePath), "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+"/file/bot"+a.token+"/"+strings.Join(parts, "/"), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	response, err := a.client.Do(request)
+	if err != nil {
+		return nil, "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("telegram file download: %s", response.Status)
+	}
+	if response.ContentLength > maxBytes {
+		return nil, "", fmt.Errorf("telegram attachment exceeds %d bytes", maxBytes)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, "", fmt.Errorf("telegram attachment exceeds %d bytes", maxBytes)
+	}
+	return data, strings.TrimSpace(response.Header.Get("Content-Type")), nil
+}
+
 func (a *telegramAPI) updates(ctx context.Context, offset int64, timeout int) ([]telegramUpdate, error) {
 	var updates []telegramUpdate
 	if timeout <= 0 || timeout > 50 {
@@ -240,6 +299,60 @@ func (a *telegramAPI) updates(ctx context.Context, offset int64, timeout int) ([
 		"timeout":         timeout,
 		"allowed_updates": []string{"message", "callback_query", "message_reaction"},
 	}, &updates)
+}
+
+func (a *telegramAPI) sendAttachment(ctx context.Context, chatID string, topicID int64, attachment collaboration.Attachment) error {
+	if a == nil || a.token == "" {
+		return errors.New("telegram bot token is not configured")
+	}
+	if attachment.Status != "ready" {
+		return fmt.Errorf("attachment %q is not cleared for external delivery", attachment.Name)
+	}
+	file, err := os.Open(attachment.StoragePath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("chat_id", chatID)
+	if topicID > 0 {
+		_ = writer.WriteField("message_thread_id", strconv.FormatInt(topicID, 10))
+	}
+	if attachment.Name != "" {
+		_ = writer.WriteField("caption", attachment.Name)
+	}
+	part, err := writer.CreateFormFile("document", filepath.Base(attachment.Name))
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(part, file); err != nil {
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base+"/bot"+a.token+"/sendDocument", &body)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	response, err := a.client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	var envelope telegramResponse
+	if err := json.NewDecoder(response.Body).Decode(&envelope); err != nil {
+		return err
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 || !envelope.OK {
+		if envelope.Description == "" {
+			envelope.Description = response.Status
+		}
+		return fmt.Errorf("telegram sendDocument: %s", envelope.Description)
+	}
+	return nil
 }
 
 func (a *telegramAPI) sendMessage(ctx context.Context, chatID, text string) error {
@@ -421,7 +534,15 @@ func (w *telegramWorker) pollOnce(ctx context.Context) error {
 	return w.deliverOutbox(ctx)
 }
 
-func telegramMediaContext(message *telegramMessage) *collaboration.ContextRef {
+type telegramMediaSpec struct {
+	FileID    string
+	Name      string
+	MediaType string
+	SizeBytes int64
+	Label     string
+}
+
+func telegramMediaSpecFor(message *telegramMessage) *telegramMediaSpec {
 	if message == nil {
 		return nil
 	}
@@ -430,20 +551,122 @@ func telegramMediaContext(message *telegramMessage) *collaboration.ContextRef {
 		if photo.FileID == "" {
 			return nil
 		}
-		return &collaboration.ContextRef{Kind: "external-media", EntityID: "telegram:" + photo.FileID, Label: "Telegram photo", Snapshot: fmt.Sprintf("%dx%d", photo.Width, photo.Height), Source: telegramAdapterName, Availability: "external", Resolved: true, Authorized: true}
+		return &telegramMediaSpec{FileID: photo.FileID, Name: "telegram-" + photo.FileID + ".jpg", MediaType: "image/jpeg", SizeBytes: photo.FileSize, Label: "Telegram photo"}
 	}
 	if message.Document != nil && message.Document.FileID != "" {
-		label := "Telegram document"
-		if message.Document.FileName != "" {
-			label += " · " + sanitize.Text(message.Document.FileName)
+		name := sanitize.Text(message.Document.FileName)
+		if name == "" {
+			name = "telegram-" + message.Document.FileID
 		}
-		snapshot := sanitize.Text(message.Document.MimeType)
-		if message.Document.FileSize > 0 {
-			snapshot = fmt.Sprintf("%s · %d bytes", snapshot, message.Document.FileSize)
-		}
-		return &collaboration.ContextRef{Kind: "external-media", EntityID: "telegram:" + message.Document.FileID, Label: label, Snapshot: snapshot, Source: telegramAdapterName, Availability: "external", Resolved: true, Authorized: true}
+		mediaType := sanitize.Text(message.Document.MimeType)
+		return &telegramMediaSpec{FileID: message.Document.FileID, Name: name, MediaType: mediaType, SizeBytes: message.Document.FileSize, Label: "Telegram document · " + name}
 	}
 	return nil
+}
+
+func telegramMediaContext(message *telegramMessage) *collaboration.ContextRef {
+	spec := telegramMediaSpecFor(message)
+	if spec == nil {
+		return nil
+	}
+	snapshot := spec.MediaType
+	if spec.SizeBytes > 0 {
+		snapshot = fmt.Sprintf("%s · %d bytes", snapshot, spec.SizeBytes)
+	}
+	return &collaboration.ContextRef{Kind: "external-media", EntityID: "telegram:" + spec.FileID, Label: spec.Label, Snapshot: snapshot, Source: telegramAdapterName, Availability: "external", Resolved: true, Authorized: true}
+}
+
+func (w *telegramWorker) attachmentDir() string {
+	if configured := strings.TrimSpace(w.cfg.AttachmentDir); configured != "" {
+		return configured
+	}
+	if w != nil && w.server != nil && w.server.collab != nil {
+		return filepath.Join(filepath.Dir(w.server.collab.Path()), "attachments", "telegram")
+	}
+	return filepath.Join(os.TempDir(), "vibecockpit-telegram-attachments")
+}
+
+func (w *telegramWorker) quarantineTelegramMedia(ctx context.Context, message *telegramMessage) (*collaboration.Attachment, *collaboration.ContextRef) {
+	spec := telegramMediaSpecFor(message)
+	ref := telegramMediaContext(message)
+	if spec == nil || ref == nil {
+		return nil, nil
+	}
+	file, err := w.api.getFile(ctx, spec.FileID)
+	if err != nil {
+		ref.Availability, ref.Authorized, ref.Reason = "unavailable", false, "Telegram file metadata could not be retrieved"
+		return nil, ref
+	}
+	maxBytes := w.cfg.AttachmentMaxBytes
+	if maxBytes <= 0 || maxBytes > 20*1024*1024 {
+		maxBytes = 20 * 1024 * 1024
+	}
+	data, remoteType, err := w.api.downloadFile(ctx, file.FilePath, maxBytes)
+	if err != nil {
+		ref.Availability, ref.Authorized, ref.Reason = "unavailable", false, "Telegram file could not be quarantined"
+		return nil, ref
+	}
+	mediaType := spec.MediaType
+	if remoteType != "" {
+		if parsed, _, parseErr := mime.ParseMediaType(remoteType); parseErr == nil {
+			mediaType = parsed
+		}
+	}
+	if mediaType == "" {
+		mediaType = "application/octet-stream"
+	}
+	name := filepath.Base(strings.ReplaceAll(spec.Name, "\\", "/"))
+	if name == "" || name == "." || name == ".." {
+		name = "telegram-" + spec.FileID
+	}
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	dir := w.attachmentDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		ref.Availability, ref.Authorized, ref.Reason = "unavailable", false, "Attachment quarantine storage is unavailable"
+		return nil, ref
+	}
+	tmp, err := os.CreateTemp(dir, ".pending-*")
+	if err != nil {
+		ref.Availability, ref.Authorized, ref.Reason = "unavailable", false, "Attachment quarantine storage is unavailable"
+		return nil, ref
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return nil, ref
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return nil, ref
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return nil, ref
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, ref
+	}
+	finalPath := filepath.Join(dir, hash+filepath.Ext(name))
+	if err := os.Rename(tmpPath, finalPath); err != nil && !os.IsExist(err) {
+		return nil, ref
+	}
+	status, sensitivity := "quarantined", ""
+	lower := bytes.ToLower(data)
+	for _, marker := range [][]byte{[]byte("api_key="), []byte("access_token="), []byte("password="), []byte("private_key="), []byte("secret=")} {
+		if bytes.Contains(lower, marker) {
+			sensitivity = "sensitive"
+			break
+		}
+	}
+	attachment := &collaboration.Attachment{ID: collaboration.NewAttachmentID(), Name: name, MediaType: mediaType, SizeBytes: int64(len(data)), SHA256: hash, Status: status, Sensitivity: sensitivity, ExternalSource: telegramAdapterName, ExternalFileID: spec.FileID, StoragePath: finalPath}
+	ref.EntityID = "attachment:" + attachment.ID
+	ref.Label = name
+	ref.Snapshot = fmt.Sprintf("%s · %d bytes · quarantined", mediaType, len(data))
+	ref.Route = "/api/collaboration/attachments/" + attachment.ID
+	ref.Availability, ref.Authorized, ref.Reason = "quarantined", true, ""
+	return attachment, ref
 }
 
 func telegramReactionKind(reaction telegramReaction) string {
@@ -603,6 +826,10 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 	}
 	content = w.stripMention(content)
 	mediaContext := telegramMediaContext(message)
+	attachment, downloadedContext := w.quarantineTelegramMedia(ctx, message)
+	if downloadedContext != nil {
+		mediaContext = downloadedContext
+	}
 	if content == "" && mediaContext != nil {
 		content = "[" + mediaContext.Label + "]"
 	}
@@ -647,7 +874,14 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 	stored, _, err := w.server.collab.AddMessage(collaboration.Message{
 		ConversationID: conversationID, ThreadID: threadID, ReplyToID: replyToID,
 		ActorID: "external-telegram", ActorKind: "external", Content: sanitize.Text(content), Status: "sent",
-		ExternalSource: telegramAdapterName, ExternalConversationID: externalConversationID, ExternalMessageID: externalMessageID, Context: func() []collaboration.ContextRef {
+		ExternalSource: telegramAdapterName, ExternalConversationID: externalConversationID, ExternalMessageID: externalMessageID,
+		Attachments: func() []collaboration.Attachment {
+			if attachment == nil {
+				return nil
+			}
+			return []collaboration.Attachment{*attachment}
+		}(),
+		Context: func() []collaboration.ContextRef {
 			if mediaContext == nil {
 				return nil
 			}
@@ -691,6 +925,14 @@ func (w *telegramWorker) deliverOutbox(ctx context.Context) error {
 			}
 			targetChatID, targetTopicID := telegramExternalTarget(item.ExternalConversationID)
 			deliveryErr := w.api.sendMessageMarkupToTopic(ctx, targetChatID, targetTopicID, sanitize.Text(item.Message.Content), markup)
+			if deliveryErr == nil {
+				for _, attachment := range item.Message.Attachments {
+					if err := w.api.sendAttachment(ctx, targetChatID, targetTopicID, attachment); err != nil {
+						deliveryErr = err
+						break
+					}
+				}
+			}
 			if completeErr := w.server.collab.CompleteExternalDelivery(telegramAdapterName, item.Message.ID, deliveryErr == nil, errorString(deliveryErr)); completeErr != nil && deliveryErr == nil {
 				deliveryErr = completeErr
 			}

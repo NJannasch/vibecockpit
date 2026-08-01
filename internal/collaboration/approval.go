@@ -77,6 +77,10 @@ func (s *Store) GetMessage(messageID, actorID string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	message.Attachments, err = s.loadAttachments(message.ID)
+	if err != nil {
+		return Message{}, err
+	}
 	return message, nil
 }
 

@@ -694,6 +694,16 @@
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   }
 
+  function attachmentHref(attachment) {
+    return `/api/collaboration/attachments/${encodeURIComponent(attachment?.id || "")}`;
+  }
+
+  function attachmentStatusLabel(attachment) {
+    if (attachment?.status === "quarantined") return "quarantined · inspect before reuse";
+    if (attachment?.status === "rejected") return "blocked";
+    return attachment?.status || "available";
+  }
+
 
 
   function turnDuration(turn) {
@@ -1471,6 +1481,17 @@
                 {/each}
               </div>
             {/if}
+{#if msg.attachments?.length}
+              <div class="chat-attachments" aria-label="Message attachments">
+                {#each msg.attachments as attachment (attachment.id)}
+                  <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                    <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
+                    <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
+                    <span aria-hidden="true">↓</span>
+                  </a>
+                {/each}
+              </div>
+            {/if}
             {#if msg.receivedContext?.length}
               <details class="chat-received-context">
                 <summary>What the agent received · {msg.receivedContext.length} items</summary>
@@ -1564,6 +1585,17 @@
                   {/each}
                 </div>
               {/if}
+{#if root.attachments?.length}
+              <div class="chat-attachments" aria-label="Root attachments">
+                {#each root.attachments as attachment (attachment.id)}
+                  <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                    <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
+                    <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
+                    <span aria-hidden="true">↓</span>
+                  </a>
+                {/each}
+              </div>
+            {/if}
               {#if root.receivedContext?.length}
                 <details class="chat-received-context chat-thread-received-context">
                   <summary>What the agent received · {root.receivedContext.length} items</summary>
@@ -1662,6 +1694,17 @@
                     {#if reply.status && reply.status !== "sent" && reply.status !== "responded"}<span class="chat-thread-status">{reply.status}</span>{/if}
                     <time>{new Date(reply.createdAt || reply.timestamp).toLocaleString()}</time></div>
                   {#if reply.deletedAt || reply.status === "deleted"}<div class="chat-thread-content chat-msg-deleted">Message deleted</div>{:else if reply.status === "tool_call"}<div class="chat-thread-content chat-tool-call-content"><span class="chat-tool-call-glyph" aria-hidden="true">↳</span>{reply.content}</div>{:else if reply.role === "assistant"}<div class="chat-thread-content">{@html renderMarkdown(reply.content)}</div><!-- eslint-disable-line svelte/no-at-html-tags -->{:else}<div class="chat-thread-content">{reply.content}</div>{/if}
+{#if reply.attachments?.length}
+              <div class="chat-attachments" aria-label="Reply attachments">
+                {#each reply.attachments as attachment (attachment.id)}
+                  <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                    <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
+                    <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
+                    <span aria-hidden="true">↓</span>
+                  </a>
+                {/each}
+              </div>
+            {/if}
                   {#if reply.artifacts?.length}
                     <div class="chat-artifacts chat-artifacts-thread" aria-label="Linked artifacts">
                       {#each reply.artifacts as artifact (artifact.id)}
@@ -1981,6 +2024,13 @@
   .chat-received-context-item { display: flex; align-items: baseline; gap: .3rem; flex-wrap: wrap; color: var(--text-muted); }
   .chat-received-context-item strong { color: var(--text); font-size: .67rem; }
 
+.chat-attachments { display: flex; flex-direction: column; gap: .25rem; margin-top: .45rem; max-width: 32rem; }
+  .chat-attachment { display: flex; align-items: center; gap: .45rem; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); padding: .38rem .45rem; text-decoration: none; }
+  .chat-attachment:hover { border-color: var(--primary); background: var(--surface); }
+  .chat-attachment-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; border: 1px solid var(--border); color: var(--primary); font-size: .85rem; }
+  .chat-attachment-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
+  .chat-attachment-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .68rem; }
+  .chat-attachment-main small { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; font-size: .61rem; }
   .chat-artifacts { display: flex; flex-direction: column; gap: .25rem; margin-top: .45rem; max-width: 32rem; }
   .chat-causality-chain { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem; margin-top: .2rem; color: var(--text-muted); font-size: .61rem; line-height: 1.3; }
   .chat-causality-node { padding: .12rem .24rem; border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }

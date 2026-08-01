@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -283,5 +284,82 @@ func TestTelegramTopicMappingsIsolateConversationsAndOutboxReplies(t *testing.T)
 	}
 	if !seenTopics[10] || !seenTopics[20] {
 		t.Fatalf("topic routing=%v", seenTopics)
+	}
+}
+
+func TestTelegramAttachmentsQuarantineAndOutboxDelivery(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var sentDocuments int
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/getFile"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"file_path":"documents/report.txt"}}`))
+			return
+		case strings.HasSuffix(r.URL.Path, "/sendDocument"):
+			sentDocuments++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+			return
+		case strings.HasSuffix(r.URL.Path, "/sendMessage"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+			return
+		case strings.HasSuffix(r.URL.Path, "/sendChatAction"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+			return
+		case strings.HasSuffix(r.URL.Path, "/file/bottest/documents/report.txt"):
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("report body"))
+			return
+		default:
+			t.Fatalf("unexpected telegram API path %s", r.URL.Path)
+		}
+	}))
+	defer api.Close()
+
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Telegram files"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.TelegramConfig{Enabled: true, BotToken: "test", ConversationID: conversation.ID, AllowedUsers: []string{"42"}, APIBaseURL: api.URL, AttachmentDir: t.TempDir(), AttachmentMaxBytes: 1024}
+	worker := &telegramWorker{server: s, cfg: cfg, api: newTelegramAPI(cfg), done: make(chan struct{}), status: telegramAdapterStatus{Adapter: telegramAdapterName, Enabled: true}}
+	update := telegramUpdate{ID: 1, Message: &telegramMessage{ID: 51, From: &telegramUser{ID: 42}, Chat: telegramChat{ID: -500, Type: "private"}, Document: &telegramDocument{FileID: "file-1", FileName: "report.txt", MimeType: "text/plain", FileSize: 11}}}
+	if err := worker.handleUpdate(s.ctx, update); err != nil {
+		t.Fatal(err)
+	}
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) != 1 || len(messages[0].Attachments) != 1 {
+		t.Fatalf("messages=%+v err=%v", messages, err)
+	}
+	attachment := messages[0].Attachments[0]
+	if attachment.Status != "quarantined" || attachment.SHA256 == "" || attachment.ExternalFileID != "file-1" || messages[0].Context[0].Route == "" {
+		t.Fatalf("attachment=%+v context=%+v", attachment, messages[0].Context)
+	}
+	mux := http.NewServeMux()
+	s.registerRoutes(mux)
+	record := httptest.NewRecorder()
+	mux.ServeHTTP(record, httptest.NewRequest(http.MethodGet, "/api/collaboration/attachments/"+attachment.ID, nil))
+	if record.Code != http.StatusOK || record.Body.String() != "report body" {
+		t.Fatalf("attachment download status=%d body=%q", record.Code, record.Body.String())
+	}
+	data, err := os.ReadFile(attachment.StoragePath)
+	if err != nil || string(data) != "report body" {
+		t.Fatalf("quarantined file=%q err=%v", data, err)
+	}
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: "agent-claude", Kind: "agent", Name: "Claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "sending file", ExternalConversationID: "-500", Attachments: []collaboration.Attachment{{ID: collaboration.NewAttachmentID(), Name: attachment.Name, MediaType: attachment.MediaType, SizeBytes: attachment.SizeBytes, SHA256: attachment.SHA256, Status: "ready", StoragePath: attachment.StoragePath}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.deliverOutbox(s.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sentDocuments != 1 {
+		t.Fatalf("sent documents=%d", sentDocuments)
 	}
 }

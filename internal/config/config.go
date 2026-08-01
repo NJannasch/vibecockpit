@@ -45,6 +45,8 @@ type TelegramConfig struct {
 	BotToken             string            `yaml:"bot_token,omitempty" json:"-"`
 	ConversationID       string            `yaml:"conversation_id,omitempty" json:"conversationId,omitempty"`
 	Conversations        map[string]string `yaml:"conversations,omitempty" json:"conversations,omitempty"` // external chat/topic key -> local conversation ID
+	AttachmentDir        string            `yaml:"attachment_dir,omitempty" json:"-"`
+	AttachmentMaxBytes   int64             `yaml:"attachment_max_bytes,omitempty" json:"attachmentMaxBytes,omitempty"`
 	AllowedUsers         []string          `yaml:"allowed_users,omitempty" json:"allowedUsers,omitempty"`
 	AllowedGroups        []string          `yaml:"allowed_groups,omitempty" json:"allowedGroups,omitempty"`
 	RequireMentionGroups bool              `yaml:"require_mention_in_groups,omitempty" json:"requireMentionInGroups,omitempty"`
