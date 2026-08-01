@@ -150,6 +150,32 @@ func (m *Manager) GetChat(id string) (*Chat, error) {
 	return m.loadChat(id)
 }
 
+// SetAgentTools updates the durable activation roster for a chat projection.
+func (m *Manager) SetAgentTools(id string, tools []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, err := m.loadChat(id)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(tools))
+	c.AgentTools = c.AgentTools[:0]
+	for _, tool := range tools {
+		tool = strings.TrimSpace(tool)
+		if tool == "" {
+			continue
+		}
+		key := strings.ToLower(tool)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		c.AgentTools = append(c.AgentTools, tool)
+	}
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return m.saveChat(c)
+}
+
 func (m *Manager) CreateChat(name, tool, model, project string, mcpServers []string) (*Chat, error) {
 	return m.CreateChatWithOptions(name, tool, model, project, mcpServers, "dm", nil)
 }

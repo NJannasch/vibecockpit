@@ -522,6 +522,87 @@ func (s *Store) GetConversation(id, actorID string) (Conversation, []Membership,
 	return c, members, rows.Err()
 }
 
+// AddMember adds a conversation member when the requester owns or administers
+// the conversation. Membership changes are durable events so live clients can
+// reconcile their participant list without polling.
+func (s *Store) AddMember(conversationID, requesterID, memberID, role string) (Membership, Event, error) {
+	if conversationID == "" || requesterID == "" || memberID == "" {
+		return Membership{}, Event{}, errors.New("conversation, requester, and member are required")
+	}
+	if role == "" {
+		role = "bot"
+	}
+	if role != "bot" && role != "member" && role != "guest" && role != "admin" {
+		return Membership{}, Event{}, errors.New("unsupported membership role")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Membership{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var requesterRole string
+	if err := tx.QueryRow(`SELECT role FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, requesterID).Scan(&requesterRole); err != nil {
+		return Membership{}, Event{}, err
+	}
+	if requesterRole != "owner" && requesterRole != "admin" {
+		return Membership{}, Event{}, errors.New("membership changes require owner access")
+	}
+	var actorID string
+	if err := tx.QueryRow(`SELECT id FROM actors WHERE id = ?`, memberID).Scan(&actorID); err != nil {
+		return Membership{}, Event{}, err
+	}
+	member := Membership{ConversationID: conversationID, ActorID: memberID, Role: role}
+	if _, err := tx.Exec(`INSERT INTO memberships(conversation_id, actor_id, role) VALUES (?, ?, ?)`, member.ConversationID, member.ActorID, member.Role); err != nil {
+		return Membership{}, Event{}, err
+	}
+	event, err := appendEventTx(tx, "membership.added", conversationID, "", requesterID, member)
+	if err != nil {
+		return Membership{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Membership{}, Event{}, err
+	}
+	s.emitEvent(event)
+	return member, event, nil
+}
+
+func (s *Store) RemoveMember(conversationID, requesterID, memberID string) (Membership, Event, error) {
+	if conversationID == "" || requesterID == "" || memberID == "" {
+		return Membership{}, Event{}, errors.New("conversation, requester, and member are required")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Membership{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var requesterRole, memberRole string
+	if err := tx.QueryRow(`SELECT role FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, requesterID).Scan(&requesterRole); err != nil {
+		return Membership{}, Event{}, err
+	}
+	if requesterRole != "owner" && requesterRole != "admin" {
+		return Membership{}, Event{}, errors.New("membership changes require owner access")
+	}
+	if err := tx.QueryRow(`SELECT role FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, memberID).Scan(&memberRole); err != nil {
+		return Membership{}, Event{}, err
+	}
+	if memberRole == "owner" {
+		return Membership{}, Event{}, errors.New("conversation owner cannot be removed")
+	}
+	member := Membership{ConversationID: conversationID, ActorID: memberID, Role: memberRole}
+	if _, err := tx.Exec(`DELETE FROM memberships WHERE conversation_id = ? AND actor_id = ?`, conversationID, memberID); err != nil {
+		return Membership{}, Event{}, err
+	}
+	event, err := appendEventTx(tx, "membership.removed", conversationID, "", requesterID, member)
+	if err != nil {
+		return Membership{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Membership{}, Event{}, err
+	}
+	s.emitEvent(event)
+	return member, event, nil
+}
+
 func (s *Store) DeleteConversation(id, actorID string) error {
 	tx, err := s.db.Begin()
 	if err != nil {

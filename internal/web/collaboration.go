@@ -133,6 +133,90 @@ func (s *server) handleCreateCollaborationConversation(w http.ResponseWriter, r 
 	_ = json.NewEncoder(w).Encode(map[string]any{"conversation": conversation, "event": event})
 }
 
+func (s *server) syncCollaborationAgentRoster(conversationID string) error {
+	if s.collab == nil {
+		return errors.New("collaboration store is unavailable")
+	}
+	_, members, err := s.collab.GetConversation(conversationID, localActorID)
+	if err != nil {
+		return err
+	}
+	tools := make([]string, 0, len(members))
+	for _, member := range members {
+		if strings.HasPrefix(member.ActorID, "agent-") {
+			tools = append(tools, strings.TrimPrefix(member.ActorID, "agent-"))
+		}
+	}
+	return s.chatMgr.SetAgentTools(conversationID, tools)
+}
+
+func (s *server) handleAddCollaborationMember(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var req map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid member request", http.StatusBadRequest)
+		return
+	}
+	agentID := strings.TrimSpace(strings.TrimPrefix(req["agentId"], "agent-"))
+	if agentID == "" {
+		jsonError(w, "agentId is required", http.StatusBadRequest)
+		return
+	}
+	profiles, err := s.collab.ListAgentProfiles()
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var actorID string
+	for _, profile := range profiles {
+		if profile.ID == agentID {
+			actorID = profile.ActorID
+			break
+		}
+	}
+	if actorID == "" {
+		jsonError(w, "agent profile not found", http.StatusNotFound)
+		return
+	}
+	conversationID := r.PathValue("id")
+	member, event, err := s.collab.AddMember(conversationID, localActorID, actorID, "bot")
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err := s.syncCollaborationAgentRoster(conversationID); err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"member": member, "event": event})
+}
+
+func (s *server) handleRemoveCollaborationMember(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	actorID := strings.TrimSpace(r.PathValue("actorId"))
+	if !strings.HasPrefix(actorID, "agent-") {
+		jsonError(w, "only agent members can be removed here", http.StatusBadRequest)
+		return
+	}
+	conversationID := r.PathValue("id")
+	member, event, err := s.collab.RemoveMember(conversationID, localActorID, actorID)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err := s.syncCollaborationAgentRoster(conversationID); err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"member": member, "event": event})
+}
+
 func (s *server) handleGetCollaborationConversation(w http.ResponseWriter, r *http.Request) {
 	if !s.collaborationReady(w) {
 		return

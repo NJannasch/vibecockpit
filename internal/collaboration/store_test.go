@@ -280,6 +280,35 @@ func TestContextManifestPreservesResolutionStatus(t *testing.T) {
 	}
 }
 
+func TestStoreMembershipChangesAreTransactional(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.EnsureActor(Actor{ID: "agent-codex", Kind: "agent", Name: "Codex"}); err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := s.CreateConversation(Conversation{Kind: "channel", Name: "Agents"}, []Membership{{ActorID: "local-user", Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, event, err := s.AddMember(c.ID, "local-user", "agent-codex", "bot")
+	if err != nil || member.Role != "bot" || event.Kind != "membership.added" {
+		t.Fatalf("member=%+v event=%+v err=%v", member, event, err)
+	}
+	if _, _, err := s.AddMember(c.ID, "local-user", "agent-codex", "bot"); err == nil {
+		t.Fatal("expected duplicate membership to fail")
+	}
+	if _, event, err := s.RemoveMember(c.ID, "local-user", "agent-codex"); err != nil || event.Kind != "membership.removed" {
+		t.Fatalf("remove event=%+v err=%v", event, err)
+	}
+	_, members, err := s.GetConversation(c.ID, "local-user")
+	if err != nil || len(members) != 1 || members[0].ActorID != "local-user" {
+		t.Fatalf("members after removal=%+v err=%v", members, err)
+	}
+}
+
 func TestStoreMessageLifecycle(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "collaboration.db"))
 	if err != nil {

@@ -38,6 +38,9 @@
   let approvalBusy = $state({});
   let editingMessage = $state(null);
   let mentionQuery = $state(null);
+  let memberPickerOpen = $state(false);
+  let memberBusy = $state(false);
+  let memberError = $state("");
   let editInput = $state("");
   let lifecycleBusy = $state({});
   let revisionsByMessage = $state({});
@@ -99,7 +102,7 @@
       const receivedContext = (manifestsByMessage.get(message.id) || []).flatMap(manifest => (manifest.items || []).map(item => ({ ...item, agent: turnByID.get(manifest.turnId)?.provider || "agent" })));
       return { ...message, role: isAgent ? "assistant" : "user", timestamp: message.createdAt, tool: turn?.provider || (isAgent ? message.actorId?.replace(/^agent-/, "") : ""), model: turn?.model || "", receivedContext };
     });
-    return { ...conversation, source: "collaboration", messages, approvals: data.approvals || [], contextManifests: manifests, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
+    return { ...conversation, source: "collaboration", messages, members: data.members || [], approvals: data.approvals || [], contextManifests: manifests, agentTools, tool: agentTools[0] || "claude", model: turns[0]?.model || "", activeTurns: turns.map(turn => ({ ...turn, tool: turn.provider })), mcpServers: ["vibecockpit"] };
   }
 
   async function loadDurable() {
@@ -330,6 +333,8 @@
     attachedContext = [];
     replyTo = null;
     mobileSidebarOpen = false;
+    memberPickerOpen = false;
+    memberError = "";
     activeThreadID = "";
     approvalReason = "";
     mentionQuery = null;
@@ -741,6 +746,33 @@
     return linked.filter(agent => agent.toLowerCase().includes(query));
   });
 
+  let memberCandidates = $derived.by(() => {
+    const linked = new Set(activeChat?.agentTools || []);
+    return collaborationProfiles.filter(profile => profile.available !== false && !linked.has(profile.id));
+  });
+
+  async function updateAgentMembership(agentID, remove = false) {
+    if (!activeChat || !durableMode || memberBusy) return;
+    memberBusy = true;
+    memberError = "";
+    try {
+      const encodedConversation = encodeURIComponent(activeChat.id);
+      const encodedAgent = encodeURIComponent("agent-" + agentID);
+      const endpoint = remove
+        ? "/api/collaboration/conversations/" + encodedConversation + "/members/" + encodedAgent
+        : "/api/collaboration/conversations/" + encodedConversation + "/members";
+      const options = { method: remove ? "DELETE" : "POST", headers: JSON_HEADERS };
+      if (!remove) options.body = JSON.stringify({ agentId: agentID });
+      await requestJSON(endpoint, options, remove ? "Could not remove agent" : "Could not add agent");
+      activeChat = await fetchChat(activeChat.id);
+      await loadChats();
+    } catch (error) {
+      memberError = error.message || "Membership update failed";
+    } finally {
+      memberBusy = false;
+    }
+  }
+
   function insertMention(agent) {
     const next = messageInput.replace(/(?:^|\s)@[a-z0-9_-]*$/i, match => `${match.startsWith(" ") ? " " : ""}@${agent} `);
     messageInput = next;
@@ -968,13 +1000,44 @@
           <button class="chat-delete-btn" onclick={() => deleteChat(activeChat.id)} title="Delete chat">&#128465;</button>
         </div>
       </div>
-      {#if activeChat.agentTools?.length}
+      {#if durableMode || activeChat.agentTools?.length}
         <div class="chat-participants" aria-label="Linked agents">
           <span class="chat-participants-label">Agents</span>
-          {#each activeChat.agentTools as agent (agent)}
-            <span class="chat-participant">{agent}</span>
-          {/each}
+          {#if activeChat.agentTools?.length}
+            {#each activeChat.agentTools as agent (agent)}
+              <span class="chat-participant">{agent}{#if durableMode}<button class="chat-participant-remove" onclick={() => updateAgentMembership(agent, true)} disabled={memberBusy} aria-label={"Remove " + agent} title={"Remove " + agent}>×</button>{/if}</span>
+            {/each}
+          {:else}
+            <span class="chat-participants-empty">No agents linked</span>
+          {/if}
+          {#if durableMode}
+            <button class="chat-members-toggle" onclick={() => { memberPickerOpen = !memberPickerOpen; memberError = ""; }} aria-expanded={memberPickerOpen}>
+              {memberPickerOpen ? "Done" : "Manage"}
+            </button>
+          {/if}
         </div>
+        {#if durableMode && memberPickerOpen}
+          <div class="chat-members-panel">
+            <div>
+              <strong>Linked agents</strong>
+              <span>Add or remove who can be mentioned in this conversation.</span>
+            </div>
+            {#if memberCandidates.length}
+              <div class="chat-member-options">
+                {#each memberCandidates as profile (profile.id)}
+                  <button class="chat-member-option" onclick={() => updateAgentMembership(profile.id)} disabled={memberBusy}>
+                    <span class="chat-member-avatar">{profile.id.slice(0, 1).toUpperCase()}</span>
+                    <span><strong>{profile.id}</strong><small>{profile.provider}{profile.role ? " · " + profile.role : ""}</small></span>
+                    <b>+</b>
+                  </button>
+                {/each}
+              </div>
+            {:else}
+              <span class="chat-participants-empty">All available agents are already linked.</span>
+            {/if}
+            {#if memberError}<p class="chat-member-error" role="alert">{memberError}</p>{/if}
+          </div>
+        {/if}
       {/if}
 
   {#if hasActiveTurns(activeChat)}
@@ -1468,8 +1531,26 @@
   .chat-capability-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
   .chat-capability-grid label { display: flex; align-items: center; gap: .25rem; color: var(--text-muted); font-size: .68rem; }
 
-  .chat-participants { display: flex; align-items: center; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .chat-participants { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; padding: .35rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
   .chat-participants-label { color: var(--text-muted); font-size: .65rem; text-transform: uppercase; font-weight: 700; }
+  .chat-participant { display: inline-flex; align-items: center; gap: .2rem; padding: .16rem .35rem .16rem .42rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: .68rem; }
+  .chat-participant-remove { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; font: inherit; line-height: 1; padding: 0 .05rem; }
+  .chat-participant-remove:hover { color: var(--danger, #ef4444); }
+  .chat-participants-empty { color: var(--text-muted); font-size: .68rem; }
+  .chat-members-toggle { margin-left: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; font-size: .68rem; padding: .2rem .42rem; }
+  .chat-members-toggle:hover { border-color: var(--primary); color: var(--primary); }
+  .chat-members-panel { display: flex; flex-direction: column; gap: .45rem; padding: .55rem 1rem; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .chat-members-panel > div:first-child { display: flex; flex-direction: column; gap: .1rem; }
+  .chat-members-panel strong { font-size: .72rem; }
+  .chat-members-panel span { color: var(--text-muted); font-size: .65rem; }
+  .chat-member-options { display: flex; flex-wrap: wrap; gap: .3rem; }
+  .chat-member-option { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; padding: .3rem .45rem; text-align: left; }
+  .chat-member-option:hover { border-color: var(--primary); }
+  .chat-member-option > span:nth-child(2) { display: flex; flex-direction: column; gap: .08rem; }
+  .chat-member-option small { color: var(--text-muted); font-size: .6rem; }
+  .chat-member-option b { color: var(--primary); font-size: .9rem; margin-left: .15rem; }
+  .chat-member-avatar { display: inline-flex; align-items: center; justify-content: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--primary-glow, rgba(99,102,241,.12)); color: var(--primary) !important; font-size: .62rem !important; font-weight: 700; }
+  .chat-member-error { margin: 0; color: var(--danger, #ef4444); font-size: .68rem; }
   .chat-thread-button { border: 0; background: transparent; color: var(--primary); cursor: pointer; font: inherit; font-size: .65rem; padding: .1rem 0; }
   .chat-thread-button:hover { text-decoration: underline; }
   .chat-thread-panel { width: min(360px, 38%); min-width: 280px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
