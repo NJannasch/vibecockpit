@@ -378,7 +378,7 @@ func createCollaborationArtifacts(store *collaboration.Store, chatID string, rep
 			artifactKind = "terminal"
 		case kind == "agent_run" || kind == "run":
 			artifactKind = "report"
-		case kind == "finding" || kind == "board_task" || kind == "session":
+		case kind == "finding" || kind == "board_task" || kind == "session" || kind == "policy":
 			artifactKind = kind
 		}
 		sensitivity := "normal"

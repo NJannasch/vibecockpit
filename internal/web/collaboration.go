@@ -744,6 +744,17 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	approvalCapabilities, blockedCapabilities := conversation.Policy.ApprovalCapabilities(capabilities)
+	if len(capabilities) > 0 && len(contextRefs) < 32 {
+		parts := []string{"requested: " + strings.Join(capabilities, ", ")}
+		if len(approvalCapabilities) > 0 {
+			parts = append(parts, "approval: "+strings.Join(approvalCapabilities, ", "))
+		}
+		contextRefs = append(contextRefs, collaboration.ContextRef{
+			Kind: "policy", EntityID: "capabilities:" + messageID, Label: "Execution policy",
+			Snapshot: strings.Join(parts, " · "), Source: "policy", Resolved: true, Authorized: true,
+			Sensitive: containsCapability(capabilities, "sensitive-read"),
+		})
+	}
 	if len(blockedCapabilities) > 0 && len(agentTargets) > 0 {
 		if idempotencyReserved {
 			_ = s.collab.ReleaseIdempotency(idempotencyScope, idempotencyKey, messageID)
@@ -806,6 +817,15 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(map[string]any{"message": stored, "event": event, "turn": result.Turn, "turns": result.Turns})
+}
+
+func containsCapability(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *server) hasProviderSession(tool, sessionID string) bool {

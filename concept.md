@@ -9,7 +9,7 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
-Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer policy evidence
+Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer policy evidence beyond the durable execution-policy flag
 and causality correlation, platform delivery workers for external adapters, and
 Playwright/accessibility/load verification. Context references are now resolved
 against current local read models before agent execution, with stale references

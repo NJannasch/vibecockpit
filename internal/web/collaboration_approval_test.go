@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,11 +77,14 @@ func TestCollaborationApprovalResumesAgentTurn(t *testing.T) {
 		get := httptest.NewRecorder()
 		handler.ServeHTTP(get, localTestRequest(http.MethodGet, "/api/collaboration/conversations/"+id, nil))
 		var snapshot struct {
-			Messages  []struct{ ID, ThreadID, ReplyToID, ActorKind, Content, Status string } `json:"messages"`
-			Turns     []struct{ Status string }                                              `json:"turns"`
-			Approvals []struct{ State string }                                               `json:"approvals"`
+			Messages []struct {
+				ID, ThreadID, ReplyToID, ActorKind, Content, Status string
+				Context                                             []struct{ Kind, Snapshot string } `json:"context"`
+			} `json:"messages"`
+			Turns     []struct{ Status string } `json:"turns"`
+			Approvals []struct{ State string }  `json:"approvals"`
 		}
-		if json.Unmarshal(get.Body.Bytes(), &snapshot) == nil && len(snapshot.Messages) == 2 && len(snapshot.Turns) == 1 && snapshot.Turns[0].Status == "responded" && snapshot.Messages[1].ActorKind == "agent" && snapshot.Messages[1].Content == "approved reply" && snapshot.Messages[1].ThreadID == snapshot.Messages[0].ID && snapshot.Messages[1].ReplyToID == snapshot.Messages[0].ID && snapshot.Approvals[0].State == "approved" {
+		if json.Unmarshal(get.Body.Bytes(), &snapshot) == nil && len(snapshot.Messages) == 2 && len(snapshot.Messages[0].Context) == 1 && snapshot.Messages[0].Context[0].Kind == "policy" && strings.Contains(snapshot.Messages[0].Context[0].Snapshot, "write") && len(snapshot.Turns) == 1 && snapshot.Turns[0].Status == "responded" && snapshot.Messages[1].ActorKind == "agent" && snapshot.Messages[1].Content == "approved reply" && snapshot.Messages[1].ThreadID == snapshot.Messages[0].ID && snapshot.Messages[1].ReplyToID == snapshot.Messages[0].ID && snapshot.Approvals[0].State == "approved" {
 			return
 		}
 	}
