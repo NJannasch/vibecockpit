@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"fmt"
 	"mime"
 	"net/http"
@@ -51,4 +52,30 @@ func (s *server) handleGetCollaborationAttachment(w http.ResponseWriter, r *http
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(attachment.Name)))
 	http.ServeContent(w, r, filepath.Base(attachment.Name), info.ModTime(), file)
+}
+
+func (s *server) handleDecideCollaborationAttachment(w http.ResponseWriter, r *http.Request) {
+	if !s.collaborationReady(w) {
+		return
+	}
+	var req struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid attachment decision", http.StatusBadRequest)
+		return
+	}
+	attachment, event, err := s.collab.DecideAttachment(r.PathValue("id"), localActorID, req.Status)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "no rows") || strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		} else if strings.Contains(err.Error(), "access denied") {
+			status = http.StatusForbidden
+		}
+		jsonError(w, err.Error(), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"attachment": attachment, "event": event})
 }

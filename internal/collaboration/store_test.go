@@ -566,4 +566,18 @@ func TestMessageAttachmentsPersistAndAuthorize(t *testing.T) {
 	if attachment, err := s.GetAttachment(loaded.Attachments[0].ID, "local-user"); err != nil || attachment.StoragePath != path {
 		t.Fatalf("attachment=%+v err=%v", attachment, err)
 	}
+	cleared, event, err := s.DecideAttachment(loaded.Attachments[0].ID, "local-user", "ready")
+	if err != nil || event.Kind != "attachment.status_changed" || cleared.Status != "ready" {
+		t.Fatalf("clear attachment=%+v event=%+v err=%v", cleared, event, err)
+	}
+	if _, _, err := s.DecideAttachment(loaded.Attachments[0].ID, "not-a-member", "rejected"); err == nil {
+		t.Fatal("unauthorized attachment decision should fail")
+	}
+	rejected, _, err := s.DecideAttachment(loaded.Attachments[0].ID, "local-user", "rejected")
+	if err != nil || rejected.Status != "rejected" {
+		t.Fatalf("reject attachment=%+v err=%v", rejected, err)
+	}
+	if _, _, err := s.DecideAttachment(loaded.Attachments[0].ID, "local-user", "ready"); err == nil {
+		t.Fatal("rejected attachment should not be re-enabled")
+	}
 }

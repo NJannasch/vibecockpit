@@ -842,7 +842,7 @@ message so agent replies return to the originating topic. A poll claims pending
 or failed messages; the worker posts a receipt to
 `/api/collaboration/adapters/{adapter}/outbox/{messageId}/receipt`. Stale claims
 return to the queue after a short lease, while successful receipts are terminal.
-Typing, inline approval buttons, emoji reactions, inbound media metadata context, and chat/topic-specific routing are supported by the Telegram worker; platform-specific credentials and cross-adapter attachment semantics remain adapter work; local multipart uploads, Telegram file download/quarantine, and outbound delivery for cleared attachments are supported.
+Typing, inline approval buttons, emoji reactions, inbound media metadata context, and chat/topic-specific routing are supported by the Telegram worker; platform-specific credentials and cross-adapter attachment semantics remain adapter work; local multipart uploads, Telegram file download/quarantine, explicit Chat Clear/Reject decisions, and outbound delivery for cleared attachments are supported.
 
 External adapters are not required for the first local UI release, but the data
 model should preserve `external_source` and `external_message_id` from the start.
@@ -1648,6 +1648,7 @@ board or scheduler redundant.
 - [x] Add external ID mapping, retry, deduplication, delivery state, and
   echo-loop prevention for the transport-neutral bridge.
 - [x] Add Telegram adapter-specific inbound/outbound rate limits with retry-safe polling and outbox backpressure.
+- [x] Define the local attachment quarantine interface: durable Clear/Reject decisions, membership checks, status-change events, and Chat controls now gate reuse and adapter delivery.
 - [ ] Define the complete cross-adapter attachment interface.
 - [ ] Add export, backup, restore, retention, archive, and store-integrity tools.
 - [ ] Benchmark 10k, 100k, and 1M events before adding materialized views.

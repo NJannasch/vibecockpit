@@ -105,6 +105,52 @@ func (s *Store) loadAttachments(messageID string) ([]Attachment, error) {
 	return result, rows.Err()
 }
 
+// DecideAttachment makes the quarantine boundary explicit. Only a member of
+// the owning conversation may clear or reject a file; a ready file can still
+// be rejected, but rejected/deleted files cannot be silently re-enabled.
+func (s *Store) DecideAttachment(id, actorID, status string) (Attachment, Event, error) {
+	id = strings.TrimSpace(id)
+	status = strings.ToLower(strings.TrimSpace(status))
+	if id == "" {
+		return Attachment{}, Event{}, errors.New("attachment id is required")
+	}
+	if status != "ready" && status != "rejected" {
+		return Attachment{}, Event{}, errors.New("attachment status must be ready or rejected")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Attachment{}, Event{}, err
+	}
+	defer tx.Rollback()
+	var attachment Attachment
+	if err := tx.QueryRow(`SELECT id, conversation_id, thread_id, message_id, name, media_type, size_bytes, sha256, storage_path, status, sensitivity, external_source, external_file_id, created_at FROM attachments WHERE id = ?`, id).Scan(attachmentScanArgs(&attachment)...); err != nil {
+		return Attachment{}, Event{}, err
+	}
+	var allowed int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM memberships WHERE conversation_id = ? AND actor_id = ?`, attachment.ConversationID, actorID).Scan(&allowed); err != nil || allowed == 0 {
+		return Attachment{}, Event{}, errors.New("conversation access denied")
+	}
+	if attachment.Status == "deleted" || attachment.Status == "rejected" {
+		return attachment, Event{}, fmt.Errorf("attachment is already %s", attachment.Status)
+	}
+	if status == "ready" && attachment.Status != "quarantined" {
+		return attachment, Event{}, fmt.Errorf("attachment cannot be cleared from %s", attachment.Status)
+	}
+	attachment.Status = status
+	if _, err := tx.Exec(`UPDATE attachments SET status = ? WHERE id = ? AND status IN ('quarantined', 'ready')`, status, id); err != nil {
+		return Attachment{}, Event{}, err
+	}
+	event, err := appendEventTx(tx, "attachment.status_changed", attachment.ConversationID, attachment.ThreadID, actorID, attachment)
+	if err != nil {
+		return Attachment{}, Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Attachment{}, Event{}, err
+	}
+	s.emitEvent(event)
+	return attachment, event, nil
+}
+
 func (s *Store) GetAttachment(id, actorID string) (Attachment, error) {
 	var attachment Attachment
 	if err := s.db.QueryRow(`SELECT id, conversation_id, thread_id, message_id, name, media_type, size_bytes, sha256, storage_path, status, sensitivity, external_source, external_file_id, created_at FROM attachments WHERE id = ?`, strings.TrimSpace(id)).Scan(attachmentScanArgs(&attachment)...); err != nil {

@@ -50,6 +50,7 @@
   let taskError = $state("");
   let taskForm = $state({ board: "", title: "", priority: "medium", description: "", tool: "", model: "" });
   let approvalBusy = $state({});
+  let attachmentBusy = $state({});
   let editingMessage = $state(null);
   let mentionQuery = $state(null);
   let memberPickerOpen = $state(false);
@@ -703,7 +704,25 @@
   function attachmentStatusLabel(attachment) {
     if (attachment?.status === "quarantined") return "quarantined · inspect before reuse";
     if (attachment?.status === "rejected") return "blocked";
+    if (attachment?.status === "ready") return "cleared for reuse";
     return attachment?.status || "available";
+  }
+
+  async function decideAttachment(attachment, status) {
+    if (!durableMode || !attachment?.id || attachmentBusy[attachment.id]) return;
+    attachmentBusy = { ...attachmentBusy, [attachment.id]: true };
+    try {
+      await requestJSON(`/api/collaboration/attachments/${encodeURIComponent(attachment.id)}`, {
+        method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ status }),
+      }, "Attachment decision failed");
+      if (activeChat?.id) activeChat = await fetchChat(activeChat.id);
+    } catch (error) {
+      policyError = error?.message || "Attachment decision failed";
+    } finally {
+      const next = { ...attachmentBusy };
+      delete next[attachment.id];
+      attachmentBusy = next;
+    }
   }
 
   function chooseFiles(event) {
@@ -1512,11 +1531,19 @@
 {#if msg.attachments?.length}
               <div class="chat-attachments" aria-label="Message attachments">
                 {#each msg.attachments as attachment (attachment.id)}
-                  <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
-                    <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
-                    <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
-                    <span aria-hidden="true">↓</span>
-                  </a>
+                  <div class="chat-attachment-row">
+                    <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                      <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
+                      <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
+                      <span aria-hidden="true">↓</span>
+                    </a>
+                    {#if durableMode && attachment.status === "quarantined"}
+                      <span class="chat-attachment-actions">
+                        <button onclick={(event) => { event.preventDefault(); event.stopPropagation(); decideAttachment(attachment, "ready"); }} disabled={attachmentBusy[attachment.id]} title="Clear this file for agent and adapter use">Clear</button>
+                        <button onclick={(event) => { event.preventDefault(); event.stopPropagation(); decideAttachment(attachment, "rejected"); }} disabled={attachmentBusy[attachment.id]} title="Reject and block this file">Reject</button>
+                      </span>
+                    {/if}
+                  </div>
                 {/each}
               </div>
             {/if}
@@ -1616,11 +1643,19 @@
 {#if root.attachments?.length}
               <div class="chat-attachments" aria-label="Root attachments">
                 {#each root.attachments as attachment (attachment.id)}
-                  <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
-                    <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
-                    <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
-                    <span aria-hidden="true">↓</span>
-                  </a>
+                  <div class="chat-attachment-row">
+                    <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                      <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
+                      <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
+                      <span aria-hidden="true">↓</span>
+                    </a>
+                    {#if durableMode && attachment.status === "quarantined"}
+                      <span class="chat-attachment-actions">
+                        <button onclick={(event) => { event.preventDefault(); event.stopPropagation(); decideAttachment(attachment, "ready"); }} disabled={attachmentBusy[attachment.id]} title="Clear this file for agent and adapter use">Clear</button>
+                        <button onclick={(event) => { event.preventDefault(); event.stopPropagation(); decideAttachment(attachment, "rejected"); }} disabled={attachmentBusy[attachment.id]} title="Reject and block this file">Reject</button>
+                      </span>
+                    {/if}
+                  </div>
                 {/each}
               </div>
             {/if}
@@ -1725,11 +1760,19 @@
 {#if reply.attachments?.length}
               <div class="chat-attachments" aria-label="Reply attachments">
                 {#each reply.attachments as attachment (attachment.id)}
-                  <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
-                    <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
-                    <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
-                    <span aria-hidden="true">↓</span>
-                  </a>
+                  <div class="chat-attachment-row">
+                    <a class="chat-attachment" href={attachmentHref(attachment)} download={attachment.name} target="_blank" rel="noreferrer">
+                      <span class="chat-attachment-icon" aria-hidden="true">{attachment.mediaType?.startsWith("image/") ? "▧" : "□"}</span>
+                      <span class="chat-attachment-main"><strong>{attachment.name}</strong><small>{formatSize(attachment.sizeBytes || 0)} · {attachmentStatusLabel(attachment)}{#if attachment.sensitivity === "sensitive"} · sensitive{/if}</small></span>
+                      <span aria-hidden="true">↓</span>
+                    </a>
+                    {#if durableMode && attachment.status === "quarantined"}
+                      <span class="chat-attachment-actions">
+                        <button onclick={(event) => { event.preventDefault(); event.stopPropagation(); decideAttachment(attachment, "ready"); }} disabled={attachmentBusy[attachment.id]} title="Clear this file for agent and adapter use">Clear</button>
+                        <button onclick={(event) => { event.preventDefault(); event.stopPropagation(); decideAttachment(attachment, "rejected"); }} disabled={attachmentBusy[attachment.id]} title="Reject and block this file">Reject</button>
+                      </span>
+                    {/if}
+                  </div>
                 {/each}
               </div>
             {/if}
@@ -2072,12 +2115,19 @@
   .chat-received-context-item strong { color: var(--text); font-size: .67rem; }
 
 .chat-attachments { display: flex; flex-direction: column; gap: .25rem; margin-top: .45rem; max-width: 32rem; }
-  .chat-attachment { display: flex; align-items: center; gap: .45rem; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); padding: .38rem .45rem; text-decoration: none; }
+  .chat-attachment-row { display: flex; align-items: stretch; gap: .3rem; min-width: 0; }
+  .chat-attachment { display: flex; align-items: center; gap: .45rem; min-width: 0; flex: 1; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); padding: .38rem .45rem; text-decoration: none; }
   .chat-attachment:hover { border-color: var(--primary); background: var(--surface); }
   .chat-attachment-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; border: 1px solid var(--border); color: var(--primary); font-size: .85rem; }
   .chat-attachment-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: .08rem; }
   .chat-attachment-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .68rem; }
   .chat-attachment-main small { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; font-size: .61rem; }
+  .chat-attachment-actions { display: flex; flex-direction: column; gap: .2rem; justify-content: center; }
+  .chat-attachment-actions button { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); padding: .15rem .3rem; font: inherit; font-size: .6rem; cursor: pointer; white-space: nowrap; }
+  .chat-attachment-actions button:first-child { color: var(--success, #22c55e); }
+  .chat-attachment-actions button:last-child { color: var(--danger, #ef4444); }
+  .chat-attachment-actions button:hover:not(:disabled) { border-color: currentColor; }
+  .chat-attachment-actions button:disabled { opacity: .55; cursor: wait; }
   .chat-artifacts { display: flex; flex-direction: column; gap: .25rem; margin-top: .45rem; max-width: 32rem; }
   .chat-causality-chain { display: flex; align-items: center; flex-wrap: wrap; gap: .2rem; margin-top: .2rem; color: var(--text-muted); font-size: .61rem; line-height: 1.3; }
   .chat-causality-node { padding: .12rem .24rem; border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--primary) 5%, var(--surface)); }

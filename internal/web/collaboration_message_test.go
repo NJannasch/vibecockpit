@@ -776,4 +776,15 @@ func TestCollaborationMultipartAttachmentMessage(t *testing.T) {
 	if attachment.Name != "secrets.txt" || attachment.Status != "quarantined" || attachment.Sensitivity != "sensitive" || len(messages[0].Context) != 1 || messages[0].Context[0].Kind != "attachment" {
 		t.Fatalf("message=%+v attachment=%+v", messages[0], attachment)
 	}
+	decision := httptest.NewRecorder()
+	decisionReq := localTestRequest(http.MethodPatch, "/api/collaboration/attachments/"+attachment.ID, strings.NewReader(`{"status":"ready"}`))
+	mux.ServeHTTP(decision, decisionReq)
+	if decision.Code != http.StatusOK || !strings.Contains(decision.Body.String(), `"status":"ready"`) {
+		t.Fatalf("decision status=%d body=%s", decision.Code, decision.Body.String())
+	}
+	download := httptest.NewRecorder()
+	mux.ServeHTTP(download, localTestRequest(http.MethodGet, "/api/collaboration/attachments/"+attachment.ID, nil))
+	if download.Code != http.StatusOK || download.Body.String() != "api_key=should-be-quarantined" {
+		t.Fatalf("download status=%d body=%q", download.Code, download.Body.String())
+	}
 }
