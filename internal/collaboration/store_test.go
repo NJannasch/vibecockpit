@@ -266,6 +266,28 @@ func TestStoreApprovalLifecycle(t *testing.T) {
 	if err != nil || len(active) != 0 {
 		t.Fatalf("revoked active=%+v err=%v", active, err)
 	}
+	// Conversation grants are bound to the exact execution profile that was approved.
+	m3, _, err := s.AddMessage(Message{ConversationID: c.ID, ActorID: "local-user", ActorKind: "human", Content: "run the scoped action", Status: "waiting_approval"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyA := ApprovalActionKey("claude", "sonnet", []string{"vibecockpit"}, []string{"claude"}, "session-a", []ContextRef{{Kind: "session", EntityID: "s-1"}})
+	keyB := ApprovalActionKey("codex", "o3", []string{"vibecockpit"}, []string{"codex"}, "session-b", []ContextRef{{Kind: "session", EntityID: "s-2"}})
+	scoped, _, err := s.CreateApproval(Approval{ConversationID: c.ID, MessageID: m3.ID, RequestedBy: "local-user", Capabilities: []string{"network"}, ActionKey: keyA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.DecideApproval(scoped.ID, "local-user", ApprovalApproved, ApprovalScopeConversation); err != nil {
+		t.Fatal(err)
+	}
+	active, err = s.ActiveApprovalCapabilities(c.ID, "local-user", []string{"network"}, keyA)
+	if err != nil || len(active) != 1 || active[0] != "network" {
+		t.Fatalf("exact action should match: active=%+v err=%v", active, err)
+	}
+	active, err = s.ActiveApprovalCapabilities(c.ID, "local-user", []string{"network"}, keyB)
+	if err != nil || len(active) != 0 {
+		t.Fatalf("different action must not match: active=%+v err=%v", active, err)
+	}
 }
 
 func TestStoreContextManifestRedactsAndPersists(t *testing.T) {

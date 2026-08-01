@@ -120,6 +120,18 @@
     return scope === "conversation" ? "conversation access · 24h" : "this request only";
   }
 
+  function approvalActionLabel(approval) {
+    const parts = [];
+    if (approval?.tool) parts.push(approval.tool);
+    if (approval?.model) parts.push(approval.model);
+    if (approval?.tools?.length) parts.push(approval.tools.join(" + "));
+    return parts.length ? `execution: ${parts.join(" · ")}` : "execution profile not specified";
+  }
+
+  function grantActionLabel(grant) {
+    return grant?.actionKey ? "exact execution profile" : "legacy capability scope";
+  }
+
   function visibilityIcon(chat) {
     if (chat?.kind === "dm") return "@";
     if (chat?.visibility === "open") return chat.kind === "group" ? "◉" : "#";
@@ -1369,7 +1381,7 @@
             <div><span class="chat-policy-label">Always watch</span><span class="chat-policy-help">Choose which linked agents may respond automatically.</span>{#each (activeChat.agentTools || []) as agent (agent)}<label><input type="checkbox" checked={policyList("watchers").includes(agent)} onchange={() => toggleConversationWatcher(agent)} disabled={policyBusy} /> {agent}</label>{/each}{#if !(activeChat.agentTools || []).length}<span class="chat-policy-empty">Link an agent to enable watching.</span>{/if}<span class="chat-policy-label chat-policy-events-label">Trigger on</span><span class="chat-policy-help">Empty selection means every event.</span><div class="chat-policy-events">{#each watcherEventNames as event (event)}<label><input type="checkbox" checked={watcherEventEnabled(event)} onchange={() => toggleWatcherEvent(event)} disabled={policyBusy || !(activeChat.agentTools || []).length} /> {watcherEventLabels[event]}</label>{/each}</div></div>
           </div>
           {#if activeChat.approvalGrants?.length}
-            <div class="chat-policy-grants"><span class="chat-policy-label">Temporary approvals</span>{#each activeChat.approvalGrants as grant (grant.id)}<div class="chat-policy-grant"><span>{grant.capabilities?.join(" / ")}</span><span class="chat-policy-grant-actions"><time>until {new Date(grant.expiresAt).toLocaleString()}</time><button onclick={() => revokeApprovalGrant(grant)} disabled={policyBusy} title="Revoke temporary approval">Revoke</button></span></div>{/each}</div>
+            <div class="chat-policy-grants"><span class="chat-policy-label">Temporary approvals</span>{#each activeChat.approvalGrants as grant (grant.id)}<div class="chat-policy-grant"><span><strong>{grant.capabilities?.join(" / ")}</strong><small class="chat-policy-grant-scope">{grantActionLabel(grant)}</small></span><span class="chat-policy-grant-actions"><time>until {new Date(grant.expiresAt).toLocaleString()}</time><button onclick={() => revokeApprovalGrant(grant)} disabled={policyBusy} title="Revoke temporary approval">Revoke</button></span></div>{/each}</div>
           {/if}
           {#if policyError}<p class="chat-policy-error" role="alert">{policyError}</p>{/if}
         </div>
@@ -1436,6 +1448,7 @@
               <div class="chat-approval-main">
                 <strong>{approvalLabel(approval)}</strong>
                 <span>{approval.capabilities?.join(" / ")}</span>
+                <small class="chat-approval-scope">{approvalActionLabel(approval)}</small>
                 <small class="chat-approval-scope">{approvalScopeLabel(approval.scope)}</small>
                 {#if approval.reason}<small>{approval.reason}</small>{/if}
                 {#if approval.resumeError}<small class="chat-approval-error">{approval.resumeError}</small>{/if}
@@ -1719,7 +1732,7 @@
             {/if}
             {#each (activeChat.approvals || []).filter(approval => approval.threadId === activeThreadID) as approval (approval.id)}
               <div class="chat-thread-approval" class:chat-approval-pending={approval.state === "pending"}>
-                <div><strong>{approvalLabel(approval)}</strong><small>{approval.capabilities?.join(" / ")}</small><small class="chat-approval-scope">{approvalScopeLabel(approval.scope)}</small>{#if approval.reason}<small>{approval.reason}</small>{/if}{#if approval.resumeError}<small class="chat-approval-error">{approval.resumeError}</small>{/if}</div>
+                <div><strong>{approvalLabel(approval)}</strong><small>{approval.capabilities?.join(" / ")}</small><small class="chat-approval-scope">{approvalActionLabel(approval)}</small><small class="chat-approval-scope">{approvalScopeLabel(approval.scope)}</small>{#if approval.reason}<small>{approval.reason}</small>{/if}{#if approval.resumeError}<small class="chat-approval-error">{approval.resumeError}</small>{/if}</div>
                 {#if approval.state === "pending"}
                   <span class="chat-approval-actions">
                     <button class="chat-approval-approve" onclick={() => decideApproval(approval, "approved", "once")} disabled={approvalBusy[approval.id]} title="Resume this request only">Approve once</button>
@@ -2186,6 +2199,8 @@
   .chat-policy-grants { margin-top: .55rem; padding-top: .45rem; border-top: 1px solid var(--border); }
   .chat-policy-grant { display: flex; justify-content: space-between; gap: .5rem; color: var(--text); font-size: .68rem; padding: .2rem 0; }
   .chat-policy-grant time { color: var(--text-muted); }
+  .chat-policy-grant > span:first-child { display: inline-flex; flex-direction: column; gap: .08rem; min-width: 0; }
+  .chat-policy-grant-scope { color: var(--text-muted); font-size: .61rem; }
   .chat-policy-grant-actions { display: inline-flex; align-items: center; gap: .35rem; }
   .chat-policy-grant-actions button { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--danger, #ef4444); padding: .12rem .28rem; font: inherit; font-size: .61rem; cursor: pointer; }
   .chat-policy-grant-actions button:disabled { opacity: .5; cursor: wait; }

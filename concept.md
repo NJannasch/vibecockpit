@@ -9,11 +9,13 @@ channels and threads; agent profiles and threaded replies; Slack-like desktop
 and mobile chat; open/private channel visibility, discoverable channels, and explicit join flow; context search, typed attachments, durable backlinks, durable artifact cards, streamed/redacted agent progress, deep links, approvals,
 recovery, retries, live updates, and Chat handoffs across cockpit surfaces. Agent replies can now carry persistent links to resolved sessions, terminals, findings, tasks, and runs inside the thread, including matching temporal Behavior findings for correlated sessions. Durable turns also retain observed provider token snapshots alongside the estimated cost.
 
-Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, and
+Remaining work is provider-native mid-tool approval continuation and usage-based billing, richer causality graph replay/aggregation, exact provider-action policy grants, and
 Playwright/accessibility/load verification. The adapter-neutral attachment contract now accepts remote metadata, keeps remote files non-downloadable in the local UI, and exposes only server-derived local routes for cleared local files. Watcher-triggered replies now stay in the originating Slack-style thread even when the trigger is a root scheduler, external-adapter, or reaction message. The first Telegram adapter worker now polls,
 threads inbound replies, sends claimed agent responses, and exposes delivery health in Chat. Context references are now resolved
 against current local read models before agent execution, with stale references
 retained as visible unauthorized items in the manifest.
+
+Conversation-scoped approval grants are now bound to a hashed execution-action key covering the provider/model, MCP servers, target agents, session, and selected context identities. A 24-hour grant therefore cannot silently authorize a different execution profile; the Chat policy panel labels this scope explicitly.
 
 Approval handoffs are durable and retry-safe: decisions persist a resume claim,
 completed turn, or retryable failure, and server restarts recover claims that

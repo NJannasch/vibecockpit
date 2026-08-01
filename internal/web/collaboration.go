@@ -759,6 +759,11 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		}
 		contextRefs = append(contextRefs, collaboration.ContextRef{Kind: "attachment", EntityID: attachment.ID, Label: label, Route: "/api/collaboration/attachments/" + url.PathEscape(attachment.ID), Snapshot: fmt.Sprintf("%s · %d bytes · quarantined", attachment.MediaType, attachment.SizeBytes), Source: "upload", Sensitive: attachment.Sensitivity == "sensitive", Resolved: true, Authorized: true})
 	}
+	actionTool := strings.TrimSpace(req.Tool)
+	if actionTool == "" && len(agentTargets) > 0 {
+		actionTool = agentTargets[0]
+	}
+	actionKey := collaboration.ApprovalActionKey(actionTool, req.Model, req.MCPServers, agentTargets, req.SessionID, contextRefs)
 	requestedCapabilities := append([]string(nil), req.Capabilities...)
 	if len(agentTargets) > 0 && collaboration.ContextRequiresSensitiveApproval(contextRefs) {
 		requestedCapabilities = append(requestedCapabilities, "sensitive-read")
@@ -772,7 +777,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		return
 	}
 	approvalCapabilities, blockedCapabilities := conversation.Policy.ApprovalCapabilities(capabilities)
-	grantedCapabilities, grantErr := s.collab.ActiveApprovalCapabilities(id, localActorID, capabilities)
+	grantedCapabilities, grantErr := s.collab.ActiveApprovalCapabilities(id, localActorID, capabilities, actionKey)
 	if grantErr != nil {
 		jsonError(w, grantErr.Error(), http.StatusInternalServerError)
 		if idempotencyReserved {
@@ -841,7 +846,7 @@ func (s *server) handleAddCollaborationMessage(w http.ResponseWriter, r *http.Re
 		approval, approvalEvent, err := s.collab.CreateApproval(collaboration.Approval{
 			ConversationID: id, ThreadID: turnThreadID, MessageID: stored.ID, RequestedBy: localActorID,
 			Capabilities: approvalCapabilities, Reason: strings.TrimSpace(req.Reason), Tool: req.Tool, Model: req.Model,
-			MCPServers: req.MCPServers, Tools: agentTargets,
+			MCPServers: req.MCPServers, Tools: agentTargets, ActionKey: actionKey,
 		})
 		if err != nil {
 			jsonError(w, err.Error(), http.StatusConflict)
