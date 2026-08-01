@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { fetchInventory, fetchInventoryFile } from "../lib/api.js";
   import { providerColors, shortModel, relativeTime } from "../lib/utils.js";
+  let { onchat } = $props();
 
   let inventory = $state(null);
   let loading = $state(true);

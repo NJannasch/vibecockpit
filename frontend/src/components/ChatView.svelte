@@ -33,6 +33,7 @@
   let replyTo = $state(null);
   let activeThreadID = $state("");
   let contextSearching = $state(false);
+  let approvalReason = $state("");
   let requestedCapabilities = $state([]);
   let approvalBusy = $state({});
   let editingMessage = $state(null);
@@ -326,6 +327,7 @@
     replyTo = null;
     mobileSidebarOpen = false;
     activeThreadID = "";
+    approvalReason = "";
     requestedCapabilities = [];
     try {
       durableMode = isDurableChat(id);
@@ -672,6 +674,7 @@
       if (msgTool) body.tool = msgTool;
       if (msgModel) body.model = msgModel;
       if (durableMode && requestedCapabilities.length) body.capabilities = [...requestedCapabilities];
+      if (durableMode && approvalReason.trim()) body.reason = approvalReason.trim();
       if (threadTargetIDForPayload) {
         body.threadId = threadTargetIDForPayload;
         body.replyToId = replyTo?.id || openThreadRoot?.id || "";
@@ -691,6 +694,7 @@
       if (result.turn) watchTurns(activeChat.id);
       attachedContext = [];
       replyTo = null;
+      approvalReason = "";
       requestedCapabilities = [];
     } catch (e) {
       activeChat.messages = [...activeChat.messages, { role: "assistant", content: "Error: " + e.message, timestamp: new Date().toISOString(), status: "failed" }];
@@ -1175,6 +1179,7 @@
               {#if requestedCapabilities.length}<b>{requestedCapabilities.length} selected</b>{/if}
             </summary>
             <p>Selected capabilities pause the request for your approval before an agent starts.</p>
+            <input class="chat-approval-reason" bind:value={approvalReason} placeholder="Why should this agent perform the selected actions?" aria-label="Approval reason" />
             <div class="chat-capability-grid">
               <label><input type="checkbox" checked={requestedCapabilities.includes("write")} onchange={() => toggleCapability("write")} /> Write files</label>
               <label><input type="checkbox" checked={requestedCapabilities.includes("network")} onchange={() => toggleCapability("network")} /> Network / API</label>
@@ -1356,6 +1361,7 @@
   .chat-received-context-list { display: flex; flex-direction: column; gap: .25rem; margin-top: .3rem; }
   .chat-received-context-item { display: flex; align-items: baseline; gap: .3rem; flex-wrap: wrap; color: var(--text-muted); }
   .chat-received-context-item strong { color: var(--text); font-size: .67rem; }
+  .chat-approval-reason { width: 100%; box-sizing: border-box; margin-bottom: .45rem; padding: .35rem .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; font-size: .7rem; }
   .chat-received-context-item small { width: 100%; color: var(--text-muted); white-space: pre-wrap; word-break: break-word; }
   .chat-received-context-item em { color: var(--warning, #f59e0b); font-style: normal; font-size: .58rem; }
   .chat-approval-options { margin-bottom: .45rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); padding: .35rem .45rem; font-size: .7rem; }

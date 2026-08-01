@@ -14,6 +14,7 @@
     saveRole, deleteRole, saveMCPServer, deleteMCPServer,
   } from "../lib/api.js";
   import { relativeTime } from "../lib/utils.js";
+  let { onchat } = $props();
 
   let status = $state(null);
   let repos = $state([]);
