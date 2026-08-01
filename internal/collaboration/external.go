@@ -62,8 +62,8 @@ func (s *Store) SyncExternalOutbox(adapter, conversationID, externalConversation
 	}
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO external_deliveries(adapter, conversation_id, external_conversation_id, message_id, status, attempts, last_error, claimed_at, delivered_at, created_at, updated_at)
 		SELECT ?, m.conversation_id, ?, m.id, 'pending', 0, '', '', '', m.created_at, m.created_at
-		FROM messages m
-		WHERE m.conversation_id = ? AND m.actor_kind IN ('agent', 'system') AND m.external_source <> ?`, adapter, externalConversationID, conversationID, adapter)
+		FROM messages m JOIN external_mappings em ON em.adapter = ? AND em.external_conversation_id = ? AND em.conversation_id = m.conversation_id
+		WHERE m.conversation_id = ? AND m.created_at >= em.created_at AND m.actor_kind IN ('agent', 'system') AND m.external_source <> ?`, adapter, externalConversationID, adapter, externalConversationID, conversationID, adapter)
 	return err
 }
 

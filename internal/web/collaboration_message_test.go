@@ -339,6 +339,12 @@ func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: "agent-claude", Kind: "agent", Name: "Claude", Provider: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "Historical context should stay local."}); err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 	payload := `{"conversationId":"` + conversation.ID + `","externalConversationId":"telegram-chat-42","externalMessageId":"telegram-msg-7","sender":"nils","content":"Please inspect the deployment"}`
@@ -353,11 +359,8 @@ func TestExternalAdapterMessageIsDurableAndIdempotent(t *testing.T) {
 		t.Fatalf("duplicate adapter message status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
-	if err != nil || len(messages) != 1 || messages[0].ExternalSource != "telegram" || messages[0].ActorID != "external-telegram" {
+	if err != nil || len(messages) != 2 || messages[1].ExternalSource != "telegram" || messages[1].ActorID != "external-telegram" {
 		t.Fatalf("unexpected external messages=%+v err=%v", messages, err)
-	}
-	if err := s.collab.EnsureActor(collaboration.Actor{ID: "agent-claude", Kind: "agent", Name: "Claude", Provider: "claude"}); err != nil {
-		t.Fatal(err)
 	}
 	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: conversation.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "I will inspect the deployment."}); err != nil {
 		t.Fatal(err)
