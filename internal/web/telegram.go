@@ -27,6 +27,8 @@ import (
 
 const telegramAdapterName = "telegram"
 
+var errTelegramRateLimited = errors.New("telegram adapter rate limit exceeded")
+
 type telegramAPI struct {
 	token  string
 	base   string
@@ -412,13 +414,15 @@ type telegramWorker struct {
 	cfg    config.TelegramConfig
 	api    *telegramAPI
 
-	cancel  context.CancelFunc
-	done    chan struct{}
-	mu      sync.RWMutex
-	status  telegramAdapterStatus
-	offset  int64
-	botID   int64
-	botName string
+	cancel                    context.CancelFunc
+	done                      chan struct{}
+	mu                        sync.RWMutex
+	status                    telegramAdapterStatus
+	rateMu                    sync.Mutex
+	inboundRate, outboundRate []time.Time
+	offset                    int64
+	botID                     int64
+	botName                   string
 }
 
 func newTelegramWorker(s *server) *telegramWorker {
@@ -465,6 +469,33 @@ func (w *telegramWorker) stop() {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func (w *telegramWorker) consumeRate(direction string) bool {
+	limit := w.cfg.RateLimitPerMinute
+	if limit <= 0 {
+		limit = 60
+	}
+	nowValue := time.Now()
+	cutoff := nowValue.Add(-time.Minute)
+	w.rateMu.Lock()
+	defer w.rateMu.Unlock()
+	window := &w.inboundRate
+	if direction == "outbound" {
+		window = &w.outboundRate
+	}
+	kept := (*window)[:0]
+	for _, timestamp := range *window {
+		if timestamp.After(cutoff) {
+			kept = append(kept, timestamp)
+		}
+	}
+	*window = kept
+	if len(*window) >= limit {
+		return false
+	}
+	*window = append(*window, nowValue)
+	return true
 }
 
 func (w *telegramWorker) setState(state, errText string) {
@@ -524,11 +555,15 @@ func (w *telegramWorker) pollOnce(ctx context.Context) error {
 		return err
 	}
 	for _, update := range updates {
+		if err := w.handleUpdate(ctx, update); err != nil {
+			if errors.Is(err, errTelegramRateLimited) {
+				w.setState("rate_limited", err.Error())
+				return err
+			}
+			w.setState("error", err.Error())
+		}
 		if update.ID >= w.offset {
 			w.offset = update.ID + 1
-		}
-		if err := w.handleUpdate(ctx, update); err != nil {
-			w.setState("error", err.Error())
 		}
 	}
 	return w.deliverOutbox(ctx)
@@ -804,6 +839,9 @@ func (w *telegramWorker) handleCallback(ctx context.Context, callback *telegramC
 }
 
 func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate) error {
+	if !w.consumeRate("inbound") {
+		return errTelegramRateLimited
+	}
 	if update.CallbackQuery != nil {
 		return w.handleCallback(ctx, update.CallbackQuery)
 	}
@@ -924,9 +962,18 @@ func (w *telegramWorker) deliverOutbox(ctx context.Context) error {
 				}
 			}
 			targetChatID, targetTopicID := telegramExternalTarget(item.ExternalConversationID)
-			deliveryErr := w.api.sendMessageMarkupToTopic(ctx, targetChatID, targetTopicID, sanitize.Text(item.Message.Content), markup)
+			deliveryErr := error(nil)
+			if !w.consumeRate("outbound") {
+				deliveryErr = errTelegramRateLimited
+			} else {
+				deliveryErr = w.api.sendMessageMarkupToTopic(ctx, targetChatID, targetTopicID, sanitize.Text(item.Message.Content), markup)
+			}
 			if deliveryErr == nil {
 				for _, attachment := range item.Message.Attachments {
+					if !w.consumeRate("outbound") {
+						deliveryErr = errTelegramRateLimited
+						break
+					}
 					if err := w.api.sendAttachment(ctx, targetChatID, targetTopicID, attachment); err != nil {
 						deliveryErr = err
 						break

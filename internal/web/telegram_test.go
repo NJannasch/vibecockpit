@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -361,5 +362,29 @@ func TestTelegramAttachmentsQuarantineAndOutboxDelivery(t *testing.T) {
 	}
 	if sentDocuments != 1 {
 		t.Fatalf("sent documents=%d", sentDocuments)
+	}
+}
+
+func TestTelegramRateLimitPreservesInboundRetry(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	conversation, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Rate limited"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.TelegramConfig{Enabled: true, BotToken: "test", ConversationID: conversation.ID, AllowedUsers: []string{"42"}, RateLimitPerMinute: 1}
+	worker := &telegramWorker{server: s, cfg: cfg, api: newTelegramAPI(cfg), done: make(chan struct{}), status: telegramAdapterStatus{Adapter: telegramAdapterName, Enabled: true}}
+	first := telegramUpdate{ID: 1, Message: &telegramMessage{ID: 1, From: &telegramUser{ID: 42}, Chat: telegramChat{ID: -600, Type: "private"}, Text: "first"}}
+	if err := worker.handleUpdate(s.ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := telegramUpdate{ID: 2, Message: &telegramMessage{ID: 2, From: &telegramUser{ID: 42}, Chat: telegramChat{ID: -600, Type: "private"}, Text: "second"}}
+	if err := worker.handleUpdate(s.ctx, second); !errors.Is(err, errTelegramRateLimited) {
+		t.Fatalf("second update error=%v", err)
+	}
+	messages, err := s.collab.ListMessages(conversation.ID, localActorID, 20)
+	if err != nil || len(messages) != 1 || messages[0].Content != "first" {
+		t.Fatalf("messages=%+v err=%v", messages, err)
 	}
 }
