@@ -1478,7 +1478,7 @@
               </div>
             {/if}
             {#if msgTurn && ["failed", "cancelled", "interrupted"].includes(msgTurn.status)}
-              <button class="chat-retry" onclick={() => prepareRetry(msgTurn)} title="Review and retry this request">Retry</button>
+              <button class="chat-retry" onclick={() => prepareRetry(msgTurn)} title={msgTurn.sessionId ? "Continue the correlated provider session" : "Review and retry this request"}>{msgTurn.sessionId ? "Continue session" : "Retry"}</button>
             {/if}
             {#if durableMode}
               <button class="chat-thread-button" onclick={() => openThread(msg)} aria-label="Open message thread">{threadReplyCount(msg) ? `${threadReplyCount(msg)} repl${threadReplyCount(msg) === 1 ? 'y' : 'ies'}` : "Reply in thread"}</button>
@@ -1575,7 +1575,7 @@
                       <span class="chat-thread-turn-main"><strong>{turn.tool}{turn.model ? ` / ${turn.model}` : ""}</strong>{#if turn.totalTokens > 0}<small class="chat-thread-turn-usage">{turn.totalTokens.toLocaleString()} observed session tokens</small>{/if}{#if turn.costUsd > 0}<small class="chat-thread-turn-cost">~${turn.costUsd.toFixed(2)} session estimate</small>{/if}{#if turn.progress}<small class="chat-thread-turn-progress">{turn.progress}</small>{/if}{#if turn.error}<small class="chat-thread-turn-error">{turn.error}</small>{/if}</span>
                       <span class="chat-thread-turn-duration">{turnDuration(turn)}</span>
                       {#if ["failed", "cancelled", "interrupted"].includes(turn.status)}
-                        <button class="chat-thread-turn-action" onclick={() => prepareRetry(turn)}>Retry</button>
+                        <button class="chat-thread-turn-action" onclick={() => prepareRetry(turn)}>{turn.sessionId ? "Continue" : "Retry"}</button>
                       {/if}
                       {#if turn.sessionId}<button class="chat-thread-turn-action" onclick={() => openTurnSession(turn)} title="Open correlated provider session">Session</button><button class="chat-thread-turn-action" onclick={() => openTurnTerminal(turn)} title="Resume this session in a web terminal">Terminal</button>{/if}
                       <button class="chat-thread-turn-action" onclick={openAgentMonitor} title="Open Agent Monitor">Monitor</button>
@@ -1646,7 +1646,7 @@
                     </div>
                   {/if}
                   {#if replyTurn && ["failed", "cancelled", "interrupted"].includes(replyTurn.status)}
-                    <button class="chat-retry" onclick={() => prepareRetry(replyTurn)} title="Review and retry this request">Retry</button>
+                    <button class="chat-retry" onclick={() => prepareRetry(replyTurn)} title={replyTurn.sessionId ? "Continue the correlated provider session" : "Review and retry this request"}>{replyTurn.sessionId ? "Continue session" : "Retry"}</button>
                   {/if}
                   <button class="chat-thread-reply" onclick={() => setReplyTo(reply)}>Reply</button>
                 </article>
