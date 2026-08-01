@@ -212,3 +212,76 @@ func TestTelegramMediaContextAndReactionsRemainDurable(t *testing.T) {
 		t.Fatalf("removed reaction message=%+v err=%v", messages[0], err)
 	}
 }
+
+func TestTelegramTopicMappingsIsolateConversationsAndOutboxReplies(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var sent []map[string]any
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			sent = append(sent, payload)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+	}))
+	defer api.Close()
+	s := newServerState(config.Default(), nil, StartOpts{Bind: "127.0.0.1", Token: "test-token"})
+	defer s.Close()
+	roomA, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Topic A"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	roomB, _, err := s.collab.CreateConversation(collaboration.Conversation{Kind: "channel", Name: "Topic B"}, []collaboration.Membership{{ActorID: localActorID, Role: "owner"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.TelegramConfig{Enabled: true, BotToken: "test", Conversations: map[string]string{"-300:topic:10": roomA.ID, "-300:topic:20": roomB.ID}, AllowedUsers: []string{"42"}, AllowedGroups: []string{"-300"}, APIBaseURL: api.URL}
+	worker := &telegramWorker{server: s, cfg: cfg, api: newTelegramAPI(cfg), done: make(chan struct{}), status: telegramAdapterStatus{Adapter: telegramAdapterName, Enabled: true}}
+	if err := worker.ensureConfiguredMappings(); err != nil {
+		t.Fatal(err)
+	}
+	for _, update := range []telegramUpdate{
+		{ID: 1, Message: &telegramMessage{ID: 31, From: &telegramUser{ID: 42}, Chat: telegramChat{ID: -300, Type: "supergroup"}, MessageThreadID: 10, Text: "topic A"}},
+		{ID: 2, Message: &telegramMessage{ID: 32, From: &telegramUser{ID: 42}, Chat: telegramChat{ID: -300, Type: "supergroup"}, MessageThreadID: 20, Text: "topic B"}},
+	} {
+		if err := worker.handleUpdate(s.ctx, update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	messagesA, err := s.collab.ListMessages(roomA.ID, localActorID, 20)
+	if err != nil || len(messagesA) != 1 || messagesA[0].ExternalConversationID != "-300:topic:10" {
+		t.Fatalf("room A=%+v err=%v", messagesA, err)
+	}
+	messagesB, err := s.collab.ListMessages(roomB.ID, localActorID, 20)
+	if err != nil || len(messagesB) != 1 || messagesB[0].ExternalConversationID != "-300:topic:20" {
+		t.Fatalf("room B=%+v err=%v", messagesB, err)
+	}
+	if err := s.collab.EnsureActor(collaboration.Actor{ID: "agent-claude", Kind: "agent", Name: "Claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: roomA.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "reply A", ExternalConversationID: "-300:topic:10"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.collab.AddMessage(collaboration.Message{ConversationID: roomB.ID, ActorID: "agent-claude", ActorKind: "agent", Content: "reply B", ExternalConversationID: "-300:topic:20"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.deliverOutbox(s.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 {
+		t.Fatalf("sent=%v", sent)
+	}
+	seenTopics := map[float64]bool{}
+	for _, payload := range sent {
+		if payload["chat_id"] != "-300" {
+			t.Fatalf("payload=%v", payload)
+		}
+		if topic, ok := payload["message_thread_id"].(float64); ok {
+			seenTopics[topic] = true
+		}
+	}
+	if !seenTopics[10] || !seenTopics[20] {
+		t.Fatalf("topic routing=%v", seenTopics)
+	}
+}

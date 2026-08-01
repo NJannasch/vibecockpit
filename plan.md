@@ -241,7 +241,7 @@ Implementation note: the durable local collaboration core, live Slack-like UI,
 open/private channels with discover/join and explicit message/reaction/schedule/webhook/finding watcher activation/replies, typed context picker, resolved backlinks, approvals, retry-safe resume handoffs, retries, provider
 profiles, cross-surface Chat handoffs, and mobile channel drawer are now shipped
 on `feat/harness`. The unchecked items below are not placeholders for that work;
-they identify the remaining gaps: provider-native mid-tool resumability/billing, exact-action policy grants, causality graph aggregation, adapter parity for file attachments and per-topic external identity, and broad automated UI/load verification. Initial
+they identify the remaining gaps: provider-native mid-tool resumability/billing, exact-action policy grants, causality graph aggregation, adapter parity for file attachments, and broad automated UI/load verification. Initial
 external-input and sensitive-output influence findings are now shipped with evidence and
 correlation wording.
 
@@ -272,7 +272,7 @@ correlation wording.
   Nostr-compatible signing, multi-community tenancy, voice, and remote relay
   federation until the local channel/event/authorization model is stable.
 
-Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls with durable execution-policy and expiring-grant evidence, explicit channel/group message/reaction/schedule/webhook/finding watchers, an authenticated inbound adapter bridge with durable mappings, claim/receipt outbox, a Telegram polling/send worker with Chat health status, inline approval callbacks, reactions, and media context, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native mid-tool approval continuation and usage-based billing, followed by cross-session causality graph aggregation, expression-based trigger predicates, and adapter parity for file attachments and per-topic external identity. Scheduler prompt/result delivery into Chat is now shipped.
+Recommended first slice is complete on `feat/harness`: channels and threads, typed context flags, approval-backed harness runs, policy controls with durable execution-policy and expiring-grant evidence, explicit channel/group message/reaction/schedule/webhook/finding watchers, an authenticated inbound adapter bridge with durable mappings, claim/receipt outbox, a Telegram polling/send worker with Chat health status, inline approval callbacks, reactions, media context, and topic-aware routing, and backlinks from runs/findings/sessions into the originating thread. The next slice is provider-native mid-tool approval continuation and usage-based billing, followed by cross-session causality graph aggregation, expression-based trigger predicates, and adapter parity for file attachments. Scheduler prompt/result delivery into Chat is now shipped.
 
 The next structured-work slice is also shipped: a thread Task action creates a Planner task from the root message and typed context, then persists a board-task artifact for navigation back to Planner.
 

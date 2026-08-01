@@ -162,7 +162,7 @@ func (s *Store) ListMessageRevisions(messageID, actorID string) ([]MessageRevisi
 
 func loadMessageTx(tx *sql.Tx, messageID string) (Message, error) {
 	var message Message
-	err := tx.QueryRow(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, edited_at, deleted_at, external_source, external_message_id FROM messages WHERE id = ?`, messageID).Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalMessageID)
+	err := tx.QueryRow(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, edited_at, deleted_at, external_source, external_conversation_id, external_message_id FROM messages WHERE id = ?`, messageID).Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalConversationID, &message.ExternalMessageID)
 	return message, err
 }
 

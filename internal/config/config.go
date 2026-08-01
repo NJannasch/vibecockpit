@@ -41,14 +41,15 @@ type Config struct {
 // TelegramConfig controls the optional collaboration adapter. BotToken should
 // normally come from VIBECOCKPIT_TELEGRAM_BOT_TOKEN rather than config.yaml.
 type TelegramConfig struct {
-	Enabled              bool     `yaml:"enabled,omitempty" json:"enabled"`
-	BotToken             string   `yaml:"bot_token,omitempty" json:"-"`
-	ConversationID       string   `yaml:"conversation_id,omitempty" json:"conversationId,omitempty"`
-	AllowedUsers         []string `yaml:"allowed_users,omitempty" json:"allowedUsers,omitempty"`
-	AllowedGroups        []string `yaml:"allowed_groups,omitempty" json:"allowedGroups,omitempty"`
-	RequireMentionGroups bool     `yaml:"require_mention_in_groups,omitempty" json:"requireMentionInGroups,omitempty"`
-	PollTimeoutSeconds   int      `yaml:"poll_timeout_seconds,omitempty" json:"pollTimeoutSeconds,omitempty"`
-	APIBaseURL           string   `yaml:"api_base_url,omitempty" json:"-"`
+	Enabled              bool              `yaml:"enabled,omitempty" json:"enabled"`
+	BotToken             string            `yaml:"bot_token,omitempty" json:"-"`
+	ConversationID       string            `yaml:"conversation_id,omitempty" json:"conversationId,omitempty"`
+	Conversations        map[string]string `yaml:"conversations,omitempty" json:"conversations,omitempty"` // external chat/topic key -> local conversation ID
+	AllowedUsers         []string          `yaml:"allowed_users,omitempty" json:"allowedUsers,omitempty"`
+	AllowedGroups        []string          `yaml:"allowed_groups,omitempty" json:"allowedGroups,omitempty"`
+	RequireMentionGroups bool              `yaml:"require_mention_in_groups,omitempty" json:"requireMentionInGroups,omitempty"`
+	PollTimeoutSeconds   int               `yaml:"poll_timeout_seconds,omitempty" json:"pollTimeoutSeconds,omitempty"`
+	APIBaseURL           string            `yaml:"api_base_url,omitempty" json:"-"`
 }
 
 // RolePreset is a named agent specialization (triage, implement, critic,

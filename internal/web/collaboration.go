@@ -954,7 +954,7 @@ func (s *server) handleExternalCollaborationMessage(w http.ResponseWriter, r *ht
 	message, event, err := s.collab.AddMessage(collaboration.Message{
 		ConversationID: conversation.ID, ThreadID: threadID, ReplyToID: replyToID,
 		ActorID: actorID, ActorKind: "external", Content: req.Content, Status: "sent",
-		ExternalSource: adapter, ExternalMessageID: req.ExternalMessage,
+		ExternalSource: adapter, ExternalConversationID: req.ExternalConversation, ExternalMessageID: req.ExternalMessage,
 	})
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusConflict)

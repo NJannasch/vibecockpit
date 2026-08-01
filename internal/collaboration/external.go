@@ -8,6 +8,13 @@ import (
 	"time"
 )
 
+type ExternalMapping struct {
+	Adapter                string `json:"adapter"`
+	ExternalConversationID string `json:"externalConversationId"`
+	ConversationID         string `json:"conversationId"`
+	CreatedAt              string `json:"createdAt"`
+}
+
 type ExternalDelivery struct {
 	Adapter                string  `json:"adapter"`
 	ConversationID         string  `json:"conversationId"`
@@ -53,6 +60,29 @@ func (s *Store) ExternalConversation(adapter, conversationID string) (string, er
 
 // SyncExternalOutbox materializes current agent/system replies for an adapter.
 // Inbound messages from that adapter are excluded to prevent echo loops.
+func (s *Store) MappedConversation(adapter, externalConversationID string) (string, error) {
+	var conversationID string
+	err := s.db.QueryRow(`SELECT conversation_id FROM external_mappings WHERE adapter = ? AND external_conversation_id = ?`, strings.TrimSpace(adapter), strings.TrimSpace(externalConversationID)).Scan(&conversationID)
+	return conversationID, err
+}
+
+func (s *Store) ListExternalMappings(adapter string) ([]ExternalMapping, error) {
+	rows, err := s.db.Query(`SELECT adapter, external_conversation_id, conversation_id, created_at FROM external_mappings WHERE adapter = ? ORDER BY created_at, external_conversation_id`, strings.TrimSpace(adapter))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []ExternalMapping
+	for rows.Next() {
+		var mapping ExternalMapping
+		if err := rows.Scan(&mapping.Adapter, &mapping.ExternalConversationID, &mapping.ConversationID, &mapping.CreatedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, mapping)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) SyncExternalOutbox(adapter, conversationID, externalConversationID string) error {
 	adapter = strings.TrimSpace(adapter)
 	conversationID = strings.TrimSpace(conversationID)
@@ -63,7 +93,7 @@ func (s *Store) SyncExternalOutbox(adapter, conversationID, externalConversation
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO external_deliveries(adapter, conversation_id, external_conversation_id, message_id, status, attempts, last_error, claimed_at, delivered_at, created_at, updated_at)
 		SELECT ?, m.conversation_id, ?, m.id, 'pending', 0, '', '', '', m.created_at, m.created_at
 		FROM messages m JOIN external_mappings em ON em.adapter = ? AND em.external_conversation_id = ? AND em.conversation_id = m.conversation_id
-		WHERE m.conversation_id = ? AND m.created_at >= em.created_at AND (m.actor_kind IN ('agent', 'system') OR m.status = 'waiting_approval') AND m.external_source <> ?`, adapter, externalConversationID, adapter, externalConversationID, conversationID, adapter)
+		WHERE m.conversation_id = ? AND m.created_at >= em.created_at AND (m.actor_kind IN ('agent', 'system') OR m.status = 'waiting_approval') AND m.external_source <> ? AND (m.external_conversation_id = ? OR m.external_conversation_id = '')`, adapter, externalConversationID, adapter, externalConversationID, conversationID, adapter, externalConversationID)
 	return err
 }
 

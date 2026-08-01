@@ -1284,7 +1284,7 @@
             </span>
           {/if}
           {#each adapterStatuses.filter(adapter => adapter.enabled || adapter.state === "misconfigured") as adapter (adapter.adapter)}
-            <span class={"chat-adapter-status chat-adapter-" + (adapter.state || "unknown")} title={adapter.error || (adapter.adapter + " delivery")}>{adapter.adapter} · {adapter.state}</span>
+            <span class={"chat-adapter-status chat-adapter-" + (adapter.state || "unknown")} title={adapter.error || (adapter.adapter + " delivery")}>{adapter.adapter} · {adapter.state}{adapter.conversationCount > 1 ? ` · ${adapter.conversationCount} routes` : ""}</span>
           {/each}
           <span class="chat-header-meta">{activeChat.kind || "dm"} · {visibilityLabel(activeChat)}{activeChat.project ? " · " + activeChat.project.split('/').pop() : ""}</span>
           {#if activeChat.topic}<span class="chat-header-topic">{activeChat.topic}</span>{/if}

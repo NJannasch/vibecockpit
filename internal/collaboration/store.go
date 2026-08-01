@@ -99,22 +99,23 @@ type ContextRef struct {
 }
 
 type Message struct {
-	ID                string       `json:"id"`
-	ConversationID    string       `json:"conversationId"`
-	ThreadID          string       `json:"threadId,omitempty"`
-	ReplyToID         string       `json:"replyToId,omitempty"`
-	ActorID           string       `json:"actorId"`
-	ActorKind         string       `json:"actorKind"`
-	Content           string       `json:"content"`
-	Status            string       `json:"status"`
-	AgentTurnID       string       `json:"agentTurnId,omitempty"`
-	CreatedAt         string       `json:"createdAt"`
-	EditedAt          string       `json:"editedAt,omitempty"`
-	DeletedAt         string       `json:"deletedAt,omitempty"`
-	ExternalSource    string       `json:"externalSource,omitempty"`
-	ExternalMessageID string       `json:"externalMessageId,omitempty"`
-	Context           []ContextRef `json:"context,omitempty"`
-	Reactions         []Reaction   `json:"reactions,omitempty"`
+	ID                     string       `json:"id"`
+	ConversationID         string       `json:"conversationId"`
+	ThreadID               string       `json:"threadId,omitempty"`
+	ReplyToID              string       `json:"replyToId,omitempty"`
+	ActorID                string       `json:"actorId"`
+	ActorKind              string       `json:"actorKind"`
+	Content                string       `json:"content"`
+	Status                 string       `json:"status"`
+	AgentTurnID            string       `json:"agentTurnId,omitempty"`
+	CreatedAt              string       `json:"createdAt"`
+	EditedAt               string       `json:"editedAt,omitempty"`
+	DeletedAt              string       `json:"deletedAt,omitempty"`
+	ExternalSource         string       `json:"externalSource,omitempty"`
+	ExternalConversationID string       `json:"externalConversationId,omitempty"`
+	ExternalMessageID      string       `json:"externalMessageId,omitempty"`
+	Context                []ContextRef `json:"context,omitempty"`
+	Reactions              []Reaction   `json:"reactions,omitempty"`
 }
 
 type Turn struct {
@@ -306,7 +307,7 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, kind TEXT NOT NULL, visibility TEXT NOT NULL DEFAULT 'private', name TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '', dm_key TEXT UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS conversation_policies (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, policy_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS memberships (conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, actor_id TEXT NOT NULL REFERENCES actors(id), role TEXT NOT NULL, PRIMARY KEY (conversation_id, actor_id))`,
-		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL DEFAULT '', external_source TEXT NOT NULL DEFAULT '', external_message_id TEXT NOT NULL DEFAULT '')`,
+		`CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, thread_id TEXT NOT NULL DEFAULT '', reply_to_id TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL REFERENCES actors(id), actor_kind TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'sent', agent_turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, edited_at TEXT NOT NULL DEFAULT '', deleted_at TEXT NOT NULL DEFAULT '', external_source TEXT NOT NULL DEFAULT '', external_conversation_id TEXT NOT NULL DEFAULT '', external_message_id TEXT NOT NULL DEFAULT '')`,
 		`CREATE TABLE IF NOT EXISTS message_revisions (id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, revision INTEGER NOT NULL, actor_id TEXT NOT NULL REFERENCES actors(id), content TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(message_id, revision))`,
 		`CREATE TABLE IF NOT EXISTS context_refs (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, entity_id TEXT NOT NULL, label TEXT NOT NULL, route TEXT NOT NULL, snapshot TEXT NOT NULL, source TEXT NOT NULL, sensitive INTEGER NOT NULL, availability TEXT NOT NULL, resolved INTEGER NOT NULL, authorized INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (message_id, ordinal))`,
 		`CREATE TABLE IF NOT EXISTS context_manifests (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, turn_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, budget_bytes INTEGER NOT NULL, truncated_count INTEGER NOT NULL DEFAULT 0, items_json TEXT NOT NULL)`,
@@ -391,6 +392,7 @@ func (s *Store) migrate() error {
 		{name: "edited_at", definition: "TEXT NOT NULL DEFAULT ''"},
 		{name: "deleted_at", definition: "TEXT NOT NULL DEFAULT ''"},
 		{name: "external_source", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "external_conversation_id", definition: "TEXT NOT NULL DEFAULT ''"},
 		{name: "external_message_id", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.ensureColumn("messages", column.name, column.definition); err != nil {
@@ -881,7 +883,7 @@ func (s *Store) AddMessage(message Message) (Message, Event, error) {
 			return message, Event{}, fmt.Errorf("thread root is not in conversation")
 		}
 	}
-	if _, err := tx.Exec(`INSERT INTO messages(id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, external_source, external_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, message.ID, message.ConversationID, message.ThreadID, message.ReplyToID, message.ActorID, message.ActorKind, message.Content, message.Status, message.AgentTurnID, message.CreatedAt, message.ExternalSource, message.ExternalMessageID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO messages(id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, external_source, external_conversation_id, external_message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, message.ID, message.ConversationID, message.ThreadID, message.ReplyToID, message.ActorID, message.ActorKind, message.Content, message.Status, message.AgentTurnID, message.CreatedAt, message.ExternalSource, message.ExternalConversationID, message.ExternalMessageID); err != nil {
 		return message, Event{}, err
 	}
 	for i, ref := range message.Context {
@@ -942,14 +944,14 @@ func (s *Store) ListMessages(conversationID, actorID string, limit int) ([]Messa
 	if allowed == 0 {
 		return nil, fmt.Errorf("conversation access denied")
 	}
-	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, edited_at, deleted_at, external_source, external_message_id FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, conversationID, limit)
+	rows, err := s.db.Query(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, edited_at, deleted_at, external_source, external_conversation_id, external_message_id FROM messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?`, conversationID, limit)
 	if err != nil {
 		return nil, err
 	}
 	var result []Message
 	for rows.Next() {
 		var message Message
-		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalMessageID); err != nil {
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalConversationID, &message.ExternalMessageID); err != nil {
 			return nil, err
 		}
 		result = append(result, message)
@@ -1295,7 +1297,7 @@ func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
 		return []Message{}, nil
 	}
 	ftsQuery := strings.Join(terms, " ")
-	rows, err := s.db.Query(`SELECT m.id, m.conversation_id, m.thread_id, m.reply_to_id, m.actor_id, m.actor_kind, m.content, m.status, m.agent_turn_id, m.created_at, m.edited_at, m.deleted_at, m.external_source, m.external_message_id FROM message_fts f JOIN messages m ON m.id = f.message_id JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE f.content MATCH ? AND m.deleted_at = '' ORDER BY m.created_at DESC LIMIT ?`, actorID, ftsQuery, limit)
+	rows, err := s.db.Query(`SELECT m.id, m.conversation_id, m.thread_id, m.reply_to_id, m.actor_id, m.actor_kind, m.content, m.status, m.agent_turn_id, m.created_at, m.edited_at, m.deleted_at, m.external_source, m.external_conversation_id, m.external_message_id FROM message_fts f JOIN messages m ON m.id = f.message_id JOIN memberships mem ON mem.conversation_id = m.conversation_id AND mem.actor_id = ? WHERE f.content MATCH ? AND m.deleted_at = '' ORDER BY m.created_at DESC LIMIT ?`, actorID, ftsQuery, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1303,7 +1305,7 @@ func (s *Store) Search(actorID, query string, limit int) ([]Message, error) {
 	var result []Message
 	for rows.Next() {
 		var message Message
-		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalMessageID); err != nil {
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalConversationID, &message.ExternalMessageID); err != nil {
 			return nil, err
 		}
 		result = append(result, message)

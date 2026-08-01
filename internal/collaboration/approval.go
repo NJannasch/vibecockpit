@@ -62,7 +62,7 @@ func NormalizeApprovalCapabilities(values []string) ([]string, error) {
 
 func (s *Store) GetMessage(messageID, actorID string) (Message, error) {
 	var message Message
-	if err := s.db.QueryRow(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, edited_at, deleted_at, external_source, external_message_id FROM messages WHERE id = ?`, messageID).Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalMessageID); err != nil {
+	if err := s.db.QueryRow(`SELECT id, conversation_id, thread_id, reply_to_id, actor_id, actor_kind, content, status, agent_turn_id, created_at, edited_at, deleted_at, external_source, external_conversation_id, external_message_id FROM messages WHERE id = ?`, messageID).Scan(&message.ID, &message.ConversationID, &message.ThreadID, &message.ReplyToID, &message.ActorID, &message.ActorKind, &message.Content, &message.Status, &message.AgentTurnID, &message.CreatedAt, &message.EditedAt, &message.DeletedAt, &message.ExternalSource, &message.ExternalConversationID, &message.ExternalMessageID); err != nil {
 		return Message{}, err
 	}
 	if err := s.requireMembership(message.ConversationID, actorID); err != nil {

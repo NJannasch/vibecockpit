@@ -106,14 +106,75 @@ type telegramUpdate struct {
 }
 
 type telegramAdapterStatus struct {
-	Adapter         string `json:"adapter"`
-	Enabled         bool   `json:"enabled"`
-	State           string `json:"state"`
-	Error           string `json:"error,omitempty"`
-	ConversationID  string `json:"conversationId,omitempty"`
-	BotName         string `json:"botName,omitempty"`
-	LastReceivedAt  string `json:"lastReceivedAt,omitempty"`
-	LastDeliveredAt string `json:"lastDeliveredAt,omitempty"`
+	Adapter           string `json:"adapter"`
+	Enabled           bool   `json:"enabled"`
+	State             string `json:"state"`
+	Error             string `json:"error,omitempty"`
+	ConversationID    string `json:"conversationId,omitempty"`
+	ConversationCount int    `json:"conversationCount,omitempty"`
+	BotName           string `json:"botName,omitempty"`
+	LastReceivedAt    string `json:"lastReceivedAt,omitempty"`
+	LastDeliveredAt   string `json:"lastDeliveredAt,omitempty"`
+}
+
+func telegramExternalConversationID(chatID string, topicID int64) string {
+	chatID = strings.TrimSpace(chatID)
+	if topicID > 0 {
+		return chatID + ":topic:" + strconv.FormatInt(topicID, 10)
+	}
+	return chatID
+}
+
+func telegramBaseConversationID(externalConversationID string) string {
+	if index := strings.Index(externalConversationID, ":topic:"); index >= 0 {
+		return externalConversationID[:index]
+	}
+	return externalConversationID
+}
+
+func telegramExternalTarget(externalConversationID string) (string, int64) {
+	base := telegramBaseConversationID(externalConversationID)
+	if index := strings.Index(externalConversationID, ":topic:"); index >= 0 {
+		topicID, _ := strconv.ParseInt(externalConversationID[index+len(":topic:"):], 10, 64)
+		return base, topicID
+	}
+	return base, 0
+}
+
+func (w *telegramWorker) conversationForExternal(externalConversationID string) string {
+	if w == nil {
+		return ""
+	}
+	if configured := strings.TrimSpace(w.cfg.Conversations[strings.TrimSpace(externalConversationID)]); configured != "" {
+		return configured
+	}
+	if base := strings.TrimSpace(w.cfg.Conversations[telegramBaseConversationID(externalConversationID)]); base != "" {
+		return base
+	}
+	return strings.TrimSpace(w.cfg.ConversationID)
+}
+
+func (w *telegramWorker) hasConfiguredRoute() bool {
+	return w != nil && (strings.TrimSpace(w.cfg.ConversationID) != "" || len(w.cfg.Conversations) > 0)
+}
+
+func (w *telegramWorker) ensureConfiguredMappings() error {
+	if w == nil || w.server == nil || w.server.collab == nil {
+		return nil
+	}
+	for externalID, conversationID := range w.cfg.Conversations {
+		externalID, conversationID = strings.TrimSpace(externalID), strings.TrimSpace(conversationID)
+		if externalID == "" || conversationID == "" {
+			continue
+		}
+		if _, _, err := w.server.collab.GetConversation(conversationID, localActorID); err != nil {
+			return fmt.Errorf("telegram mapping %q: %w", externalID, err)
+		}
+		if err := w.server.collab.UpsertExternalMapping(telegramAdapterName, externalID, conversationID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func newTelegramAPI(cfg config.TelegramConfig) *telegramAPI {
@@ -186,11 +247,18 @@ func (a *telegramAPI) sendMessage(ctx context.Context, chatID, text string) erro
 }
 
 func (a *telegramAPI) sendMessageMarkup(ctx context.Context, chatID, text string, replyMarkup any) error {
+	return a.sendMessageMarkupToTopic(ctx, chatID, 0, text, replyMarkup)
+}
+
+func (a *telegramAPI) sendMessageMarkupToTopic(ctx context.Context, chatID string, topicID int64, text string, replyMarkup any) error {
 	if len([]rune(text)) == 0 {
 		return nil
 	}
 	for index, chunk := range telegramChunks(text, 4096) {
 		params := map[string]any{"chat_id": chatID, "text": chunk}
+		if topicID > 0 {
+			params["message_thread_id"] = topicID
+		}
 		if index == 0 && replyMarkup != nil {
 			params["reply_markup"] = replyMarkup
 		}
@@ -242,22 +310,26 @@ type telegramWorker struct {
 
 func newTelegramWorker(s *server) *telegramWorker {
 	cfg := s.cfg.Telegram
-	status := telegramAdapterStatus{Adapter: telegramAdapterName, Enabled: cfg.Enabled, State: "disabled", ConversationID: strings.TrimSpace(cfg.ConversationID)}
+	status := telegramAdapterStatus{Adapter: telegramAdapterName, Enabled: cfg.Enabled, State: "disabled", ConversationID: strings.TrimSpace(cfg.ConversationID), ConversationCount: len(cfg.Conversations)}
 	worker := &telegramWorker{server: s, cfg: cfg, api: newTelegramAPI(cfg), done: make(chan struct{}), status: status}
 	if !cfg.Enabled {
 		worker.status.Error = "Telegram adapter is disabled"
 	} else if worker.api.token == "" {
 		worker.status.State = "misconfigured"
 		worker.status.Error = "set VIBECOCKPIT_TELEGRAM_BOT_TOKEN"
-	} else if strings.TrimSpace(cfg.ConversationID) == "" {
+	} else if !worker.hasConfiguredRoute() {
 		worker.status.State = "misconfigured"
-		worker.status.Error = "set telegram.conversation_id"
+		worker.status.Error = "set telegram.conversation_id or telegram.conversations"
 	}
 	return worker
 }
 
 func (w *telegramWorker) start() {
-	if w == nil || !w.cfg.Enabled || w.api.token == "" || strings.TrimSpace(w.cfg.ConversationID) == "" {
+	if w == nil || !w.cfg.Enabled || w.api.token == "" || !w.hasConfiguredRoute() {
+		return
+	}
+	if err := w.ensureConfiguredMappings(); err != nil {
+		w.setState("misconfigured", err.Error())
 		return
 	}
 	ctx, cancel := context.WithCancel(w.server.ctx)
@@ -394,12 +466,16 @@ func (w *telegramWorker) handleReaction(ctx context.Context, update *telegramMes
 	if !w.allowed(userID, chatID, isGroup) {
 		return nil
 	}
-	if mapped, err := w.server.collab.ExternalConversation(telegramAdapterName, strings.TrimSpace(w.cfg.ConversationID)); err != nil || mapped != chatID {
-		return nil
-	}
 	externalID := chatID + ":" + strconv.FormatInt(update.MessageID, 10)
 	message, err := w.server.collab.FindMessageByExternal(telegramAdapterName, externalID, localActorID)
 	if err != nil {
+		return nil
+	}
+	externalConversationID := strings.TrimSpace(message.ExternalConversationID)
+	if externalConversationID == "" {
+		externalConversationID = chatID
+	}
+	if telegramBaseConversationID(externalConversationID) != chatID || w.conversationForExternal(externalConversationID) != message.ConversationID {
 		return nil
 	}
 	if err := w.server.collab.EnsureActor(collaboration.Actor{ID: "external-telegram", Kind: "external", Name: "Telegram reactions"}); err != nil {
@@ -459,13 +535,14 @@ func (w *telegramWorker) handleCallback(ctx context.Context, callback *telegramC
 	}
 	approvalID := strings.TrimSpace(parts[2])
 	scope := strings.TrimSpace(parts[3])
-	mappedConversation, err := w.server.collab.ExternalConversation(telegramAdapterName, strings.TrimSpace(w.cfg.ConversationID))
-	if err != nil || mappedConversation != chatID {
+	externalConversationID := telegramExternalConversationID(chatID, callback.Message.MessageThreadID)
+	mappedConversation, err := w.server.collab.MappedConversation(telegramAdapterName, externalConversationID)
+	if err != nil {
 		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Chat mapping is no longer active")
 		return nil
 	}
 	approval, err := w.server.collab.GetApproval(approvalID, localActorID)
-	if err != nil || approval.ConversationID != strings.TrimSpace(w.cfg.ConversationID) {
+	if err != nil || approval.ConversationID != mappedConversation {
 		_ = w.api.answerCallbackQuery(ctx, callback.ID, "Approval is unavailable")
 		return nil
 	}
@@ -536,11 +613,15 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 		// Typing is advisory; an unavailable indicator must not drop a message.
 		w.setState("degraded", err.Error())
 	}
-	conversationID := strings.TrimSpace(w.cfg.ConversationID)
+	externalConversationID := telegramExternalConversationID(chatID, message.MessageThreadID)
+	conversationID := w.conversationForExternal(externalConversationID)
+	if conversationID == "" {
+		return fmt.Errorf("telegram chat %q is not mapped to a conversation", externalConversationID)
+	}
 	if _, _, err := w.server.collab.GetConversation(conversationID, localActorID); err != nil {
 		return fmt.Errorf("telegram conversation %q: %w", conversationID, err)
 	}
-	if err := w.server.collab.UpsertExternalMapping(telegramAdapterName, chatID, conversationID); err != nil {
+	if err := w.server.collab.UpsertExternalMapping(telegramAdapterName, externalConversationID, conversationID); err != nil {
 		return err
 	}
 	externalMessageID := chatID + ":" + strconv.FormatInt(message.ID, 10)
@@ -566,7 +647,7 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 	stored, _, err := w.server.collab.AddMessage(collaboration.Message{
 		ConversationID: conversationID, ThreadID: threadID, ReplyToID: replyToID,
 		ActorID: "external-telegram", ActorKind: "external", Content: sanitize.Text(content), Status: "sent",
-		ExternalSource: telegramAdapterName, ExternalMessageID: externalMessageID, Context: func() []collaboration.ContextRef {
+		ExternalSource: telegramAdapterName, ExternalConversationID: externalConversationID, ExternalMessageID: externalMessageID, Context: func() []collaboration.ContextRef {
 			if mediaContext == nil {
 				return nil
 			}
@@ -584,41 +665,43 @@ func (w *telegramWorker) handleUpdate(ctx context.Context, update telegramUpdate
 }
 
 func (w *telegramWorker) deliverOutbox(ctx context.Context) error {
-	conversationID := strings.TrimSpace(w.cfg.ConversationID)
-	externalConversationID, err := w.server.collab.ExternalConversation(telegramAdapterName, conversationID)
-	if err != nil {
-		return nil // No inbound Telegram mapping yet.
-	}
-	if err := w.server.collab.SyncExternalOutbox(telegramAdapterName, conversationID, externalConversationID); err != nil {
-		return err
-	}
-	items, err := w.server.collab.ClaimExternalOutbox(telegramAdapterName, conversationID, localActorID, "", 20)
+	mappings, err := w.server.collab.ListExternalMappings(telegramAdapterName)
 	if err != nil {
 		return err
 	}
-	for _, item := range items {
-		var markup any
-		if item.Message.Status == "waiting_approval" {
-			if approvals, approvalErr := w.server.collab.ListApprovals(conversationID, localActorID); approvalErr == nil {
-				for _, approval := range approvals {
-					if approval.MessageID == item.Message.ID && approval.State == collaboration.ApprovalPending {
-						markup = telegramApprovalKeyboard(approval.ID)
-						break
+	for _, mapping := range mappings {
+		if err := w.server.collab.SyncExternalOutbox(telegramAdapterName, mapping.ConversationID, mapping.ExternalConversationID); err != nil {
+			return err
+		}
+		items, err := w.server.collab.ClaimExternalOutbox(telegramAdapterName, mapping.ConversationID, localActorID, "", 20)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			var markup any
+			if item.Message.Status == "waiting_approval" {
+				if approvals, approvalErr := w.server.collab.ListApprovals(mapping.ConversationID, localActorID); approvalErr == nil {
+					for _, approval := range approvals {
+						if approval.MessageID == item.Message.ID && approval.State == collaboration.ApprovalPending {
+							markup = telegramApprovalKeyboard(approval.ID)
+							break
+						}
 					}
 				}
 			}
+			targetChatID, targetTopicID := telegramExternalTarget(item.ExternalConversationID)
+			deliveryErr := w.api.sendMessageMarkupToTopic(ctx, targetChatID, targetTopicID, sanitize.Text(item.Message.Content), markup)
+			if completeErr := w.server.collab.CompleteExternalDelivery(telegramAdapterName, item.Message.ID, deliveryErr == nil, errorString(deliveryErr)); completeErr != nil && deliveryErr == nil {
+				deliveryErr = completeErr
+			}
+			if deliveryErr != nil {
+				w.setState("degraded", deliveryErr.Error())
+				continue
+			}
+			w.mu.Lock()
+			w.status.LastDeliveredAt = time.Now().UTC().Format(time.RFC3339Nano)
+			w.mu.Unlock()
 		}
-		err := w.api.sendMessageMarkup(ctx, item.ExternalConversationID, sanitize.Text(item.Message.Content), markup)
-		if completeErr := w.server.collab.CompleteExternalDelivery(telegramAdapterName, item.Message.ID, err == nil, errorString(err)); completeErr != nil && err == nil {
-			err = completeErr
-		}
-		if err != nil {
-			w.setState("degraded", err.Error())
-			continue
-		}
-		w.mu.Lock()
-		w.status.LastDeliveredAt = time.Now().UTC().Format(time.RFC3339Nano)
-		w.mu.Unlock()
 	}
 	return nil
 }

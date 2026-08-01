@@ -104,14 +104,20 @@ func newServerState(cfg *config.Config, providers []provider.Provider, opts Star
 				if len(refs) < 32 {
 					refs = append(refs, causalityContextRef(collaboration.Message{ID: turn.MessageID}, durableTurn, events))
 				}
+				triggerMessage, triggerErr := s.collab.GetMessage(turn.MessageID, localActorID)
+				externalConversationID := ""
+				if triggerErr == nil {
+					externalConversationID = triggerMessage.ExternalConversationID
+				}
 				if _, _, err := s.collab.AddMessage(collaboration.Message{
 					ID: message.ID, ConversationID: chatID, ThreadID: message.ThreadID, ReplyToID: message.ReplyToID,
 					ActorID: "agent-" + turn.Tool, ActorKind: "agent", Content: message.Content,
 					Status: message.Status, AgentTurnID: turn.ID, CreatedAt: message.Timestamp, Context: refs,
+					ExternalConversationID: externalConversationID,
 				}); err != nil {
 					fmt.Fprintf(os.Stderr, "collaboration agent message projection failed: %v\n", err)
 				}
-				if triggerMessage, messageErr := s.collab.GetMessage(turn.MessageID, localActorID); messageErr == nil {
+				if triggerErr == nil {
 					createCollaborationArtifacts(s.collab, chatID, message, triggerMessage, durableTurn, events)
 					if session, ok := s.providerSessionForTurn(turn); ok {
 						createUsageArtifact(s.collab, chatID, message, durableTurn, session)
