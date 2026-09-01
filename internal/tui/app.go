@@ -597,7 +597,7 @@ func (m Model) renderTable() string {
 		if isSelected {
 			st = cursorIndicator + " "
 			if s.IsActive {
-				st = activeIndicator + cursorIndicator[1:]
+				st = activeAndSelectedIndicator
 			}
 		}
 
