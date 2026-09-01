@@ -13,7 +13,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"vibecockpit/internal/board"
 	"vibecockpit/internal/config"
+	"vibecockpit/internal/costs"
+	"vibecockpit/internal/memory"
 	"vibecockpit/internal/provider"
 	"vibecockpit/internal/search"
 )
@@ -26,6 +29,9 @@ const (
 	viewSettings
 	viewConfirmDelete
 	viewModelPicker
+	viewMemorySearch
+	viewBoardList
+	viewBoardTasks
 )
 
 type sortMode int
@@ -106,6 +112,15 @@ type Model struct {
 	termCursor  int
 	modelCursor int
 	loading     bool
+
+	memIdx     *memory.Index
+	memInput   textinput.Model
+	memResults []memory.Result
+	memCursor  int
+
+	boards      []*board.Board
+	boardCursor int
+	taskCursor  int
 }
 
 func New(cfg *config.Config, providers []provider.Provider) Model {
@@ -129,11 +144,18 @@ func New(cfg *config.Config, providers []provider.Provider) Model {
 		}
 	}
 
+	mi := textinput.New()
+	mi.Prompt = "  Search: "
+	mi.PromptStyle = filterPrompt
+	mi.CharLimit = 200
+	mi.Placeholder = "type to search transcripts..."
+
 	return Model{
 		config:      cfg,
 		providers:   providers,
 		filterInput: fi,
 		newDirInput: nd,
+		memInput:    mi,
 		termCursor:  termIdx,
 		loading:     true,
 	}
@@ -157,6 +179,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case sessionsLoaded:
 		m.loading = false
+		for i := range msg.sessions {
+			if msg.sessions[i].EstCostUSD == 0 {
+				msg.sessions[i].EstCostUSD = costs.EstimateCost(msg.sessions[i].Model, msg.sessions[i].Tokens)
+			}
+		}
 		m.sessions = msg.sessions
 		m.applyFilter()
 		return m, nil
@@ -178,6 +205,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateConfirmDelete(msg)
 		case viewModelPicker:
 			return m.updateModelPicker(msg)
+		case viewMemorySearch:
+			return m.updateMemorySearch(msg)
+		case viewBoardList:
+			return m.updateBoardList(msg)
+		case viewBoardTasks:
+			return m.updateBoardTasks(msg)
 		}
 	}
 	return m, nil
@@ -258,6 +291,26 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.state = viewModelPicker
 		}
+	case "?":
+		if m.memIdx == nil {
+			if path, err := memory.DefaultPath(); err == nil {
+				m.memIdx, _ = memory.Open(path)
+			}
+		}
+		m.memInput.SetValue("")
+		m.memResults = nil
+		m.memCursor = 0
+		m.state = viewMemorySearch
+		m.memInput.Focus()
+		return m, textinput.Blink
+
+	case "b":
+		m.boards, _ = board.Discover(m.config.NewProjectDir)
+		m.boardCursor = 0
+		m.taskCursor = 0
+		m.state = viewBoardList
+		return m, nil
+
 	case "d", "x":
 		if len(m.filtered) > 0 {
 			s := m.filtered[m.cursor]
@@ -369,6 +422,75 @@ func (m Model) updateConfirmDelete(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.state = viewList
 	case "n", "N", "esc":
 		m.state = viewList
+	}
+	return m, nil
+}
+
+func (m Model) updateMemorySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		m.state = viewList
+		m.memInput.Blur()
+		return m, nil
+	case "j", "down":
+		if m.memCursor < len(m.memResults)-1 {
+			m.memCursor++
+		}
+		return m, nil
+	case "k", "up":
+		if m.memCursor > 0 {
+			m.memCursor--
+		}
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.memInput, cmd = m.memInput.Update(msg)
+	if m.memIdx != nil && m.memInput.Value() != "" {
+		m.memResults, _ = m.memIdx.Search(m.memInput.Value(), memory.SearchOpts{Limit: 25})
+		m.memCursor = 0
+	} else {
+		m.memResults = nil
+		m.memCursor = 0
+	}
+	return m, cmd
+}
+
+func (m Model) updateBoardList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q":
+		m.state = viewList
+	case "j", "down":
+		if m.boardCursor < len(m.boards)-1 {
+			m.boardCursor++
+		}
+	case "k", "up":
+		if m.boardCursor > 0 {
+			m.boardCursor--
+		}
+	case "enter":
+		if len(m.boards) > 0 {
+			m.taskCursor = 0
+			m.state = viewBoardTasks
+		}
+	}
+	return m, nil
+}
+
+func (m Model) updateBoardTasks(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q":
+		m.state = viewBoardList
+	case "j", "down":
+		if m.boardCursor < len(m.boards) {
+			tasks := m.boards[m.boardCursor].ActiveTasks()
+			if m.taskCursor < len(tasks)-1 {
+				m.taskCursor++
+			}
+		}
+	case "k", "up":
+		if m.taskCursor > 0 {
+			m.taskCursor--
+		}
 	}
 	return m, nil
 }
@@ -523,6 +645,15 @@ func (m Model) View() string {
 		b.WriteString(m.renderTable())
 		b.WriteString("\n")
 		b.WriteString(m.renderModelPicker())
+
+	case viewMemorySearch:
+		b.WriteString(m.renderMemorySearch())
+
+	case viewBoardList:
+		b.WriteString(m.renderBoardList())
+
+	case viewBoardTasks:
+		b.WriteString(m.renderBoardTasks())
 	}
 
 	return b.String()
@@ -684,6 +815,11 @@ func (m Model) groupCount(key string) int {
 
 func (m Model) renderFooter() string {
 	var pathLine string
+	var totalCost float64
+	for _, s := range m.sessions {
+		totalCost += s.EstCostUSD
+	}
+
 	if m.cursor >= 0 && m.cursor < len(m.filtered) {
 		s := m.filtered[m.cursor]
 		home, _ := os.UserHomeDir()
@@ -691,10 +827,18 @@ func (m Model) renderFooter() string {
 		if home != "" && strings.HasPrefix(path, home) {
 			path = "~" + path[len(home):]
 		}
-		pathLine = dimText.Render("  "+path) + "\n"
+		costStr := ""
+		if s.EstCostUSD > 0 {
+			costStr = fmt.Sprintf("  ~$%.2f", s.EstCostUSD)
+		}
+		pathLine = dimText.Render("  "+path+costStr) + "\n"
 	}
 
-	left := dimText.Render(fmt.Sprintf("  %d of %d sessions", min(m.cursor+1, len(m.filtered)), len(m.filtered)))
+	countStr := fmt.Sprintf("  %d of %d sessions", min(m.cursor+1, len(m.filtered)), len(m.filtered))
+	if totalCost > 0 {
+		countStr += fmt.Sprintf("  ~$%.0f total", totalCost)
+	}
+	left := dimText.Render(countStr)
 
 	var right string
 	if m.filtering {
@@ -708,8 +852,8 @@ func (m Model) renderFooter() string {
 			helpKeyStyle.Render("/") + helpStyle.Render(" filter  ") +
 			helpKeyStyle.Render("enter") + helpStyle.Render(" resume  ") +
 			helpKeyStyle.Render("m") + helpStyle.Render(" model  ") +
-			helpKeyStyle.Render("s") + helpStyle.Render(" sort  ") +
-			helpKeyStyle.Render("tab") + helpStyle.Render(" group")
+			helpKeyStyle.Render("b") + helpStyle.Render(" boards  ") +
+			helpKeyStyle.Render("?") + helpStyle.Render(" memory")
 	}
 
 	gap := max(0, m.width-lipgloss.Width(left)-lipgloss.Width(right)-2)
@@ -726,6 +870,136 @@ func (m Model) renderDeleteConfirm() string {
 		helpKeyStyle.Render("y") + helpStyle.Render(" yes  ") +
 		helpKeyStyle.Render("n") + helpStyle.Render(" no")
 	return prompt
+}
+
+func (m Model) renderMemorySearch() string {
+	var b strings.Builder
+	b.WriteString(logoStyle.Render("  Memory Search") + "  " + dimText.Render("search across all transcripts") + "\n\n")
+	b.WriteString(m.memInput.View() + "\n\n")
+
+	if m.memIdx == nil {
+		b.WriteString(dimText.Render("  Memory index not available. Run vibecockpit with providers active to build the index."))
+	} else if len(m.memResults) == 0 && m.memInput.Value() != "" {
+		b.WriteString(dimText.Render("  No results."))
+	} else {
+		vh := max(3, m.height-12)
+		start := 0
+		if m.memCursor >= vh {
+			start = m.memCursor - vh + 1
+		}
+		end := min(start+vh, len(m.memResults))
+		for i := start; i < end; i++ {
+			r := m.memResults[i]
+			isSelected := i == m.memCursor
+			cursor := "  "
+			if isSelected {
+				cursor = cursorIndicator + " "
+			}
+			proj := truncate(r.ProjectName, 18)
+			snippet := strings.ReplaceAll(strings.TrimSpace(r.Snippet), "\n", " ")
+			snippet = truncate(snippet, m.width-28)
+			row := fmt.Sprintf("%-18s  %s", proj, snippet)
+			if isSelected {
+				row = selectedRowStyle.Width(m.width - 6).Render(row)
+			} else {
+				row = normalRowStyle.Render(row)
+			}
+			b.WriteString("  " + cursor + row + "\n")
+		}
+	}
+
+	b.WriteString("\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back  ") +
+		helpKeyStyle.Render("↑↓") + helpStyle.Render(" navigate"))
+	return b.String()
+}
+
+func (m Model) renderBoardList() string {
+	var b strings.Builder
+	b.WriteString(logoStyle.Render("  Boards") + "\n\n")
+
+	if len(m.boards) == 0 {
+		b.WriteString(dimText.Render("  No boards found. Create one with 'vibecockpit board create <name>'."))
+		b.WriteString("\n\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
+		return b.String()
+	}
+
+	b.WriteString(columnHeaderStyle.Render(fmt.Sprintf("  %-32s  %-8s  %-8s  %-8s", "BOARD", "TODO", "ACTIVE", "DONE")) + "\n")
+	for i, brd := range m.boards {
+		isSelected := i == m.boardCursor
+		cursor := "  "
+		if isSelected {
+			cursor = cursorIndicator + " "
+		}
+		counts := brd.StatusCounts()
+		row := fmt.Sprintf("%-32s  %-8d  %-8d  %-8d",
+			truncate(brd.Name, 32),
+			counts["todo"], counts["in-progress"], counts["done"])
+		if isSelected {
+			row = selectedRowStyle.Width(m.width - 6).Render(row)
+		}
+		b.WriteString("  " + cursor + row + "\n")
+	}
+
+	b.WriteString("\n" + helpKeyStyle.Render("enter") + helpStyle.Render(" tasks  ") +
+		helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
+	return b.String()
+}
+
+func (m Model) renderBoardTasks() string {
+	if len(m.boards) == 0 || m.boardCursor >= len(m.boards) {
+		return ""
+	}
+	brd := m.boards[m.boardCursor]
+	tasks := brd.ActiveTasks()
+
+	var b strings.Builder
+	b.WriteString(logoStyle.Render("  "+brd.Name) + "\n")
+	if brd.Project != "" {
+		b.WriteString(dimText.Render("  "+brd.Project) + "\n")
+	}
+	b.WriteString("\n")
+
+	if len(tasks) == 0 {
+		b.WriteString(dimText.Render("  No tasks."))
+		b.WriteString("\n\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
+		return b.String()
+	}
+
+	b.WriteString(columnHeaderStyle.Render(fmt.Sprintf("  %-12s  %-8s  %s", "STATUS", "PRIORITY", "TITLE")) + "\n")
+
+	statusStyle := map[string]lipgloss.Style{
+		"in-progress": lipgloss.NewStyle().Foreground(green),
+		"done":        dimText,
+	}
+	vh := max(3, m.height-12)
+	start := 0
+	if m.taskCursor >= vh {
+		start = m.taskCursor - vh + 1
+	}
+	end := min(start+vh, len(tasks))
+	for i := start; i < end; i++ {
+		t := tasks[i]
+		isSelected := i == m.taskCursor
+		cursor := "  "
+		if isSelected {
+			cursor = cursorIndicator + " "
+		}
+		st := t.Status
+		if ss, ok := statusStyle[st]; ok {
+			st = ss.Render(fmt.Sprintf("%-12s", st))
+		} else {
+			st = fmt.Sprintf("%-12s", st)
+		}
+		title := truncate(t.Title, m.width-28)
+		row := fmt.Sprintf("%s  %-8s  %s", st, truncate(t.Priority, 8), title)
+		if isSelected {
+			row = selectedRowStyle.Width(m.width - 6).Render(row)
+		}
+		b.WriteString("  " + cursor + row + "\n")
+	}
+
+	b.WriteString("\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
+	return b.String()
 }
 
 func (m Model) renderModelPicker() string {
