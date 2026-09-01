@@ -1,6 +1,7 @@
 package sanitize
 
 import (
+	_ "embed"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 	"sync"
 	"time"
 )
+
+//go:embed gitleaks.toml
+var embeddedRules string
 
 const (
 	rulesURL = "https://raw.githubusercontent.com/NJannasch/vibecockpit/main/internal/sanitize/gitleaks.toml"
@@ -75,11 +79,11 @@ func loadRules() string {
 	// Try to download fresh rules
 	data, err := downloadRules()
 	if err != nil {
-		// Fall back to stale cache if available
+		// Fall back to stale cache, then embedded rules
 		if cached, err := os.ReadFile(path); err == nil {
 			return string(cached)
 		}
-		return ""
+		return embeddedRules
 	}
 
 	// Cache the downloaded rules

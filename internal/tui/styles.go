@@ -42,6 +42,9 @@ var (
 			Bold(true).
 			Render("▸")
 
+	activeAndSelectedIndicator = lipgloss.NewStyle().Foreground(green).Render("●") +
+		lipgloss.NewStyle().Foreground(purple).Bold(true).Render("▸")
+
 	dimText = lipgloss.NewStyle().
 		Foreground(gray)
 
