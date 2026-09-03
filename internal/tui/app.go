@@ -596,7 +596,7 @@ func (m *Model) ensureVisible() {
 }
 
 func (m Model) viewportHeight() int {
-	used := 9
+	used := 12
 	return max(3, m.height-used)
 }
 
