@@ -736,6 +736,7 @@ func (m Model) renderTable() string {
 		if summary == "" {
 			summary = s.FirstPrompt
 		}
+		summary = oneLine(summary)
 
 		row := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %*d  %-*s",
 			stW, st,
@@ -773,7 +774,7 @@ func (m Model) columnWidths() [7]int {
 	}
 
 	remaining := w - stW - msgW - modifW - modW - brW - 7
-	projW := max(10, remaining*30/100)
+	projW := max(10, min(24, remaining*30/100))
 	sumW := max(10, remaining-projW)
 
 	return [7]int{stW, projW, sumW, modW, brW, msgW, modifW}
@@ -1072,6 +1073,13 @@ func (m Model) renderSettings() string {
 
 func (m Model) GetAction() Action {
 	return m.action
+}
+
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	return s
 }
 
 func truncate(s string, maxLen int) string {
