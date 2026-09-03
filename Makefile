@@ -1,4 +1,5 @@
 BINARY := vibecockpit
+VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: build run clean docker dist frontend lint lint-go lint-frontend test check
 
@@ -6,7 +7,7 @@ frontend:
 	cd frontend && npm ci && npm run build
 
 build: frontend
-	go build -o $(BINARY) .
+	go build -ldflags="-s -w -X main.version=$(VERSION)" -o $(BINARY) .
 
 run: build
 	./$(BINARY)
@@ -37,7 +38,7 @@ clean:
 	rm -rf $(BINARY) dist/ frontend/node_modules internal/web/static
 
 docker:
-	docker build -t $(BINARY)-builder .
+	docker build --build-arg VERSION=$(VERSION) -t $(BINARY)-builder .
 	mkdir -p dist
 	@id=$$(docker create $(BINARY)-builder) && \
 	docker cp $$id:/vibecockpit-linux-amd64 dist/ && \
