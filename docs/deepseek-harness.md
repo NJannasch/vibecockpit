@@ -106,5 +106,10 @@ observation). Local recovery branches now retain them:
 
 This preserves the available commits; it does not establish who deleted branches
 or recover unknown work that never reached this clone. Neither recovery branch
-was merged into the DSH feature or restored remotely. Review those branches
-separately before merging or installing their features.
+was merged into the DSH feature. Review those branches separately before
+merging or installing their features.
+
+On 2026-10-10, Nils requested remote restoration. Both original GitHub branches
+were recreated in an atomic push without force: `feat/harness` at `d24a856` and
+`feat/agent-polish` at `e29db4d`. `git ls-remote --heads` verified both full commit
+IDs match the preserved tips. The local recovery branches and bundle remain.
