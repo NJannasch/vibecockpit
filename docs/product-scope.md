@@ -1,4 +1,4 @@
-# Session discovery and continuity
+# Back to the roots: session discovery and continuity
 
 Accepted scope, 2026-10-10: Vibecockpit discovers AI work across tools, retrieves
 prior context, shows adoption and usage, and opens the original tool to continue.
@@ -6,6 +6,10 @@ Its web UI, terminal UI, CLI, and MCP provide views of the same local evidence.
 The discovery scope is AI sessions, transcripts, project references, instructions,
 skills, tool configuration, and inventory; this is not an arbitrary full-filesystem
 index or an execution harness.
+
+Delivery milestone, 2026-10-10: Nils accepted the focused scope and frontend
+cleanup as sufficient for now. Further search and navigation refinements remain
+proposals for later work.
 
 ## Removed capabilities
 
