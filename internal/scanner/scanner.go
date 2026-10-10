@@ -2,13 +2,18 @@ package scanner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"log"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"vibecockpit/internal/dshlog"
 	"vibecockpit/internal/provider"
 	"vibecockpit/internal/sanitize"
 )
@@ -63,7 +68,7 @@ type rule struct {
 
 // Rules that are too noisy for AI session logs
 var skipRule = map[string]bool{
-	"generic-api-key":  true,
+	"generic-api-key":    true,
 	"cloudflare-api-key": true, // matches MCP tool names like mcp__cloudflare__*
 }
 
@@ -337,6 +342,23 @@ func (s *Scanner) scanSession(ctx context.Context, sess provider.Session) {
 		return
 	}
 	switch {
+	case sess.Provider == "dsh":
+		log, err := dshlog.Read(ctx, sess.DataPath)
+		if err != nil {
+			return
+		}
+		var records bytes.Buffer
+		enc := json.NewEncoder(&records)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(log.Header) != nil {
+			return
+		}
+		for _, event := range log.Events {
+			if enc.Encode(event) != nil {
+				return
+			}
+		}
+		s.scanReader(ctx, sess, &records)
 	case strings.HasSuffix(sess.DataPath, ".jsonl"),
 		strings.HasSuffix(sess.DataPath, ".json"),
 		strings.HasSuffix(sess.DataPath, ".yaml"):
@@ -350,16 +372,25 @@ func (s *Scanner) scanFile(ctx context.Context, sess provider.Session, path stri
 		return
 	}
 	defer f.Close()
+	s.scanReader(ctx, sess, f)
+}
+
+func (s *Scanner) scanReader(ctx context.Context, sess provider.Session, input io.Reader) {
 
 	s.mu.Lock()
 	s.status.FilesScanned++
 	s.mu.Unlock()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 512*1024), 512*1024)
+	sc := bufio.NewScanner(input)
+	// Native DSH rows are bounded at 8 MiB. Allow serialization overhead
+	// from canonical fields without silently dropping subsequent records.
+	sc.Buffer(make([]byte, 512*1024), 16*1024*1024)
 	lineNum := 0
 
 	for sc.Scan() {
+		if ctx.Err() != nil {
+			return
+		}
 		lineNum++
 
 		if lineNum%1000 == 0 {
@@ -402,6 +433,10 @@ func (s *Scanner) scanFile(ctx context.Context, sess provider.Session, path stri
 			s.status.FindingCount = len(s.status.Findings)
 			s.mu.Unlock()
 		}
+	}
+	if sc.Err() != nil {
+		// Avoid logging parser errors or transcript text, which can hold secrets.
+		log.Printf("scanner: incomplete scan for provider %q session %q", sess.Provider, sess.ID)
 	}
 
 	// Add remaining lines to count

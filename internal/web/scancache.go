@@ -2,9 +2,13 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,12 +17,13 @@ import (
 )
 
 type scanCache struct {
-	mu          sync.Mutex
-	providers   []provider.Provider
-	sessions    []provider.Session
-	lastScan    time.Time
-	dirModTimes map[string]time.Time
-	cachePath   string
+	mu           sync.Mutex
+	providers    []provider.Provider
+	sessions     []provider.Session
+	lastScan     time.Time
+	dirModTimes  map[string]time.Time
+	sourceStamps map[string]string
+	cachePath    string
 
 	// onRefresh fires after a real rescan completes (i.e. not when
 	// returning the in-memory or on-disk cache). Used by the memory
@@ -27,17 +32,19 @@ type scanCache struct {
 }
 
 type cacheFile struct {
-	Sessions    []provider.Session `json:"sessions"`
-	DirModTimes map[string]string  `json:"dirModTimes"`
-	CachedAt    string             `json:"cachedAt"`
+	Sessions     []provider.Session `json:"sessions"`
+	DirModTimes  map[string]string  `json:"dirModTimes"`
+	SourceStamps map[string]string  `json:"sourceStamps,omitempty"`
+	CachedAt     string             `json:"cachedAt"`
 }
 
 func newScanCache(providers []provider.Provider) *scanCache {
 	home, _ := os.UserHomeDir()
 	return &scanCache{
-		providers:   providers,
-		dirModTimes: make(map[string]time.Time),
-		cachePath:   filepath.Join(home, ".config", "vibecockpit", "cache", "sessions.json"),
+		providers:    providers,
+		dirModTimes:  make(map[string]time.Time),
+		sourceStamps: make(map[string]string),
+		cachePath:    filepath.Join(home, ".config", "vibecockpit", "cache", "sessions.json"),
 	}
 }
 
@@ -54,6 +61,22 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 	}
 
 	changed := forceRefresh || sc.sessions == nil
+	// Record stamps before scanning, so an append during a scan remains visible
+	// to the next refresh rather than being mistaken for indexed content.
+	stamps := make(map[string]string)
+	for _, p := range sc.providers {
+		if source, ok := p.(interface{ SessionRoot() string }); ok {
+			stamp, err := transcriptStamp(source.SessionRoot())
+			if err != nil {
+				changed = true
+				continue
+			}
+			stamps[p.Name()] = stamp
+			if previous, ok := sc.sourceStamps[p.Name()]; !ok || previous != stamp {
+				changed = true
+			}
+		}
+	}
 	if !changed {
 		for _, p := range sc.providers {
 			dir := providerDir(p.Name())
@@ -87,6 +110,9 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 			sessions[i].EstCostUSD = costs.EstimateCost(sessions[i].Model, sessions[i].Tokens)
 		}
 		all = append(all, sessions...)
+		if stamp, ok := stamps[p.Name()]; ok {
+			sc.sourceStamps[p.Name()] = stamp
+		}
 
 		dir := providerDir(p.Name())
 		if dir != "" {
@@ -124,6 +150,10 @@ func (sc *scanCache) loadFromDisk() {
 		return
 	}
 	sc.sessions = cf.Sessions
+	sc.sourceStamps = cf.SourceStamps
+	if sc.sourceStamps == nil {
+		sc.sourceStamps = make(map[string]string)
+	}
 	sc.dirModTimes = make(map[string]time.Time)
 	for k, v := range cf.DirModTimes {
 		if t, err := time.Parse(time.RFC3339, v); err == nil {
@@ -139,9 +169,10 @@ func (sc *scanCache) saveToDisk() {
 		modTimes[k] = v.Format(time.RFC3339)
 	}
 	cf := cacheFile{
-		Sessions:    sc.sessions,
-		DirModTimes: modTimes,
-		CachedAt:    time.Now().Format(time.RFC3339),
+		Sessions:     sc.sessions,
+		DirModTimes:  modTimes,
+		SourceStamps: sc.sourceStamps,
+		CachedAt:     time.Now().Format(time.RFC3339),
 	}
 	data, err := json.Marshal(cf)
 	if err != nil {
@@ -149,6 +180,89 @@ func (sc *scanCache) saveToDisk() {
 	}
 	_ = os.MkdirAll(filepath.Dir(sc.cachePath), 0755)
 	_ = os.WriteFile(sc.cachePath, data, 0644)
+}
+
+// transcriptStamp observes nested session files without opening or decoding
+// their contents. WalkDir does not follow symlinks; checking the root separately
+// also prevents a configured symlink from traversing outside the session tree.
+func transcriptStamp(root string) (string, error) {
+	root = filepath.Clean(root)
+	hash := sha256.New()
+	_, _ = fmt.Fprintf(hash, "%s\x00", root)
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return fmt.Sprintf("%x", hash.Sum(nil)), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("session root is not a directory: %s", root)
+	}
+	entries := 0
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		entries++
+		if entries > 100000 {
+			return fmt.Errorf("session tree exceeds metadata scan limit")
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		depth := strings.Count(relative, string(filepath.Separator)) + 1
+		if relative == "." {
+			depth = 0
+		}
+		if entry.IsDir() {
+			if depth >= 3 {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if depth != 3 || entry.Type()&os.ModeSymlink != 0 || !canonicalTranscriptName(entry.Name()) {
+			return nil
+		}
+		fileInfo, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !fileInfo.Mode().IsRegular() {
+			return nil
+		}
+		_, _ = fmt.Fprintf(hash, "%s\x00%d\x00%d\x00", relative, fileInfo.Size(), fileInfo.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func canonicalTranscriptName(name string) bool {
+	if !strings.HasPrefix(name, "session.v") {
+		return false
+	}
+	version := strings.TrimPrefix(name, "session.v")
+	switch {
+	case strings.HasSuffix(version, ".jsonl.zstd"):
+		version = strings.TrimSuffix(version, ".jsonl.zstd")
+	case strings.HasSuffix(version, ".jsonl"):
+		version = strings.TrimSuffix(version, ".jsonl")
+	default:
+		return false
+	}
+	if version == "" {
+		return false
+	}
+	for _, digit := range version {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func providerDir(name string) string {

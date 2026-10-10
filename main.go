@@ -12,7 +12,6 @@ import (
 
 	"vibecockpit/internal/board"
 	"vibecockpit/internal/config"
-	"vibecockpit/internal/runner"
 	"vibecockpit/internal/costs"
 	"vibecockpit/internal/demo"
 	"vibecockpit/internal/install"
@@ -28,11 +27,13 @@ import (
 	"vibecockpit/internal/provider/claude"
 	"vibecockpit/internal/provider/claudedesktop"
 	"vibecockpit/internal/provider/codex"
-	"vibecockpit/internal/provider/cursoragent"
 	"vibecockpit/internal/provider/copilot"
+	"vibecockpit/internal/provider/cursoragent"
+	"vibecockpit/internal/provider/dsh"
 	"vibecockpit/internal/provider/gemini"
 	"vibecockpit/internal/provider/kimi"
 	"vibecockpit/internal/provider/opencode"
+	"vibecockpit/internal/runner"
 	"vibecockpit/internal/tui"
 	"vibecockpit/internal/web"
 )
@@ -233,6 +234,8 @@ func buildRegistry(cfg *config.Config) *plugin.Registry {
 	reg.Register(builtin.New("agy", "Agy CLI", "◈", agy.New(cfg.NewProjectDir), agy.Available))
 	k := kimi.New()
 	reg.Register(builtin.New("kimi", "Kimi Code", "☾", k, k.Available))
+	ds := dsh.New()
+	reg.Register(builtin.New("dsh", "DeepSeek Harness", "◒", ds, ds.Available))
 
 	for i, src := range cfg.RemoteSources {
 		id := fmt.Sprintf("remote-%d", i)

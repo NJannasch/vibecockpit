@@ -106,6 +106,12 @@ func GetPricingTable() map[string]ModelPrice {
 var defaultPrice = ModelPrice{Input: 3.0, Output: 15.0}
 
 func lookupPrice(model string) ModelPrice {
+	// Local GGUF artifact identifiers have no per-token API charge. This
+	// estimate does not include electricity, hardware, or hosting costs.
+	lower := strings.ToLower(model)
+	if strings.HasSuffix(lower, ".gguf") || strings.Contains(lower, "-gguf:") {
+		return ModelPrice{}
+	}
 	if p, ok := pricing[model]; ok {
 		return p
 	}
@@ -116,7 +122,6 @@ func lookupPrice(model string) ModelPrice {
 		}
 	}
 	// Try prefix match (handle version suffixes)
-	lower := strings.ToLower(model)
 	for k, p := range pricing {
 		if strings.HasPrefix(lower, strings.ToLower(k)) {
 			return p
@@ -162,9 +167,9 @@ type Summary struct {
 }
 
 type ProviderCost struct {
-	CostUSD  float64              `json:"costUsd"`
-	Tokens   provider.TokenUsage  `json:"tokens"`
-	Sessions int                  `json:"sessions"`
+	CostUSD  float64             `json:"costUsd"`
+	Tokens   provider.TokenUsage `json:"tokens"`
+	Sessions int                 `json:"sessions"`
 }
 
 type ProjectCost struct {

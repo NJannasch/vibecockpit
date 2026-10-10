@@ -1054,9 +1054,9 @@
               </div>
               <div class="card-time">{relativeTime(s.modified)}</div>
               <div class="card-actions">
-                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button>
-                <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
-                {#if !s.isActive}
+                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }} title={s.provider === "dsh" ? "Open DSH and select this session" : "Resume session"}>{s.provider === "dsh" ? "Open DSH" : "Resume"}</button>
+                {#if s.provider !== "dsh"}<button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>{/if}
+                {#if !s.isActive && s.provider !== "dsh"}
                   <button
                     class="card-del"
                     onclick={(e) => { e.stopPropagation(); confirmDelete(s.id, s.provider, s.projectName); }}
@@ -1105,9 +1105,9 @@
           </div>
           <div class="card-time">{relativeTime(s.modified)}</div>
           <div class="card-actions">
-            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button>
-            <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
-            {#if !s.isActive}
+            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }} title={s.provider === "dsh" ? "Open DSH and select this session" : "Resume session"}>{s.provider === "dsh" ? "Open DSH" : "Resume"}</button>
+            {#if s.provider !== "dsh"}<button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>{/if}
+            {#if !s.isActive && s.provider !== "dsh"}
               <button
                 class="card-del"
                 onclick={(e) => { e.stopPropagation(); confirmDelete(s.id, s.provider, s.projectName); }}

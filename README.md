@@ -54,9 +54,17 @@ That's it. VibeCockpit auto-detects which tools you have installed and shows all
 | [Cursor Agent](https://www.cursor.com/) (CLI + IDE) | ✅ | ✅ | — |
 | [Antigravity](https://idx.google.com/) (Google) | ✅ | ✅ | — |
 | [Kimi Code](https://www.kimi.com/) | ✅ | ✅ | ✅ |
+| DeepSeek Harness (native v4 filesystem logs) | ✅ | Web selector | — |
 | Custom agents (Hermes, etc.) | via SSH | — | ✅ |
 
 > **Zero config required.** If the tool's data directory exists (`~/.claude`, `~/.codex`, etc.), VibeCockpit finds it.
+
+### DeepSeek Harness
+
+Reads `~/.dsh/sessions` (or `DSH_HOME`) directly, including compressed v4 logs.
+Sessions appear in the dashboard, CLI, and MCP transcript search. The adapter
+is read-only; “Open DSH” opens the web session selector.
+See [format, privacy, setup, and validation details](docs/deepseek-harness.md).
 
 ## Features
 

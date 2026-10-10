@@ -640,6 +640,7 @@ func (s *server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 		{ID: "gemini", Name: "Gemini CLI"},
 		{ID: "cursor", Name: "Cursor Agent"},
 		{ID: "antigravity", Name: "Antigravity"},
+		{ID: "dsh", Name: "DeepSeek Harness"},
 	}
 	disabled := s.cfg.DisabledProviders
 	if disabled == nil {
