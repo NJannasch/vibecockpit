@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [svelte()],
   build: {
     outDir: "../internal/web/static",
-    emptyDir: true,
+    emptyOutDir: true,
   },
   server: {
     proxy: {

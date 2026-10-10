@@ -40,12 +40,10 @@ export async function saveConfig(config) {
  * POST /api/launch — Launch / resume a session.
  * @param {string} sessionId
  * @param {string} provider
- * @param {string} [model] — Optional model override.
  * @returns {Promise<Object>} Response body (may contain { error }).
  */
-export async function launchSession(sessionId, provider, model) {
+export async function launchSession(sessionId, provider) {
   const body = { sessionId, provider };
-  if (model) body.model = model;
   const res = await fetch("/api/launch", {
     method: "POST",
     headers: JSON_HEADERS,
@@ -70,14 +68,14 @@ export async function deleteSession(sessionId, provider) {
 }
 
 /**
- * POST /api/new — Create a new project and launch Claude Code.
+ * POST /api/new — Create a new project and open the selected native tool.
  * @param {string} dir — Absolute path for the new project directory.
+ * @param {string} tool — Native coding tool to open.
  * @returns {Promise<Object>} Response body (may contain { error }).
  */
-export async function createProject(dir, tool, model) {
+export async function createProject(dir, tool) {
   const body = { dir };
   if (tool) body.tool = tool;
-  if (model) body.model = model;
   const res = await fetch("/api/new", {
     method: "POST",
     headers: JSON_HEADERS,
@@ -121,172 +119,5 @@ export async function fetchStats() {
 export async function fetchInventoryFile(path) {
   const res = await fetch(`/api/inventory/file?path=${encodeURIComponent(path)}`);
   if (!res.ok) throw new Error(`Failed to read file: ${res.statusText}`);
-  return res.json();
-}
-
-export async function fetchBoards() {
-  const res = await fetch("/api/boards");
-  if (!res.ok) throw new Error(`Failed to fetch boards: ${res.statusText}`);
-  return res.json();
-}
-
-export async function fetchBoard(name) {
-  const res = await fetch(`/api/boards/${encodeURIComponent(name)}`);
-  if (!res.ok) throw new Error(`Failed to fetch board: ${res.statusText}`);
-  return res.json();
-}
-
-export async function createBoard(name, project) {
-  const res = await fetch("/api/boards", {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ name, project }),
-  });
-  if (!res.ok) throw new Error(`Failed to create board: ${res.statusText}`);
-  return res.json();
-}
-
-export async function addBoardTask(boardName, title, priority, description, tool, model) {
-  const body = { title, priority, description };
-  if (tool) body.tool = tool;
-  if (model) body.model = model;
-  const res = await fetch(`/api/boards/${encodeURIComponent(boardName)}/tasks`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`Failed to add task: ${res.statusText}`);
-  return res.json();
-}
-
-export async function deleteBoard(boardName) {
-  const res = await fetch(`/api/boards/${encodeURIComponent(boardName)}`, {
-    method: "DELETE",
-  });
-  if (!res.ok) throw new Error(`Failed to delete board: ${res.statusText}`);
-  return res.json();
-}
-
-export async function deleteBoardTask(boardName, taskId) {
-  const res = await fetch(`/api/boards/${encodeURIComponent(boardName)}/tasks/${encodeURIComponent(taskId)}`, {
-    method: "DELETE",
-  });
-  if (!res.ok) throw new Error(`Failed to delete task: ${res.statusText}`);
-  return res.json();
-}
-
-export async function moveTaskToBoard(fromBoard, taskId, toBoard) {
-  const res = await fetch(`/api/boards/${encodeURIComponent(fromBoard)}/tasks/${encodeURIComponent(taskId)}/move`, {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ toBoard }),
-  });
-  if (!res.ok) throw new Error(`Failed to move task: ${res.statusText}`);
-  return res.json();
-}
-
-export async function runBoardTask(boardName, taskId) {
-  const res = await fetch(`/api/boards/${encodeURIComponent(boardName)}/tasks/${encodeURIComponent(taskId)}/run`, {
-    method: "POST",
-  });
-  if (!res.ok) throw new Error(`Failed to run task: ${res.statusText}`);
-  return res.json();
-}
-
-export async function updateBoardTask(boardName, taskId, updates) {
-  const res = await fetch(`/api/boards/${encodeURIComponent(boardName)}/tasks/${encodeURIComponent(taskId)}`, {
-    method: "PUT",
-    headers: JSON_HEADERS,
-    body: JSON.stringify(updates),
-  });
-  if (!res.ok) throw new Error(`Failed to update task: ${res.statusText}`);
-  return res.json();
-}
-
-export async function fetchJobs() {
-  const res = await fetch("/api/jobs");
-  if (!res.ok) throw new Error(`Failed to fetch jobs: ${res.statusText}`);
-  return res.json();
-}
-
-export async function createJob(job) {
-  const res = await fetch("/api/jobs", {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify(job),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || res.statusText);
-  }
-  return res.json();
-}
-
-export async function updateJob(id, updates) {
-  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}`, {
-    method: "PUT",
-    headers: JSON_HEADERS,
-    body: JSON.stringify(updates),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || res.statusText);
-  }
-  return res.json();
-}
-
-export async function deleteJob(id) {
-  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || res.statusText);
-  }
-  return res.json();
-}
-
-export async function triggerJob(id) {
-  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}/trigger`, { method: "POST" });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || res.statusText);
-  }
-  return res.json();
-}
-
-export async function pauseJob(id) {
-  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}/pause`, { method: "POST" });
-  if (!res.ok) throw new Error(`Failed to pause job: ${res.statusText}`);
-  return res.json();
-}
-
-export async function resumeJob(id) {
-  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}/resume`, { method: "POST" });
-  if (!res.ok) throw new Error(`Failed to resume job: ${res.statusText}`);
-  return res.json();
-}
-
-export async function quickRun(prompt, project, tool, model) {
-  const body = { prompt };
-  if (project) body.project = project;
-  if (tool) body.tool = tool;
-  if (model) body.model = model;
-  const res = await fetch("/api/agents/run", {
-    method: "POST",
-    headers: JSON_HEADERS,
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || res.statusText);
-  }
-  return res.json();
-}
-
-export async function cancelJob(id) {
-  const res = await fetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || res.statusText);
-  }
   return res.json();
 }

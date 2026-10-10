@@ -586,6 +586,20 @@ main.chat-main-container{padding:0;overflow:hidden}
 
 /* ─── Responsive ─── */
 @media(max-width:700px){
+  .sidebar{position:sticky;top:0;bottom:auto;width:100%;border-right:0;border-bottom:1px solid var(--border)}
+  .sidebar-logo{padding:.6rem 1rem .3rem;font-size:.95rem}
+  .sidebar-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.2rem;padding:.3rem .5rem}
+  .sidebar-btn{min-width:0;font-size:.75rem;padding:.4rem .5rem;gap:.35rem}
+  .sidebar-svg{width:15px;height:15px}
+  .sidebar-count{display:none}
+  .sidebar-bottom{flex-direction:row;align-items:center;padding:.2rem .5rem}
+  .sidebar-bottom>.sidebar-btn{width:auto;flex:0 1 auto}
+  .sidebar-row-inline{margin-left:auto;padding:0}
+  .sidebar-version{display:none}
+  .app-content{margin-left:0;min-height:0}
+  .page-bar{flex-wrap:wrap;padding:.7rem 1rem;gap:.35rem .75rem}
+  .page-bar-subtitle{font-size:.75rem}
+  .memory-page{padding:1rem}
   header,.search-wrap,.filter-bar,main{padding-left:1rem;padding-right:1rem}
   .card{grid-template-columns:auto 1fr auto;gap:.5rem}
   .card-meta,.card-time{grid-column:2/4;margin-top:.2rem}

@@ -71,10 +71,10 @@ func Compute(sessions []provider.Session, inv *inventory.Inventory) *AdoptionSta
 }
 
 type toolAgg struct {
-	first    time.Time
-	last     time.Time
-	count    int
-	daySet   map[string]bool
+	first  time.Time
+	last   time.Time
+	count  int
+	daySet map[string]bool
 }
 
 func buildToolStats(sessions []provider.Session) map[string]*toolAgg {
@@ -164,7 +164,7 @@ func buildTimeline(_ []provider.Session, inv *inventory.Inventory, toolMap map[s
 				Date:     f.Modified,
 				Type:     "instruction-file",
 				Category: "config",
-				Title:    f.Type + " created",
+				Title:    f.Type + " updated",
 				Detail:   f.Path,
 				Project:  f.ProjectName,
 			})
@@ -189,7 +189,7 @@ func buildTimeline(_ []provider.Session, inv *inventory.Inventory, toolMap map[s
 			}
 			events = append(events, TimelineEvent{
 				Date:     m.Modified,
-				Type:     "memory-created",
+				Type:     "memory-updated",
 				Category: "memory",
 				Title:    "Memory: " + m.Name,
 				Detail:   m.Description,

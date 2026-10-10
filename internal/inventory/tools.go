@@ -22,6 +22,11 @@ type toolDef struct {
 
 var toolDefs = []toolDef{
 	{
+		ID: "dsh", Name: "DeepSeek Harness", Binary: "dsh",
+		ConfigDir: ".dsh", DataDir: ".dsh/sessions", VersionFlag: "--version",
+		InstallHint: "npm install -g @deepseek-ai/dsh",
+	},
+	{
 		ID: "claude", Name: "Claude Code", Binary: "claude",
 		ConfigDir: ".claude", DataDir: ".claude/projects",
 		VersionFlag: "--version",
@@ -87,25 +92,25 @@ var toolDefs = []toolDef{
 	},
 	{
 		ID: "goose", Name: "Goose", Binary: "goose",
-		ConfigDir: ".config/goose",
+		ConfigDir:   ".config/goose",
 		VersionFlag: "--version",
 		InstallHint: "Download from github.com/block/goose/releases",
 	},
 	{
 		ID: "amp", Name: "Amp", Binary: "amp",
-		ConfigDir: ".config/amp",
+		ConfigDir:   ".config/amp",
 		VersionFlag: "--version",
 		InstallHint: "npm install -g @sourcegraph/amp",
 	},
 	{
 		ID: "devin", Name: "Devin", Binary: "devin",
-		ConfigDir: ".config/devin",
+		ConfigDir:   ".config/devin",
 		VersionFlag: "--version",
 		InstallHint: "Download from devin.ai",
 	},
 	{
 		ID: "amazonq", Name: "Amazon Q Developer", Binary: "q",
-		ConfigDir: ".aws/amazonq",
+		ConfigDir:   ".aws/amazonq",
 		VersionFlag: "--version",
 		InstallHint: "Download from aws.amazon.com/q/developer",
 	},
@@ -115,7 +120,7 @@ var toolDefs = []toolDef{
 	},
 	{
 		ID: "windsurf", Name: "Windsurf", Binary: "windsurf",
-		ConfigDir: ".codeium/windsurf",
+		ConfigDir:   ".codeium/windsurf",
 		InstallHint: "Download from windsurf.com",
 	},
 	{
@@ -171,6 +176,9 @@ func scanTools() []ToolInfo {
 
 		if def.ConfigDir != "" {
 			dir := filepath.Join(home, def.ConfigDir)
+			if def.ID == "dsh" && os.Getenv("DSH_HOME") != "" {
+				dir = os.Getenv("DSH_HOME")
+			}
 			if info, err := os.Stat(dir); err == nil && info.IsDir() {
 				t.ConfigDir = dir
 				if !t.Installed {
@@ -181,6 +189,9 @@ func scanTools() []ToolInfo {
 
 		if def.DataDir != "" {
 			dir := filepath.Join(home, def.DataDir)
+			if def.ID == "dsh" && os.Getenv("DSH_HOME") != "" {
+				dir = filepath.Join(os.Getenv("DSH_HOME"), "sessions")
+			}
 			if info, err := os.Stat(dir); err == nil && info.IsDir() {
 				t.DataDir = dir
 			}

@@ -1,7 +1,5 @@
 <script>
-  import { onMount } from "svelte";
   import { providerColors, providerLabels, relativeTime, computeDashboardData } from "../lib/utils.js";
-  import { fetchBoards } from "../lib/api.js";
 
   let { sessions, onnavigate, onlaunch, onfilterby, mcpEnabled = false } = $props();
   let mcpHintDismissed = $state(localStorage.getItem("vc-mcp-hint-dismissed") === "1");
@@ -10,7 +8,6 @@
     localStorage.setItem("vc-mcp-hint-dismissed", "1");
     mcpHintDismissed = true;
   }
-  let boards = $state([]);
 
   let dashboardData = $derived.by(() => {
     const data = computeDashboardData(sessions);
@@ -38,44 +35,6 @@
 
   let activeSessions = $derived(sessions.filter(s => s.isActive));
   let totalEstCost = $derived(sessions.reduce((sum, s) => sum + (s.estCostUsd || 0), 0));
-  let inProgressTasks = $derived(boards.flatMap(b => (b.tasks || []).filter(t => t.status === "in-progress")));
-
-  let agentRuns = $state([]);
-  let agentLog = $state({ open: false, taskId: "", stdout: "", status: "", recent: "" });
-
-  async function loadAgents() {
-    try {
-      const r = await fetch("/api/agents");
-      if (r.ok) agentRuns = await r.json();
-    } catch { /* ignore */ }
-  }
-
-  async function stopAgent(taskId) {
-    try {
-      await fetch(`/api/agents/${taskId}/stop`, { method: "POST" });
-      setTimeout(loadAgents, 1000);
-    } catch { /* ignore */ }
-  }
-
-  async function viewLog(taskId) {
-    try {
-      const r = await fetch(`/api/agents/${encodeURIComponent(taskId)}/log`);
-      if (r.ok) {
-        const d = await r.json();
-        agentLog = { open: true, taskId, ...d };
-      }
-    } catch { /* ignore */ }
-  }
-
-  let agentPollTimer;
-  onMount(async () => {
-    try { boards = await fetchBoards(); } catch { /* optional */ }
-    loadAgents();
-    agentPollTimer = setInterval(loadAgents, 5000);
-  });
-
-  import { onDestroy } from "svelte";
-  onDestroy(() => { clearInterval(agentPollTimer); });
 </script>
 
 <div class="dash">
@@ -98,61 +57,6 @@
       <span class="metric-label">est. cost</span>
     </div>
   </div>
-
-  <!-- Running agents -->
-  {#if agentRuns.length > 0}
-    {@const runningCount = agentRuns.filter(r => r.status === "running").length}
-    {@const recentRuns = [...agentRuns].sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt)).slice(0, 4)}
-    <div class="agents-panel" class:agents-active={runningCount > 0}>
-      <div class="agents-header">
-        <h3 class="agents-title">Agents ({runningCount} running)</h3>
-        <button class="agents-viewall" onclick={() => onnavigate("agents")}>View all ({agentRuns.length})</button>
-      </div>
-      {#each recentRuns as run (run.taskId)}
-        <div class="agent-row">
-          {#if run.status === "running"}
-            <span class="agent-pulse"></span>
-          {:else if run.status === "completed"}
-            <span class="agent-dot agent-done">&#10003;</span>
-          {:else}
-            <span class="agent-dot agent-fail">&#10005;</span>
-          {/if}
-          <div class="agent-info">
-            <span class="agent-task">{run.taskTitle || run.taskId}</span>
-            <span class="agent-meta">{run.tool}{run.model ? " · " + run.model : ""} · {run.status === "running" ? run.elapsed : run.status}</span>
-          </div>
-          {#if run.logPath}
-            <button class="btn btn-sm" onclick={() => viewLog(run.taskId)} title="View output">Log</button>
-          {/if}
-          {#if run.status === "running"}
-            <button class="btn btn-sm btn-danger" onclick={() => stopAgent(run.taskId)} title="Stop agent">Stop</button>
-          {/if}
-        </div>
-      {/each}
-    </div>
-  {/if}
-
-  {#if agentLog.open}
-    <div class="agent-log-panel">
-      <div class="agent-log-header">
-        <span>Agent: {agentLog.taskId}</span>
-        <div>
-          <button class="btn btn-sm" onclick={() => viewLog(agentLog.taskId)}>Refresh</button>
-          <button class="btn btn-sm" onclick={() => { agentLog = { open: false, taskId: "", stdout: "", status: "", recent: "" }; }}>Close</button>
-        </div>
-      </div>
-      {#if agentLog.status}
-        <div class="agent-log-section">STATUS.md</div>
-        <pre class="agent-log-content">{agentLog.status}</pre>
-      {/if}
-      {#if agentLog.recent}
-        <div class="agent-log-section">Recent activity</div>
-        <pre class="agent-log-content">{agentLog.recent}</pre>
-      {/if}
-      <div class="agent-log-section">Stdout</div>
-      <pre class="agent-log-content">{agentLog.stdout || "(empty)"}</pre>
-    </div>
-  {/if}
 
   <!-- Two-column layout -->
   <div class="dash-grid">
@@ -187,40 +91,8 @@
       </div>
     </div>
 
-    <!-- Right: boards + recent -->
+    <!-- Right: recent sessions -->
     <div class="dash-col">
-      <div class="dash-card">
-        <div class="dash-card-header">
-          <h3 class="dash-card-title">Planner</h3>
-          <button class="dash-link" onclick={() => onnavigate("planner")}>{boards.length > 0 ? "Open" : "Create"} &rarr;</button>
-        </div>
-        {#if boards.length > 0}
-          {#each boards as b (b.name)}
-            {@const active = (b.tasks || []).filter(t => t.status !== "archived")}
-            {@const working = active.filter(t => t.status === "in-progress").length}
-            <button class="board-row" onclick={() => onnavigate("planner")}>
-              <span class="board-row-name">{b.name}</span>
-              <span class="board-row-stats">
-                {active.length} tasks
-                {#if working > 0}<span class="board-row-active">&#9679; {working}</span>{/if}
-              </span>
-            </button>
-          {/each}
-          {#if inProgressTasks.length > 0}
-            <div class="in-progress-list">
-              {#each inProgressTasks as t (t.id)}
-                <div class="in-progress-item">
-                  <span class="in-progress-dot"></span>
-                  <span class="in-progress-title">{truncate(t.title, 40)}</span>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        {:else}
-          <p class="dash-empty">No boards yet — track agentic tasks with cost per feature.</p>
-        {/if}
-      </div>
-
       {#if dashboardData.recentSessions.length > 0}
         <div class="dash-card">
           <div class="dash-card-header">
@@ -245,7 +117,7 @@
     <div class="mcp-hint">
       <div class="mcp-hint-content">
         <strong>Connect your agents</strong>
-        <span>Enable MCP in Settings and add <code>.mcp.json</code> to your project — your AI agents can then track tasks, link sessions, and report costs automatically.</span>
+        <span>Enable MCP in Settings and add <code>.mcp.json</code> to your project — your agents can find previous sessions, retrieve context, and inspect usage across tools.</span>
       </div>
       <div class="mcp-hint-actions">
         <button class="btn btn-sm btn-primary" onclick={() => onnavigate("settings")}>Enable MCP</button>
@@ -277,7 +149,6 @@
   .dash-card-header .dash-card-title { margin: 0; }
   .dash-link { background: none; border: none; font-family: inherit; font-size: .75rem; color: var(--primary); cursor: pointer; padding: 0; }
   .dash-link:hover { text-decoration: underline; }
-  .dash-empty { font-size: .8rem; color: var(--text-muted); margin: 0; }
 
   /* Active sessions */
   .active-row { display: flex; align-items: center; gap: .5rem; width: 100%; padding: .35rem .5rem;
@@ -301,19 +172,6 @@
   .tool-count { color: var(--text-muted); font-size: .72rem; }
   .tool-active { color: var(--success); font-size: .6rem; }
 
-  /* Boards */
-  .board-row { display: flex; align-items: center; justify-content: space-between; width: 100%;
-    padding: .35rem .5rem; background: none; border: 1px solid var(--border); border-radius: var(--radius-sm);
-    cursor: pointer; font-family: inherit; color: var(--text); text-align: left; margin-bottom: .3rem; transition: border-color .15s; }
-  .board-row:hover { border-color: var(--primary); }
-  .board-row-name { font-size: .82rem; font-weight: 600; }
-  .board-row-stats { font-size: .72rem; color: var(--text-muted); display: flex; gap: .4rem; }
-  .board-row-active { color: var(--success); }
-  .in-progress-list { margin-top: .3rem; padding-top: .3rem; border-top: 1px solid var(--border); }
-  .in-progress-item { display: flex; align-items: center; gap: .4rem; font-size: .75rem; color: var(--text-secondary); padding: .15rem 0; }
-  .in-progress-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--primary); flex-shrink: 0; }
-  .in-progress-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
   /* Recent */
   .recent-row { display: flex; align-items: center; gap: .5rem; width: 100%; padding: .3rem .5rem;
     background: none; border: none; cursor: pointer; font-family: inherit; color: var(--text);
@@ -335,30 +193,6 @@
   .mcp-hint-content span { color: var(--text-secondary); }
   .mcp-hint-content code { font-size: .75rem; background: var(--surface); padding: .1rem .3rem; border-radius: 3px; }
   .mcp-hint-actions { display: flex; gap: .4rem; flex-shrink: 0; }
-
-  /* Agents panel */
-  .agents-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: .8rem; margin-bottom: 1rem; }
-  .agents-panel.agents-active { border-color: var(--success); }
-  .agents-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .5rem; }
-  .agents-title { font-size: .85rem; font-weight: 600; color: var(--success); margin: 0; }
-  .agents-viewall {
-    background: none; border: none; color: var(--primary); font-size: .75rem;
-    cursor: pointer; font-family: inherit; text-decoration: underline;
-  }
-  .agent-row { display: flex; align-items: center; gap: .6rem; padding: .4rem 0; border-bottom: 1px solid var(--border); }
-  .agent-row:last-child { border-bottom: none; }
-  .agent-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--success); animation: pulse 2s infinite; flex-shrink: 0; }
-  .agent-dot { width: 16px; height: 16px; font-size: .7rem; text-align: center; line-height: 16px; border-radius: 50%; flex-shrink: 0; }
-  .agent-done { background: var(--success-dim, rgba(22,163,98,.15)); color: var(--success); }
-  .agent-fail { background: var(--danger-dim, rgba(239,68,68,.15)); color: var(--danger); }
-  .agent-info { flex: 1; min-width: 0; }
-  .agent-task { display: block; font-size: .82rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .agent-meta { display: block; font-size: .7rem; color: var(--text-muted); }
-  .agent-log-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 1rem; }
-  .agent-log-header { display: flex; align-items: center; justify-content: space-between; padding: .5rem .8rem; border-bottom: 1px solid var(--border); font-size: .82rem; font-weight: 600; }
-  .agent-log-header div { display: flex; gap: .3rem; }
-  .agent-log-section { font-size: .72rem; font-weight: 600; color: var(--text-secondary); padding: .3rem .8rem; border-bottom: 1px solid var(--border); }
-  .agent-log-content { font-size: .72rem; padding: .6rem .8rem; margin: 0; max-height: 200px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; color: var(--text-secondary); background: var(--bg); }
 
   @media (max-width: 700px) {
     .dash-grid { grid-template-columns: 1fr; }

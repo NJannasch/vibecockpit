@@ -10,32 +10,22 @@ import (
 )
 
 type Config struct {
-	Version       string   `yaml:"version,omitempty"`
-	Terminal      string   `yaml:"terminal"`
-	CustomTermCmd string   `yaml:"custom_terminal_cmd,omitempty"`
-	NewProjectDir string   `yaml:"new_project_dir"`
-	Theme         string   `yaml:"theme,omitempty"`
-	SortBy        string   `yaml:"sort_by,omitempty"`
-	GroupBy       string            `yaml:"group_by,omitempty"`
-	DisabledProviders []string                `yaml:"disabled_providers,omitempty"`
-	ProviderPaths map[string]string          `yaml:"provider_paths,omitempty"`
-	PluginConfigs   map[string]map[string]any `yaml:"plugins,omitempty"`
-	RemoteSources   []map[string]any          `yaml:"remote_sources,omitempty"`
-	ExtraPath       []string                  `yaml:"extra_path,omitempty"`
-	AgentPrompt      string                    `yaml:"agent_prompt,omitempty"`
-	ToolConfigFiles  map[string]string         `yaml:"tool_config_files,omitempty"`
-	EnableMCP        bool                      `yaml:"enable_mcp,omitempty"`
-	EnableScanner   bool                      `yaml:"enable_scanner,omitempty"`
-	ScanSkipRules   []string                  `yaml:"scan_skip_rules,omitempty"`
-	ScanExtraHints  []string                  `yaml:"scan_extra_hints,omitempty"`
-}
-
-var Models = []string{
-	"claude-opus-4-7",
-	"claude-opus-4-6[1m]",
-	"claude-opus-4-6",
-	"claude-sonnet-4-6",
-	"claude-haiku-4-5-20251001",
+	Version           string                    `yaml:"version,omitempty"`
+	Terminal          string                    `yaml:"terminal"`
+	CustomTermCmd     string                    `yaml:"custom_terminal_cmd,omitempty"`
+	NewProjectDir     string                    `yaml:"new_project_dir"`
+	Theme             string                    `yaml:"theme,omitempty"`
+	SortBy            string                    `yaml:"sort_by,omitempty"`
+	GroupBy           string                    `yaml:"group_by,omitempty"`
+	DisabledProviders []string                  `yaml:"disabled_providers,omitempty"`
+	ProviderPaths     map[string]string         `yaml:"provider_paths,omitempty"`
+	PluginConfigs     map[string]map[string]any `yaml:"plugins,omitempty"`
+	RemoteSources     []map[string]any          `yaml:"remote_sources,omitempty"`
+	ExtraPath         []string                  `yaml:"extra_path,omitempty"`
+	EnableMCP         bool                      `yaml:"enable_mcp,omitempty"`
+	EnableScanner     bool                      `yaml:"enable_scanner,omitempty"`
+	ScanSkipRules     []string                  `yaml:"scan_skip_rules,omitempty"`
+	ScanExtraHints    []string                  `yaml:"scan_extra_hints,omitempty"`
 }
 
 var allTerminals = []string{

@@ -21,33 +21,26 @@
   import Memory from "./components/Memory.svelte";
   import CostsDashboard from "./components/CostsDashboard.svelte";
   import ToolInventory from "./components/ToolInventory.svelte";
-  import BoardView from "./components/BoardView.svelte";
-  import AgentMonitor from "./components/AgentMonitor.svelte";
-  import Scheduler from "./components/Scheduler.svelte";
-  import ChatView from "./components/ChatView.svelte";
 
   // ─── Reactive State (Svelte 5 runes) ───
 
-  const validPages = ["dashboard", "planner", "agents", "scheduler", "chat", "sessions", "costs", "inventory", "settings"];
-  const redirects = { stats: "dashboard", security: "inventory", mcp: "settings", boards: "planner" };
+  const validPages = ["dashboard", "sessions", "memory", "usage", "inventory", "settings"];
+  const redirects = { stats: "dashboard", security: "inventory", mcp: "settings", costs: "usage" };
   function pageFromPath() {
     const p = window.location.pathname.replace(/^\/+/, "").split("/")[0];
     if (redirects[p]) return redirects[p];
     return validPages.includes(p) ? p : "dashboard";
   }
   let page = $state(pageFromPath());
-  let openModal = $state(null); // "newProject" | "resume" | "delete" | null
+  let openModal = $state(null); // "newProject" | "settings" | "delete" | null
   let toasts = $state([]);
   let newProjectDir = $state("");
   let newProjectTool = $state("");
-  let newProjectModel = $state("");
   let lastScanned = $state(null);
   let scanning = $state(false);
   let scanStatus = $state({ state: "idle", findings: [], findingCount: 0, sessionsDone: 0, sessionsTotal: 0 });
   let scanPollTimer = $state(null);
   let pendingDelete = $state(null);
-  let pendingResume = $state(null);
-  let resumeModel = $state("");
   let collapsedGroups = $state(new Set());
   let collapsedTreeNodes = $state(new Set());
   let showWizard = $state(false);
@@ -71,13 +64,6 @@
   let mcpAuditExpanded = $state(new Set());
 
 
-  const agentToolDefaults = {
-    claude: { files: ".mcp.json", globalDir: "~/.claude/" },
-    codex: { files: "codex.json, .codex/config.toml", globalDir: "~/.codex/" },
-    gemini: { files: ".gemini/settings.json", globalDir: "~/.gemini/" },
-    opencode: { files: "opencode.json", globalDir: "~/.config/opencode/" },
-    cursor: { files: ".cursor/mcp.json", globalDir: "~/.cursor/" },
-  };
   let mcpAuditSearch = $state("");
   let mcpAuditPage = $state(0);
   const mcpAuditPageSize = 20;
@@ -129,7 +115,6 @@
     unsubGroup();
     unsubActiveFilters();
     stopAutoRefresh();
-    if (notifTimer) clearInterval(notifTimer);
     window.removeEventListener("popstate", handlePopState);
   });
 
@@ -166,24 +151,6 @@
     page = pageFromPath();
   }
 
-  let notifTimer;
-
-  function startNotificationPolling() {
-    notifTimer = setInterval(async () => {
-      try {
-        const r = await fetch("/api/notifications");
-        if (!r.ok) return;
-        const notifs = await r.json();
-        for (const n of notifs) {
-          showToast(n.message, n.type === "completed" ? "success" : "error");
-          if (Notification.permission === "granted") {
-            new Notification(n.title, { body: n.message });
-          }
-        }
-      } catch { /* ignore */ }
-    }, 5000);
-  }
-
   onMount(async () => {
     window.addEventListener("popstate", handlePopState);
     await loadConfig();
@@ -195,8 +162,6 @@
     }
     await refresh(false);
     startAutoRefresh();
-    if (Notification.permission === "default") Notification.requestPermission();
-    startNotificationPolling();
   });
 
   function wizardToggle(id) {
@@ -250,7 +215,9 @@
   // ─── Navigation ───
 
   function navigateTo(p) {
-    page = p;
+    p = redirects[p] || p;
+    page = validPages.includes(p) ? p : "dashboard";
+    p = page;
     const url = p === "dashboard" ? "/" : "/" + p;
     if (window.location.pathname !== url) {
       history.pushState({ page: p }, "", url);
@@ -344,11 +311,7 @@
 
   // ─── Launch / Resume ───
 
-  function launch(sessionId, provider, e) {
-    if (e?.shiftKey) {
-      showModelPicker(sessionId, provider);
-      return;
-    }
+  function launch(sessionId, provider) {
     doLaunch(sessionId, provider);
   }
 
@@ -357,9 +320,9 @@
   let settingsSavedTimer = $state(null);
   let settingsTab = $state("general");
 
-  async function doLaunch(sessionId, provider, modelOverride) {
+  async function doLaunch(sessionId, provider) {
     try {
-      const data = await launchSession(sessionId, provider, modelOverride);
+      const data = await launchSession(sessionId, provider);
       if (data.error) {
         if (data.error.includes("PATH")) {
           showToast(
@@ -377,28 +340,11 @@
           showToast(data.error, "error");
         }
       } else {
-        showToast("Session launched" + (modelOverride ? " with " + modelOverride : ""), "success");
+        showToast("Session launched", "success");
       }
     } catch (err) {
       showToast("Failed: " + err.message, "error");
     }
-  }
-
-  function showModelPicker(sessionId, provider) {
-    const sess = sessionList.find((s) => s.id === sessionId);
-    const models = configData.models || [];
-    const current = sess ? sess.model : "";
-    pendingResume = { sessionId, provider, current, models };
-    resumeModel = current || (models.length > 0 ? models[0] : "");
-    openModal = "resume";
-  }
-
-  function confirmResume() {
-    if (!pendingResume) return;
-    const modelOverride = resumeModel !== pendingResume.current ? resumeModel : undefined;
-    doLaunch(pendingResume.sessionId, pendingResume.provider, modelOverride);
-    openModal = null;
-    pendingResume = null;
   }
 
   // ─── Delete ───
@@ -436,7 +382,6 @@
   function showNewProject() {
     newProjectDir = configData.newProjectDir ? configData.newProjectDir + "/" : "";
     newProjectTool = availableTools[0] || "claude";
-    newProjectModel = "";
     openModal = "newProject";
   }
 
@@ -444,7 +389,7 @@
     const dir = newProjectDir.trim();
     if (!dir) return;
     try {
-      const data = await apiCreateProject(dir, newProjectTool, newProjectModel || undefined);
+      const data = await apiCreateProject(dir, newProjectTool);
       if (data.error) {
         showToast(data.error, "error");
       } else {
@@ -719,14 +664,6 @@
     return entries.map(([k, v]) => `${k}=${v}`).join(", ");
   }
 
-  // ─── Resume model list ───
-
-  let resumeModelList = $derived.by(() => {
-    if (!pendingResume) return [];
-    const current = pendingResume.current;
-    const models = pendingResume.models || [];
-    return current ? [current, ...models.filter((m) => m !== current)] : models;
-  });
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -742,22 +679,6 @@
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
       <span class="sidebar-label">Dashboard</span>
     </button>
-    <button class="sidebar-btn" class:active={page === "planner"} onclick={() => navigateTo("planner")}>
-      <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
-      <span class="sidebar-label">Planner</span>
-    </button>
-    <button class="sidebar-btn" class:active={page === "agents"} onclick={() => navigateTo("agents")}>
-      <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-      <span class="sidebar-label">Agents</span>
-    </button>
-    <button class="sidebar-btn" class:active={page === "scheduler"} onclick={() => navigateTo("scheduler")} title="Scheduled agent jobs">
-      <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-      <span class="sidebar-label">Scheduler</span>
-    </button>
-    <button class="sidebar-btn" class:active={page === "chat"} onclick={() => navigateTo("chat")} title="Chat with AI agent">
-      <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
-      <span class="sidebar-label">Chat</span>
-    </button>
     <button class="sidebar-btn" class:active={page === "sessions"} onclick={() => navigateTo("sessions")}>
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
       <span class="sidebar-label">Sessions</span>
@@ -767,9 +688,9 @@
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/><path d="M11 8v3l2 2" stroke-linecap="round"/></svg>
       <span class="sidebar-label">Memory</span>
     </button>
-    <button class="sidebar-btn" class:active={page === "costs"} onclick={() => navigateTo("costs")}>
+    <button class="sidebar-btn" class:active={page === "usage"} onclick={() => navigateTo("usage")}>
       <svg class="sidebar-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg>
-      <span class="sidebar-label">Costs</span>
+      <span class="sidebar-label">Usage</span>
       {#if totalEstCost > 0}<span class="sidebar-count">~${totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)}</span>{/if}
     </button>
     <button class="sidebar-btn" class:active={page === "inventory"} onclick={() => navigateTo("inventory")}>
@@ -932,7 +853,7 @@
     <div class="onboarding">
       <div class="onboarding-icon">&#9670;</div>
       <h2>Welcome to VibeCockpit</h2>
-      <p>Your AI coding control plane. VibeCockpit auto-detects sessions from Claude Code, Codex, Copilot, Gemini, OpenCode, and more.</p>
+      <p>Find and continue previous work across your AI coding tools. VibeCockpit auto-detects sessions from Claude Code, Codex, Copilot, Gemini, OpenCode, and more.</p>
       <div class="steps">
         <div class="step">
           <span class="step-num">1</span>
@@ -952,7 +873,7 @@
           <span class="step-num">3</span>
           <div>
             <h4>Connect agents via MCP</h4>
-            <p>Add <code>.mcp.json</code> to your project and agents can track tasks and costs</p>
+            <p>Add <code>.mcp.json</code> to your project and agents can find sessions and retrieve prior context</p>
           </div>
         </div>
       </div>
@@ -1026,7 +947,7 @@
             {@const displaySummary = summary.length > 120 ? summary.slice(0, 117) + "..." : summary}
             {@const model = shortModel(s.model)}
             {@const hp = homePath(s.projectPath)}
-            <div class={s.isActive ? "card active" : "card"} role="button" tabindex="0" onclick={(e) => launch(s.id, s.provider, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(s.id, s.provider, e); } }}>
+            <div class={s.isActive ? "card active" : "card"} role="button" tabindex="0" onclick={() => launch(s.id, s.provider)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(s.id, s.provider); } }}>
               <div class="card-status"></div>
               <div class="card-main">
                 <div class="card-project">
@@ -1054,9 +975,8 @@
               </div>
               <div class="card-time">{relativeTime(s.modified)}</div>
               <div class="card-actions">
-                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button>
-                <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
-                {#if !s.isActive}
+                <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }} title={s.provider === "dsh" ? "Open DSH and select this session" : "Resume session"}>{s.provider === "dsh" ? "Open DSH" : "Resume"}</button>
+                {#if !s.isActive && s.provider !== "dsh"}
                   <button
                     class="card-del"
                     onclick={(e) => { e.stopPropagation(); confirmDelete(s.id, s.provider, s.projectName); }}
@@ -1077,7 +997,7 @@
         {@const displaySummary = summary.length > 120 ? summary.slice(0, 117) + "..." : summary}
         {@const model = shortModel(s.model)}
         {@const hp = homePath(s.projectPath)}
-        <div class={s.isActive ? "card active" : "card"} role="button" tabindex="0" onclick={(e) => launch(s.id, s.provider, e)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(s.id, s.provider, e); } }}>
+        <div class={s.isActive ? "card active" : "card"} role="button" tabindex="0" onclick={() => launch(s.id, s.provider)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); launch(s.id, s.provider); } }}>
           <div class="card-status"></div>
           <div class="card-main">
             <div class="card-project">
@@ -1105,9 +1025,8 @@
           </div>
           <div class="card-time">{relativeTime(s.modified)}</div>
           <div class="card-actions">
-            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }}>Resume</button>
-            <button class="btn btn-sm btn-ghost" onclick={(e) => { e.stopPropagation(); showModelPicker(s.id, s.provider); }} title="Resume with different model">&#9881; Model</button>
-            {#if !s.isActive}
+            <button class="btn btn-sm btn-primary" onclick={(e) => { e.stopPropagation(); launch(s.id, s.provider); }} title={s.provider === "dsh" ? "Open DSH and select this session" : "Resume session"}>{s.provider === "dsh" ? "Open DSH" : "Resume"}</button>
+            {#if !s.isActive && s.provider !== "dsh"}
               <button
                 class="card-del"
                 onclick={(e) => { e.stopPropagation(); confirmDelete(s.id, s.provider, s.projectName); }}
@@ -1124,43 +1043,11 @@
     VibeCockpit scans your local AI tool directories (e.g. <code>~/.claude</code>, <code>~/.codex</code>) to discover sessions, configs, and extensions. All analysis happens entirely on your machine — no data is sent anywhere.
   </div>
 </main>
-{:else if page === "planner"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Planner</h1>
-    <span class="page-bar-subtitle">Plan and track agentic tasks</span>
-  </div>
-  <main>
-    <BoardView sessions={sessionList} />
-  </main>
-{:else if page === "agents"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Agents</h1>
-    <span class="page-bar-subtitle">Monitor spawned agents</span>
-  </div>
-  <main>
-    <AgentMonitor onnavigate={navigateTo} />
-  </main>
-{:else if page === "scheduler"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Scheduler</h1>
-    <span class="page-bar-subtitle">Cron-based agent jobs</span>
-  </div>
-  <main>
-    <Scheduler />
-  </main>
-{:else if page === "chat"}
-  <div class="page-bar">
-    <h1 class="page-bar-title">Chat</h1>
-    <span class="page-bar-subtitle">Conversational AI with MCP tools</span>
-  </div>
-  <main class="chat-main-container">
-    <ChatView />
-  </main>
 {:else if page === "memory"}
   <Memory onlaunch={(id, prov) => launch(id, prov)} />
-{:else if page === "costs"}
+{:else if page === "usage"}
   <div class="page-bar">
-    <h1 class="page-bar-title">Costs</h1>
+    <h1 class="page-bar-title">Usage</h1>
     <span class="page-bar-subtitle">~${totalEstCost >= 1000 ? (totalEstCost/1000).toFixed(1) + "k" : totalEstCost.toFixed(0)} estimated across all sessions</span>
   </div>
   <main>
@@ -1181,7 +1068,6 @@
   <div class="page-bar">
     <h1 class="page-bar-title">Settings</h1>
     <button class="settings-tab" class:active={settingsTab === "general"} onclick={() => { settingsTab = "general"; }}>General</button>
-    <button class="settings-tab" class:active={settingsTab === "agent"} onclick={() => { settingsTab = "agent"; }}>Agent</button>
     {#if configData.enableMcp}
       <button class="settings-tab" class:active={settingsTab === "mcp"} onclick={() => { settingsTab = "mcp"; loadMCPAudit(); }}>MCP</button>
     {/if}
@@ -1189,121 +1075,12 @@
   <main>
     {#if settingsTab === "general"}
       {@render settingsPage()}
-    {:else if settingsTab === "agent"}
-      {@render agentSettingsPage()}
     {:else if settingsTab === "mcp"}
       {@render mcpPage()}
     {/if}
   </main>
 {/if}
 </div>
-
-{#snippet agentSettingsPage()}
-  {@const save = (updater) => {
-    const u = updater(configData);
-    config.set(u);
-    saveConfig(u);
-  }}
-  <div class="settings-page">
-    <div class="settings-card">
-      <h3 class="settings-section">Agent Prompt</h3>
-      <p style="color:var(--text-muted);font-size:.82rem;margin:0 0 .5rem">
-        This prompt is prepended to every task when spawning an agent via <code>vibecockpit run</code> or the Run button.
-      </p>
-      <textarea
-        style="width:100%;min-height:100px;font-size:.82rem;padding:.5rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-family:inherit;resize:vertical;box-sizing:border-box"
-        value={configData.agentPrompt || "IMPORTANT: Commit your changes with descriptive commit messages before finishing. Write your progress to .vibecockpit/STATUS.md including what you did, what's left, and any blockers. Update both before exiting."}
-        onchange={(e) => save(c => ({...c, agentPrompt: e.target.value}))}
-        placeholder="Instructions prepended to every agent task prompt..."
-      ></textarea>
-    </div>
-
-    <div class="settings-card">
-      <h3 class="settings-section">Ralph Loop Defaults</h3>
-      <div class="settings-row">
-        <div class="settings-label">
-          <span>Default max iterations</span>
-          <span class="field-hint">How many times to auto-retry when acceptance criteria fail. Applied to new tasks.</span>
-        </div>
-        <input type="number" min="1" max="10" style="width:4rem" value={configData.defaultMaxIterations || 1}
-          onchange={(e) => save(c => ({...c, defaultMaxIterations: parseInt(e.target.value) || 1}))} />
-      </div>
-    </div>
-
-    <div class="settings-card">
-      <h3 class="settings-section">Allowed Tools (Claude Code dontAsk mode)</h3>
-      <p style="color:var(--text-muted);font-size:.82rem;margin:0 0 .5rem">
-        Tools the agent is allowed to use in headless mode. One per line. Default includes Read, Edit, Write, git, and common build tools.
-      </p>
-      <textarea
-        style="width:100%;min-height:80px;font-size:.78rem;padding:.5rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg);color:var(--text);font-family:monospace;resize:vertical;box-sizing:border-box"
-        value={configData.agentAllowedTools || "Read\nEdit\nWrite\nBash(git *)\nBash(go *)\nBash(npm *)\nBash(npx *)\nBash(make *)\nBash(python *)\nBash(cargo *)\nBash(node *)\nmcp__vibecockpit"}
-        onchange={(e) => save(c => ({...c, agentAllowedTools: e.target.value}))}
-        placeholder="One tool pattern per line..."
-      ></textarea>
-    </div>
-
-    <div class="settings-card">
-      <h3 class="settings-section">Tool Config Files</h3>
-      <p style="color:var(--text-muted);font-size:.82rem;margin:0 0 .5rem">
-        When spawning an agent, VibeCockpit copies config files into the worktree so the tool has its settings.
-      </p>
-      {#each Object.entries(agentToolDefaults) as [tool, info] (tool)}
-        {@const tcfg = configData.toolConfigFiles?.[tool] || ""}
-        {@const useCustom = tcfg.startsWith("custom:")}
-        {@const noGlobal = tcfg === "no-global" || tcfg.startsWith("no-global,")}
-        {@const noProject = tcfg === "no-project" || tcfg.includes("no-project")}
-        <div class="tool-config-row">
-          <div class="tool-config-header">
-            <span style="font-weight:600;font-size:.85rem">{tool}</span>
-            <span class="tool-config-files">{info.files}</span>
-          </div>
-          <div class="tool-config-options">
-            <label class="tool-config-option">
-              <input type="checkbox" checked={!useCustom && !noProject}
-                onchange={(e) => {
-                  if (!e.target.checked) {
-                    save(c => ({...c, toolConfigFiles: {...(c.toolConfigFiles || {}), [tool]: noGlobal ? "no-project,no-global" : "no-project"}}));
-                  } else {
-                    save(c => ({...c, toolConfigFiles: {...(c.toolConfigFiles || {}), [tool]: noGlobal ? "no-global" : ""}}));
-                  }
-                }} />
-              <span>Copy project config if available</span>
-            </label>
-            <label class="tool-config-option">
-              <input type="checkbox" checked={!useCustom && !noGlobal}
-                onchange={(e) => {
-                  if (!e.target.checked) {
-                    save(c => ({...c, toolConfigFiles: {...(c.toolConfigFiles || {}), [tool]: noProject ? "no-project,no-global" : "no-global"}}));
-                  } else {
-                    save(c => ({...c, toolConfigFiles: {...(c.toolConfigFiles || {}), [tool]: noProject ? "no-project" : ""}}));
-                  }
-                }} />
-              <span>Fall back to global config <code>{info.globalDir}</code></span>
-            </label>
-            <label class="tool-config-option">
-              <input type="checkbox" checked={useCustom}
-                onchange={(e) => {
-                  if (e.target.checked) {
-                    save(c => ({...c, toolConfigFiles: {...(c.toolConfigFiles || {}), [tool]: "custom:"}}));
-                  } else {
-                    save(c => ({...c, toolConfigFiles: {...(c.toolConfigFiles || {}), [tool]: ""}}));
-                  }
-                }} />
-              <span>Use custom path instead:</span>
-            </label>
-            {#if useCustom}
-              <input type="text" class="tool-config-custom"
-                value={tcfg.replace("custom:", "")}
-                onchange={(e) => save(c => ({...c, toolConfigFiles: {...(c.toolConfigFiles || {}), [tool]: "custom:" + e.target.value}}))}
-                placeholder="/absolute/path/to/config.json" />
-            {/if}
-          </div>
-        </div>
-      {/each}
-    </div>
-  </div>
-{/snippet}
 
 {#snippet mcpPage()}
   {@const toolColors = {
@@ -1315,11 +1092,8 @@
     get_stats: "#10b981",
     get_inventory: "#3b82f6",
     rescan: "#06b6d4",
-    list_boards: "#8b5cf6",
-    list_tasks: "#6366f1",
-    get_task: "#a78bfa",
-    update_task: "#f59e0b",
-    create_task: "#10b981"
+    search_memory: "#8b5cf6",
+    get_session_context: "#a78bfa"
   }}
   {@const toolCounts = mcpAuditLog.reduce((acc, e) => { acc[e.tool] = (acc[e.tool] || 0) + 1; return acc; }, {})}
   <div class="mcp-page">
@@ -1684,7 +1458,7 @@
   }
 }`}</pre>
         <p style="font-size:.78rem;color:var(--text-muted);margin:.6rem 0 0">
-          Tools: <code>list_sessions</code>, <code>search_sessions</code>, <code>get_session_detail</code>, <code>scan_secrets</code>, <code>get_costs</code>, <code>get_stats</code>, <code>get_inventory</code>, <code>rescan</code>
+          Tools: <code>list_sessions</code>, <code>search_sessions</code>, <code>search_memory</code>, <code>get_session_context</code>, <code>get_session_detail</code>, <code>scan_secrets</code>, <code>get_costs</code>, <code>get_stats</code>, <code>get_inventory</code>, <code>rescan</code>
         </p>
         <p style="font-size:.78rem;color:var(--text-muted);margin:.4rem 0 0">
           View tool call history in the <button class="link-btn" onclick={() => { settingsTab = "mcp"; loadMCPAudit(); }}>MCP tab</button>.
@@ -1754,15 +1528,6 @@
           {/each}
         </select>
       </div>
-      <div class="field" style="flex:1">
-        <label for="new-project-model">Model (optional)</label>
-        <select id="new-project-model" bind:value={newProjectModel}>
-          <option value="">Default</option>
-          {#each configData.models || [] as m (m)}
-            <option value={m}>{m}</option>
-          {/each}
-        </select>
-      </div>
     </div>
     <div class="field-hint">Creates the directory and launches the selected tool inside it.</div>
     <div class="actions">
@@ -1810,26 +1575,6 @@
     <div class="actions">
       <button class="btn" onclick={() => (openModal = null)}>Cancel</button>
       <button class="btn btn-primary" onclick={doSaveSettings}>Save</button>
-    </div>
-  </div>
-</div>
-
-<!-- Resume with Model Modal -->
-<div class="overlay" class:open={openModal === "resume"} role="dialog" aria-modal="true" tabindex="-1" onclick={onOverlayClick} onkeydown={(e) => { if (e.key === 'Escape') onOverlayClick(); }}>
-  <div class="modal" role="presentation">
-    <h2><span style="color:var(--primary)">&#9670;</span> Resume Session</h2>
-    <div class="field">
-      <label for="resume-model">Model</label>
-      <select id="resume-model" bind:value={resumeModel}>
-        {#each resumeModelList as m (m)}
-          <option value={m}>{m}{pendingResume && m === pendingResume.current ? " (current)" : ""}</option>
-        {/each}
-      </select>
-      <div class="field-hint">Pick a model to resume with. The 1M context variants give extended context windows.</div>
-    </div>
-    <div class="actions">
-      <button class="btn" onclick={() => (openModal = null)}>Cancel</button>
-      <button class="btn btn-primary" onclick={confirmResume}>Resume &rarr;</button>
     </div>
   </div>
 </div>

@@ -6,20 +6,18 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"vibecockpit/internal/config"
 	mcpserver "vibecockpit/internal/mcp"
 )
 
 // TestMCPHTTP_ToolsListRoundTrip wires up just enough of the web server
 // to exercise /mcp end-to-end: mux + handler + the real mcp.Server. We
-// don't go through Start() because the full Start() sets up scheduler,
-// chat, and a memory index — none of which the MCP transport actually
-// needs.
+// don't go through Start() because the full Start() opens a memory index
+// and starts background indexing, which the tools/list transport test does not need.
 func TestMCPHTTP_ToolsListRoundTrip(t *testing.T) {
-	cfg := &config.Config{EnableMCP: true}
-	mcp := mcpserver.NewServer(nil, "test", "/tmp", cfg, nil)
+	mcp := mcpserver.NewServer(nil, "test", "/tmp", nil)
 
 	s := &server{mcpServer: mcp}
 	mux := http.NewServeMux()
@@ -59,9 +57,12 @@ func TestMCPHTTP_ToolsListRoundTrip(t *testing.T) {
 	// Sanity: the search_memory tool we added in v0.14.0 must be in the list.
 	var found bool
 	for _, tool := range parsed.Result.Tools {
-		if name, _ := tool["name"].(string); name == "search_memory" {
+		name, _ := tool["name"].(string)
+		if name == "search_memory" {
 			found = true
-			break
+		}
+		if strings.Contains(name, "board") || strings.Contains(name, "task") || strings.Contains(name, "job") {
+			t.Errorf("removed execution/task tool %q is still exposed over HTTP", name)
 		}
 	}
 	if !found {
@@ -87,8 +88,7 @@ func TestMCPHTTP_DisabledReturns503(t *testing.T) {
 }
 
 func TestMCPHTTP_NotificationReturns204(t *testing.T) {
-	cfg := &config.Config{EnableMCP: true}
-	mcp := mcpserver.NewServer(nil, "test", "/tmp", cfg, nil)
+	mcp := mcpserver.NewServer(nil, "test", "/tmp", nil)
 
 	s := &server{mcpServer: mcp}
 	mux := http.NewServeMux()

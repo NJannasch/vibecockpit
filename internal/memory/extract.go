@@ -50,6 +50,8 @@ func ExtractMessages(dataPath string) ([]Message, error) {
 	}
 
 	switch strings.ToLower(filepath.Ext(dataPath)) {
+	case ".zstd":
+		return extractDSHMessages(dataPath)
 	case ".jsonl":
 		return extractJSONLMessages(dataPath)
 	case ".json":
@@ -77,6 +79,12 @@ func extractJSONLMessages(path string) ([]Message, error) {
 		return nil, nil
 	}
 	first := scanner.Bytes()
+	var header struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(first, &header) == nil && header.Type == "session" {
+		return extractDSHMessages(path)
+	}
 
 	if bytes.Contains(first, []byte(`"source"`)) && bytes.Contains(first, []byte(`"step_index"`)) {
 		return extractAgyMessages(first, scanner), nil
@@ -151,9 +159,9 @@ func extractAgyMessages(firstLine []byte, scanner *bufio.Scanner) []Message {
 		}
 		var entry struct {
 			Source    string `json:"source"`
-			Type     string `json:"type"`
-			Content  string `json:"content"`
-			Thinking string `json:"thinking"`
+			Type      string `json:"type"`
+			Content   string `json:"content"`
+			Thinking  string `json:"thinking"`
 			CreatedAt string `json:"created_at"`
 		}
 		if err := json.Unmarshal(line, &entry); err != nil {
@@ -290,8 +298,10 @@ func extractKimiMessages(firstLine []byte, scanner *bufio.Scanner) []Message {
 	}
 	return msgs
 }
+
 //   - a bare string ("hello there")
 //   - an array of content blocks ([{type:"text", text:"..."}, ...])
+//
 // Tool-use, image, and other non-text blocks are skipped.
 func decodeContent(raw json.RawMessage) string {
 	if len(raw) == 0 {

@@ -11,6 +11,7 @@ export const providerColors = {
   cursor: "#f97316",
   antigravity: "#10b981",
   kimi: "#6366f1",
+  dsh: "#4d6bfe",
 };
 
 /**
@@ -26,6 +27,7 @@ export const providerLabels = {
   cursor: "Cursor Agent",
   antigravity: "Antigravity",
   kimi: "Kimi Code",
+  dsh: "DeepSeek Harness",
 };
 
 /**
@@ -42,6 +44,7 @@ export const providerTypes = {
   antigravity: "cli",
   kimi: "cli",
   hermes: "agent",
+  dsh: "agent",
 };
 
 export function getProviderType(name) {

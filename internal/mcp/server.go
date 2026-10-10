@@ -12,15 +12,12 @@ import (
 	"time"
 
 	"vibecockpit/internal/audit"
-	"vibecockpit/internal/board"
-	"vibecockpit/internal/config"
 	"vibecockpit/internal/costs"
 	"vibecockpit/internal/inventory"
 	"vibecockpit/internal/memory"
 	"vibecockpit/internal/provider"
 	"vibecockpit/internal/sanitize"
 	"vibecockpit/internal/scanner"
-	"vibecockpit/internal/scheduler"
 	"vibecockpit/internal/search"
 	"vibecockpit/internal/stats"
 )
@@ -30,20 +27,18 @@ type Server struct {
 	version      string
 	workspaceDir string
 	audit        *audit.Logger
-	scheduler    *scheduler.Scheduler
-	mem          *memory.Index   // nil if init failed; search_memory still responds, just with no hits
+	mem          *memory.Index // nil if init failed; search_memory still responds, just with no hits
 	memIndexer   *memory.Indexer
 }
 
 // NewServer wires up the MCP handlers. Pass mem=nil when the memory
 // index is unavailable; the server still serves the rest of the API.
-func NewServer(providers []provider.Provider, version, workspaceDir string, cfg *config.Config, mem *memory.Index) *Server {
+func NewServer(providers []provider.Provider, version, workspaceDir string, mem *memory.Index) *Server {
 	s := &Server{
 		providers:    providers,
 		version:      version,
 		workspaceDir: workspaceDir,
 		audit:        audit.NewLogger(),
-		scheduler:    scheduler.New(cfg),
 		mem:          mem,
 	}
 	if mem != nil {
@@ -138,7 +133,7 @@ func (s *Server) toolDefinitions() []map[string]any {
 			"name":        "list_sessions",
 			"description": "List all AI coding sessions across all detected tools (Claude Code, Codex, Copilot, Gemini, OpenCode, remote). Returns sanitized session metadata.",
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"provider": map[string]any{
 						"type":        "string",
@@ -155,7 +150,7 @@ func (s *Server) toolDefinitions() []map[string]any {
 			"name":        "search_sessions",
 			"description": "Fuzzy search across all coding sessions. Supports structured filters like 'model:opus', 'branch:main', 'active'. Returns sanitized results ranked by relevance.",
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{
 						"type":        "string",
@@ -169,7 +164,7 @@ func (s *Server) toolDefinitions() []map[string]any {
 			"name":        "search_memory",
 			"description": "Full-text search across the *content* of every transcript across every tool — Claude Code, Claude Desktop, Codex, Cursor, etc. Use this to recall what you (or a past agent) actually said about a topic. Returns sanitized snippets with the matched terms highlighted via <mark> tags, plus the session_id you can pass to get_session_detail to read the full conversation.",
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{
 						"type":        "string",
@@ -195,7 +190,7 @@ func (s *Server) toolDefinitions() []map[string]any {
 			"name":        "get_session_context",
 			"description": "Read a window of messages around a specific point in a session — typically called after search_memory hits a session at a particular message_idx, to see what was said immediately before/after. Returns up to (2*window+1) sanitized messages with role, timestamp, and content; the result whose isCenter is true is the anchor message.",
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"session_id": map[string]any{
 						"type":        "string",
@@ -217,7 +212,7 @@ func (s *Server) toolDefinitions() []map[string]any {
 			"name":        "get_session_detail",
 			"description": "Get detailed information about a specific coding session. Returns sanitized metadata including project path, model, branch, message count, and timestamps.",
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"session_id": map[string]any{
 						"type":        "string",
@@ -231,7 +226,7 @@ func (s *Server) toolDefinitions() []map[string]any {
 			"name":        "scan_secrets",
 			"description": "Scan all AI coding session files for leaked secrets (API keys, tokens, passwords, private keys). Uses 200+ gitleaks detection rules. Returns findings with redacted matches — never exposes the actual secret values.",
 			"inputSchema": map[string]any{
-				"type":       "object",
+				"type": "object",
 				"properties": map[string]any{
 					"provider": map[string]any{
 						"type":        "string",
@@ -295,236 +290,6 @@ func (s *Server) toolDefinitions() []map[string]any {
 						"description": "Filter by provider (only applies to sessions/costs scope). Omit for all.",
 					},
 				},
-			},
-		},
-		{
-			"name":        "list_boards",
-			"description": "List all kanban boards with task counts per status column.",
-			"inputSchema": map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			},
-		},
-		{
-			"name":        "list_tasks",
-			"description": "List tasks from a kanban board, optionally filtered by status or priority.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"board": map[string]any{
-						"type":        "string",
-						"description": "Board name. Required.",
-					},
-					"status": map[string]any{
-						"type":        "string",
-						"description": "Filter by status (backlog, claimed, in-progress, review, done). Omit for all.",
-					},
-					"priority": map[string]any{
-						"type":        "string",
-						"description": "Filter by priority (high, medium, low). Omit for all.",
-					},
-				},
-				"required": []string{"board"},
-			},
-		},
-		{
-			"name":        "get_task",
-			"description": "Get full details of a task including description, acceptance criteria, history, cost, and linked session.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"board": map[string]any{
-						"type":        "string",
-						"description": "Board name.",
-					},
-					"task_id": map[string]any{
-						"type":        "string",
-						"description": "Task ID.",
-					},
-				},
-				"required": []string{"board", "task_id"},
-			},
-		},
-		{
-			"name":        "update_task",
-			"description": "Update a task's status, priority, tool, model, summary, or other fields. Use this to move tasks between columns, assign tools, or report progress.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"board": map[string]any{
-						"type":        "string",
-						"description": "Board name.",
-					},
-					"task_id": map[string]any{
-						"type":        "string",
-						"description": "Task ID.",
-					},
-					"status": map[string]any{
-						"type":        "string",
-						"description": "New status (backlog, claimed, in-progress, review, done).",
-					},
-					"priority": map[string]any{
-						"type":        "string",
-						"description": "New priority (high, medium, low).",
-					},
-					"tool": map[string]any{
-						"type":        "string",
-						"description": "Tool to use for this task.",
-					},
-					"model": map[string]any{
-						"type":        "string",
-						"description": "Model to use for this task.",
-					},
-					"summary": map[string]any{
-						"type":        "string",
-						"description": "Agent summary of work done.",
-					},
-					"description": map[string]any{
-						"type":        "string",
-						"description": "Updated task description.",
-					},
-					"session_id": map[string]any{
-						"type":        "string",
-						"description": "Link a session ID to this task for cost tracking.",
-					},
-				},
-				"required": []string{"board", "task_id"},
-			},
-		},
-		{
-			"name":        "create_task",
-			"description": "Create a new task on a kanban board.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"board": map[string]any{
-						"type":        "string",
-						"description": "Board name.",
-					},
-					"title": map[string]any{
-						"type":        "string",
-						"description": "Task title.",
-					},
-					"priority": map[string]any{
-						"type":        "string",
-						"description": "Priority (high, medium, low). Default: medium.",
-					},
-					"description": map[string]any{
-						"type":        "string",
-						"description": "Task description with details and context.",
-					},
-					"tool": map[string]any{
-						"type":        "string",
-						"description": "Tool to use (claude, codex, etc.).",
-					},
-					"model": map[string]any{
-						"type":        "string",
-						"description": "Model to use.",
-					},
-					"acceptance": map[string]any{
-						"type":        "array",
-						"items":       map[string]any{"type": "string"},
-						"description": "Acceptance criteria. Prefix with 'run:' for automated checks (e.g. 'run: make check').",
-					},
-					"max_iterations": map[string]any{
-						"type":        "integer",
-						"description": "Max auto-retry iterations for the ralph loop. Default: 1 (no retry).",
-					},
-				},
-				"required": []string{"board", "title"},
-			},
-		},
-		{
-			"name":        "list_jobs",
-			"description": "List all scheduled jobs with status, next run time, and cron expression.",
-			"inputSchema": map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			},
-		},
-		{
-			"name":        "create_job",
-			"description": "Create a scheduled job that runs an AI agent on a cron schedule.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"name": map[string]any{
-						"type":        "string",
-						"description": "Job name.",
-					},
-					"cron": map[string]any{
-						"type":        "string",
-						"description": "Cron expression (5-field: minute hour day month weekday). Example: '0 9 * * *' for daily at 9am.",
-					},
-					"tool": map[string]any{
-						"type":        "string",
-						"description": "Tool to use (claude, codex, gemini, opencode). Default: claude.",
-					},
-					"model": map[string]any{
-						"type":        "string",
-						"description": "Model to use.",
-					},
-					"prompt": map[string]any{
-						"type":        "string",
-						"description": "Prompt for the agent.",
-					},
-					"mcp_servers": map[string]any{
-						"type":        "array",
-						"items":       map[string]any{"type": "string"},
-						"description": "MCP servers to make available to the agent.",
-					},
-					"board": map[string]any{
-						"type":        "string",
-						"description": "Optional board name to scope the job.",
-					},
-					"project": map[string]any{
-						"type":        "string",
-						"description": "Optional project path.",
-					},
-					"enabled": map[string]any{
-						"type":        "boolean",
-						"description": "Whether the job is enabled. Default: true.",
-					},
-					"cost_cap": map[string]any{
-						"type":        "number",
-						"description": "Maximum cost in USD before the job is skipped.",
-					},
-				},
-				"required": []string{"name", "cron", "prompt"},
-			},
-		},
-		{
-			"name":        "update_job",
-			"description": "Update a scheduled job's configuration.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id": map[string]any{
-						"type":        "string",
-						"description": "Job ID.",
-					},
-					"name":    map[string]any{"type": "string", "description": "New name."},
-					"cron":    map[string]any{"type": "string", "description": "New cron expression."},
-					"tool":    map[string]any{"type": "string", "description": "New tool."},
-					"model":   map[string]any{"type": "string", "description": "New model."},
-					"prompt":  map[string]any{"type": "string", "description": "New prompt."},
-					"enabled": map[string]any{"type": "boolean", "description": "Enable/disable."},
-				},
-				"required": []string{"id"},
-			},
-		},
-		{
-			"name":        "trigger_job",
-			"description": "Manually trigger a scheduled job to run immediately, regardless of its cron schedule.",
-			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id": map[string]any{
-						"type":        "string",
-						"description": "Job ID to trigger.",
-					},
-				},
-				"required": []string{"id"},
 			},
 		},
 	}
@@ -795,310 +560,6 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 
 		result = out
 
-	case "list_boards":
-		boards, err := board.Discover(s.workspaceDir)
-		if err != nil {
-			writeError(w, req.ID, -32602, "Failed to discover boards: "+err.Error())
-			return
-		}
-		type boardSummary struct {
-			Name    string         `json:"name"`
-			Project string         `json:"project"`
-			Tasks   int            `json:"tasks"`
-			Counts  map[string]int `json:"counts"`
-		}
-		out := make([]boardSummary, len(boards))
-		for i, b := range boards {
-			out[i] = boardSummary{Name: b.Name, Project: b.Project, Tasks: len(b.Tasks), Counts: b.StatusCounts()}
-		}
-		result = out
-		count = len(out)
-
-	case "list_tasks":
-		var args struct {
-			Board    string `json:"board"`
-			Status   string `json:"status"`
-			Priority string `json:"priority"`
-		}
-		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
-			return
-		}
-		boards, _ := board.Discover(s.workspaceDir)
-		b := board.FindBoard(boards, args.Board)
-		if b == nil {
-			writeError(w, req.ID, -32602, "Board not found: "+args.Board)
-			return
-		}
-		var tasks []board.Task
-		for _, t := range b.Tasks {
-			if args.Status != "" && t.Status != args.Status {
-				continue
-			}
-			if args.Priority != "" && t.Priority != args.Priority {
-				continue
-			}
-			tasks = append(tasks, t)
-		}
-		result = tasks
-		count = len(tasks)
-
-	case "get_task":
-		var args struct {
-			Board  string `json:"board"`
-			TaskID string `json:"task_id"`
-		}
-		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
-			return
-		}
-		boards, _ := board.Discover(s.workspaceDir)
-		b := board.FindBoard(boards, args.Board)
-		if b == nil {
-			writeError(w, req.ID, -32602, "Board not found: "+args.Board)
-			return
-		}
-		t, _ := b.FindTask(args.TaskID)
-		if t == nil {
-			writeError(w, req.ID, -32602, "Task not found: "+args.TaskID)
-			return
-		}
-		if len(t.Sessions) > 0 {
-			if t.CostAtEnd > 0 && t.CostAtStart > 0 {
-				t.Cost = t.CostAtEnd - t.CostAtStart
-				if t.Cost < 0 {
-					t.Cost = 0
-				}
-			} else if t.CostAtEnd > 0 {
-				// costAtStart missing (legacy) — can't compute delta
-			} else {
-				isActive := t.Status == "in-progress" || t.Status == "claimed"
-				if isActive {
-					currentCost := s.computeSessionCost(t.Sessions)
-					if t.CostAtStart > 0 {
-						t.Cost = currentCost - t.CostAtStart
-						if t.Cost < 0 {
-							t.Cost = 0
-						}
-					} else if t.Cost == 0 {
-						t.Cost = currentCost
-					}
-				}
-			}
-		}
-		result = t
-		count = 1
-
-	case "update_task":
-		var args struct {
-			Board       string `json:"board"`
-			TaskID      string `json:"task_id"`
-			Status      string `json:"status"`
-			Priority    string `json:"priority"`
-			Tool        string `json:"tool"`
-			Model       string `json:"model"`
-			Summary     string `json:"summary"`
-			Description string `json:"description"`
-			SessionID   string `json:"session_id"`
-		}
-		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
-			return
-		}
-		boards, _ := board.Discover(s.workspaceDir)
-		b := board.FindBoard(boards, args.Board)
-		if b == nil {
-			writeError(w, req.ID, -32602, "Board not found: "+args.Board)
-			return
-		}
-		t, _ := b.FindTask(args.TaskID)
-		if t == nil {
-			writeError(w, req.ID, -32602, "Task not found: "+args.TaskID)
-			return
-		}
-		by := "mcp-agent"
-		if args.Status != "" {
-			if args.Status == "archived" {
-				if err := b.ArchiveTask(args.TaskID, by); err != nil {
-					writeError(w, req.ID, -32602, err.Error())
-					return
-				}
-			} else if err := b.MoveTaskBy(args.TaskID, args.Status, by); err != nil {
-				writeError(w, req.ID, -32602, err.Error())
-				return
-			}
-		}
-		if args.Priority != "" && args.Priority != t.Priority {
-			t.RecordHistory("priority", by, t.Priority+" → "+args.Priority)
-			t.Priority = args.Priority
-		}
-		if args.Tool != "" && args.Tool != t.Tool {
-			t.RecordHistory("tool", by, t.Tool+" → "+args.Tool)
-			t.Tool = args.Tool
-		}
-		if args.Model != "" && args.Model != t.Model {
-			t.RecordHistory("model", by, t.Model+" → "+args.Model)
-			t.Model = args.Model
-		}
-		if args.Summary != "" {
-			t.Summary = args.Summary
-			t.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-		}
-		if args.Description != "" {
-			t.Description = args.Description
-			t.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-		}
-		if args.SessionID != "" {
-			t.LinkSession(args.SessionID, by)
-		} else if args.Status == "in-progress" || args.Status == "claimed" {
-			for _, sid := range s.findActiveSessionsForProject(b.Project) {
-				t.LinkSession(sid, by)
-			}
-		}
-		if args.Status == "in-progress" && len(t.Sessions) > 0 {
-			if t.CostAtEnd > 0 {
-				t.CostAtStart = s.computeSessionCost(t.Sessions)
-				t.CostAtEnd = 0
-				t.Cost = 0
-			} else if t.CostAtStart == 0 {
-				t.CostAtStart = s.computeSessionCost(t.Sessions)
-			}
-		}
-		if (args.Status == "done" || args.Status == "review") && len(t.Sessions) > 0 {
-			t.CostAtEnd = s.computeSessionCost(t.Sessions)
-			t.Cost = t.CostAtEnd - t.CostAtStart
-			if t.Cost < 0 {
-				t.Cost = 0
-			}
-		}
-		if err := b.Save(); err != nil {
-			writeError(w, req.ID, -32602, "Failed to save: "+err.Error())
-			return
-		}
-		result = t
-		count = 1
-
-	case "create_task":
-		var args struct {
-			Board         string   `json:"board"`
-			Title         string   `json:"title"`
-			Priority      string   `json:"priority"`
-			Description   string   `json:"description"`
-			Tool          string   `json:"tool"`
-			Model         string   `json:"model"`
-			Acceptance    []string `json:"acceptance"`
-			MaxIterations int      `json:"max_iterations"`
-		}
-		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
-			return
-		}
-		boards, _ := board.Discover(s.workspaceDir)
-		b := board.FindBoard(boards, args.Board)
-		if b == nil {
-			writeError(w, req.ID, -32602, "Board not found: "+args.Board)
-			return
-		}
-		if args.Priority == "" {
-			args.Priority = "medium"
-		}
-		b.AddTask(args.Title, args.Priority, args.Description)
-		t := &b.Tasks[len(b.Tasks)-1]
-		t.Tool = args.Tool
-		t.Model = args.Model
-		t.CreatedBy = "mcp-agent"
-		if len(args.Acceptance) > 0 {
-			t.Acceptance = args.Acceptance
-		}
-		if args.MaxIterations > 0 {
-			t.MaxIterations = args.MaxIterations
-		}
-		if err := b.Save(); err != nil {
-			writeError(w, req.ID, -32602, "Failed to save: "+err.Error())
-			return
-		}
-		result = t
-		count = 1
-
-	case "list_jobs":
-		result = s.scheduler.GetJobs()
-		count = len(s.scheduler.GetJobs())
-
-	case "create_job":
-		var args struct {
-			Name       string   `json:"name"`
-			Cron       string   `json:"cron"`
-			Tool       string   `json:"tool"`
-			Model      string   `json:"model"`
-			Prompt     string   `json:"prompt"`
-			MCPServers []string `json:"mcp_servers"`
-			Board      string   `json:"board"`
-			Project    string   `json:"project"`
-			Enabled    *bool    `json:"enabled"`
-			CostCap    float64  `json:"cost_cap"`
-		}
-		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
-			return
-		}
-		enabled := true
-		if args.Enabled != nil {
-			enabled = *args.Enabled
-		}
-		j, err := s.scheduler.CreateJob(scheduler.Job{
-			Name:       args.Name,
-			Cron:       args.Cron,
-			Tool:       args.Tool,
-			Model:      args.Model,
-			Prompt:     args.Prompt,
-			MCPServers: args.MCPServers,
-			Board:      args.Board,
-			Project:    args.Project,
-			Enabled:    enabled,
-			CostCap:    args.CostCap,
-		})
-		if err != nil {
-			writeError(w, req.ID, -32602, err.Error())
-			return
-		}
-		result = j
-		count = 1
-
-	case "update_job":
-		var args map[string]any
-		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
-			return
-		}
-		id, _ := args["id"].(string)
-		if id == "" {
-			writeError(w, req.ID, -32602, "id is required")
-			return
-		}
-		delete(args, "id")
-		j, err := s.scheduler.UpdateJob(id, args)
-		if err != nil {
-			writeError(w, req.ID, -32602, err.Error())
-			return
-		}
-		result = j
-		count = 1
-
-	case "trigger_job":
-		var args struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(call.Arguments, &args); err != nil {
-			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
-			return
-		}
-		if err := s.scheduler.TriggerJob(args.ID); err != nil {
-			writeError(w, req.ID, -32602, err.Error())
-			return
-		}
-		result = map[string]string{"status": "triggered", "id": args.ID}
-		count = 1
-
 	default:
 		writeError(w, req.ID, -32602, fmt.Sprintf("Unknown tool: %s", call.Name))
 		return
@@ -1322,55 +783,6 @@ func (s *Server) getSessionDetail(sessionID string) (any, int) {
 		}
 	}
 	return map[string]string{"error": "session not found"}, 0
-}
-
-func (s *Server) computeSessionCost(sessionIDs []string) float64 {
-	if len(sessionIDs) == 0 {
-		return 0
-	}
-	idSet := make(map[string]bool)
-	for _, id := range sessionIDs {
-		idSet[id] = true
-	}
-	var total float64
-	for _, p := range s.providers {
-		sessions, err := p.ScanSessions(context.Background())
-		if err != nil {
-			continue
-		}
-		for _, sess := range sessions {
-			if idSet[sess.ID] {
-				total += costs.EstimateCost(sess.Model, sess.Tokens)
-			}
-		}
-	}
-	return total
-}
-
-func (s *Server) findActiveSessionsForProject(projectPath string) []string {
-	if projectPath == "" {
-		return nil
-	}
-	expanded := projectPath
-	if strings.HasPrefix(expanded, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			expanded = home + expanded[1:]
-		}
-	}
-
-	var ids []string
-	for _, p := range s.providers {
-		sessions, err := p.ScanSessions(context.Background())
-		if err != nil {
-			continue
-		}
-		for _, sess := range sessions {
-			if sess.IsActive && (sess.ProjectPath == projectPath || sess.ProjectPath == expanded) {
-				ids = append(ids, sess.ID)
-			}
-		}
-	}
-	return ids
 }
 
 // JSON-RPC types
