@@ -56,7 +56,7 @@ frontend/src/
 │   ├── CostsDashboard.svelte # Usage heatmap, charts, API cost estimates
 │   ├── AdoptionTimeline.svelte # Available-history adoption milestones
 │   ├── ToolInventory.svelte
-│   └── Settings.svelte
+│   └── Memory.svelte       # Cross-tool transcript search and context
 └── lib/
     ├── api.js    # REST API client functions
     ├── stores.js # Svelte stores

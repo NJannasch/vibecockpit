@@ -12,7 +12,6 @@
   let timeView = $state("weekly"); // daily, weekly, monthly
   let groupBy = $state("provider");
   let filterProvider = $state("all");
-  let showPricing = $state(false);
 
   const metrics = [
     { id: "cost", label: "Est. Cost ($)", fmt: v => "~$" + v.toFixed(2) },
@@ -332,49 +331,6 @@
       </div>
     {/if}
   </div>
-  <!-- Pricing Reference (collapsible) -->
-  <button class="pricing-toggle" onclick={() => showPricing = !showPricing}>
-    {showPricing ? "▼" : "▶"} Pricing assumptions
-    <span class="costs-card-sub" style="margin-left:.4rem">per million tokens — estimates, may vary</span>
-  </button>
-  {#if showPricing}
-  <div class="costs-card" style="margin-top:0;border-top-left-radius:0;border-top-right-radius:0">
-    <div class="pricing-tables">
-      <div class="pricing-group">
-        <h4>Anthropic</h4>
-        <table class="pricing-table">
-          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache Read</th></tr></thead>
-          <tbody>
-            <tr><td>Opus 4.6 / 4.7</td><td>$15.00</td><td>$75.00</td><td>$1.50</td></tr>
-            <tr><td>Sonnet 4.6</td><td>$3.00</td><td>$15.00</td><td>$0.30</td></tr>
-            <tr><td>Haiku 4.5</td><td>$0.80</td><td>$4.00</td><td>$0.08</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="pricing-group">
-        <h4>OpenAI</h4>
-        <table class="pricing-table">
-          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th></th></tr></thead>
-          <tbody>
-            <tr><td>GPT-5.4</td><td>$2.50</td><td>$10.00</td><td></td></tr>
-            <tr><td>GPT-5-mini</td><td>$0.15</td><td>$0.60</td><td></td></tr>
-            <tr><td>o3-pro</td><td>$20.00</td><td>$80.00</td><td></td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="pricing-group">
-        <h4>Google</h4>
-        <table class="pricing-table">
-          <thead><tr><th>Model</th><th>Input</th><th>Output</th><th></th></tr></thead>
-          <tbody>
-            <tr><td>Gemini 3 Pro</td><td>$1.25</td><td>$5.00</td><td></td></tr>
-            <tr><td>Gemini 3 Flash</td><td>$0.075</td><td>$0.30</td><td></td></tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-  </div>
-  {/if}
   {/if}
 
   <!-- Tooltip -->
@@ -476,24 +432,6 @@
   .chart-legend-item { display: flex; align-items: center; gap: .25rem; font-size: .7rem; color: var(--text-secondary); }
   .chart-legend-dot { width: 8px; height: 8px; border-radius: 50%; }
 
-  .pricing-toggle {
-    display: flex; align-items: center; width: 100%;
-    padding: .6rem 1rem; margin-bottom: 0;
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); cursor: pointer;
-    font-size: .82rem; font-weight: 500; color: var(--text);
-    font-family: inherit; transition: background 150ms ease;
-  }
-  .pricing-toggle:hover { background: var(--surface-hover); }
-
-  /* Pricing */
-  .pricing-tables { display: flex; gap: 1rem; flex-wrap: wrap; }
-  .pricing-group { flex: 1; min-width: 200px; }
-  .pricing-group h4 { font-size: .78rem; font-weight: 600; margin-bottom: .4rem; color: var(--text); }
-  .pricing-table { width: 100%; border-collapse: collapse; font-size: .72rem; }
-  .pricing-table th { text-align: left; padding: .25rem .4rem; color: var(--text-secondary); font-weight: 500; border-bottom: 1px solid var(--border); }
-  .pricing-table td { padding: .25rem .4rem; color: var(--text-secondary); }
-  .pricing-table td:first-child { color: var(--text); font-weight: 500; }
   @media (max-width: 600px) {
     .costs { padding-left: 0; padding-right: 0; }
     .usage-tabs { flex-wrap: wrap; }

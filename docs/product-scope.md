@@ -88,3 +88,18 @@ Vibecockpit's discovery adapter. The official MCP bridge registers tools into th
 normal tool runtime; callers can enforce allow/deny/ask rules through that
 pipeline. No installed Harness configuration or approval policy was changed.
 See the [official policy contract](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/core/tools/README.md).
+
+## Frontend cleanup follow-up, 2026-10-10
+
+Removed the duplicated hardcoded API pricing-reference tables, their toggle and
+styles, and six components unreachable from the frontend entry point: Header,
+Modal, NewProject, Onboarding, Settings, and Toast. Their active inline flows
+remain in App.svelte. Backend token pricing still supplies estimated costs;
+usage metrics, the tool activity heatmap, adoption, settings, onboarding, native
+new sessions, toast notifications, and confirmation dialogs retain their current behavior.
+
+Validation: production frontend build and `make check` passed. The existing
+Memory.svelte HTML lint warning remains. Desktop and mobile browser checks
+confirmed the pricing tables are absent and estimated costs, the 365-day
+heatmap, adoption timeline, settings, and new-project dialog remain available
+without browser errors.
