@@ -13,7 +13,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"vibecockpit/internal/board"
 	"vibecockpit/internal/config"
 	"vibecockpit/internal/costs"
 	"vibecockpit/internal/memory"
@@ -28,10 +27,7 @@ const (
 	viewNewProject
 	viewSettings
 	viewConfirmDelete
-	viewModelPicker
 	viewMemorySearch
-	viewBoardList
-	viewBoardTasks
 )
 
 type sortMode int
@@ -110,17 +106,12 @@ type Model struct {
 	filtering   bool
 	newDirInput textinput.Model
 	termCursor  int
-	modelCursor int
 	loading     bool
 
 	memIdx     *memory.Index
 	memInput   textinput.Model
 	memResults []memory.Result
 	memCursor  int
-
-	boards      []*board.Board
-	boardCursor int
-	taskCursor  int
 }
 
 func New(cfg *config.Config, providers []provider.Provider) Model {
@@ -203,14 +194,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateSettings(msg)
 		case viewConfirmDelete:
 			return m.updateConfirmDelete(msg)
-		case viewModelPicker:
-			return m.updateModelPicker(msg)
 		case viewMemorySearch:
 			return m.updateMemorySearch(msg)
-		case viewBoardList:
-			return m.updateBoardList(msg)
-		case viewBoardTasks:
-			return m.updateBoardTasks(msg)
 		}
 	}
 	return m, nil
@@ -278,19 +263,6 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.applyFilter()
 	case "tab":
 		m.groupBy = (m.groupBy + 1) % groupModeCount
-	case "m":
-		if len(m.filtered) > 0 {
-			s := m.filtered[m.cursor]
-			m.modelCursor = 0
-			models := m.modelOptions(s.Model)
-			for i, mo := range models {
-				if mo == s.Model {
-					m.modelCursor = i
-					break
-				}
-			}
-			m.state = viewModelPicker
-		}
 	case "?":
 		if m.memIdx == nil {
 			if path, err := memory.DefaultPath(); err == nil {
@@ -304,13 +276,6 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.memInput.Focus()
 		return m, textinput.Blink
 
-	case "b":
-		m.boards, _ = board.Discover(m.config.NewProjectDir)
-		m.boardCursor = 0
-		m.taskCursor = 0
-		m.state = viewBoardList
-		return m, nil
-
 	case "d", "x":
 		if len(m.filtered) > 0 {
 			s := m.filtered[m.cursor]
@@ -320,22 +285,6 @@ func (m Model) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
-}
-
-func (m Model) modelOptions(current string) []string {
-	seen := make(map[string]bool)
-	var models []string
-	if current != "" {
-		models = append(models, current)
-		seen[current] = true
-	}
-	for _, mo := range config.Models {
-		if !seen[mo] {
-			models = append(models, mo)
-			seen[mo] = true
-		}
-	}
-	return models
 }
 
 func (m Model) updateNewProject(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -373,32 +322,6 @@ func (m Model) updateSettings(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.config.Terminal = config.AvailableTerminals()[m.termCursor]
 		_ = m.config.Save()
 		m.state = viewList
-	}
-	return m, nil
-}
-
-func (m Model) updateModelPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if m.cursor < 0 || m.cursor >= len(m.filtered) {
-		m.state = viewList
-		return m, nil
-	}
-	models := m.modelOptions(m.filtered[m.cursor].Model)
-	switch msg.String() {
-	case "esc", "q":
-		m.state = viewList
-	case "j", "down":
-		if m.modelCursor < len(models)-1 {
-			m.modelCursor++
-		}
-	case "k", "up":
-		if m.modelCursor > 0 {
-			m.modelCursor--
-		}
-	case "enter":
-		s := m.filtered[m.cursor]
-		s.Model = models[m.modelCursor]
-		m.action = Action{Kind: "resume", Session: &s}
-		return m, tea.Quit
 	}
 	return m, nil
 }
@@ -453,46 +376,6 @@ func (m Model) updateMemorySearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.memCursor = 0
 	}
 	return m, cmd
-}
-
-func (m Model) updateBoardList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "esc", "q":
-		m.state = viewList
-	case "j", "down":
-		if m.boardCursor < len(m.boards)-1 {
-			m.boardCursor++
-		}
-	case "k", "up":
-		if m.boardCursor > 0 {
-			m.boardCursor--
-		}
-	case "enter":
-		if len(m.boards) > 0 {
-			m.taskCursor = 0
-			m.state = viewBoardTasks
-		}
-	}
-	return m, nil
-}
-
-func (m Model) updateBoardTasks(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "esc", "q":
-		m.state = viewBoardList
-	case "j", "down":
-		if m.boardCursor < len(m.boards) {
-			tasks := m.boards[m.boardCursor].ActiveTasks()
-			if m.taskCursor < len(tasks)-1 {
-				m.taskCursor++
-			}
-		}
-	case "k", "up":
-		if m.taskCursor > 0 {
-			m.taskCursor--
-		}
-	}
-	return m, nil
 }
 
 type scored struct {
@@ -639,21 +522,9 @@ func (m Model) View() string {
 		b.WriteString("\n")
 		b.WriteString(m.renderDeleteConfirm())
 
-	case viewModelPicker:
-		b.WriteString(m.renderFilter())
-		b.WriteString("\n\n")
-		b.WriteString(m.renderTable())
-		b.WriteString("\n")
-		b.WriteString(m.renderModelPicker())
-
 	case viewMemorySearch:
 		b.WriteString(m.renderMemorySearch())
 
-	case viewBoardList:
-		b.WriteString(m.renderBoardList())
-
-	case viewBoardTasks:
-		b.WriteString(m.renderBoardTasks())
 	}
 
 	return b.String()
@@ -852,8 +723,6 @@ func (m Model) renderFooter() string {
 		right = helpKeyStyle.Render("↑↓") + helpStyle.Render(" navigate  ") +
 			helpKeyStyle.Render("/") + helpStyle.Render(" filter  ") +
 			helpKeyStyle.Render("enter") + helpStyle.Render(" resume  ") +
-			helpKeyStyle.Render("m") + helpStyle.Render(" model  ") +
-			helpKeyStyle.Render("b") + helpStyle.Render(" boards  ") +
 			helpKeyStyle.Render("?") + helpStyle.Render(" memory")
 	}
 
@@ -912,128 +781,6 @@ func (m Model) renderMemorySearch() string {
 	b.WriteString("\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back  ") +
 		helpKeyStyle.Render("↑↓") + helpStyle.Render(" navigate"))
 	return b.String()
-}
-
-func (m Model) renderBoardList() string {
-	var b strings.Builder
-	b.WriteString(logoStyle.Render("  Boards") + "\n\n")
-
-	if len(m.boards) == 0 {
-		b.WriteString(dimText.Render("  No boards found. Create one with 'vibecockpit board create <name>'."))
-		b.WriteString("\n\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
-		return b.String()
-	}
-
-	b.WriteString(columnHeaderStyle.Render(fmt.Sprintf("  %-32s  %-8s  %-8s  %-8s", "BOARD", "TODO", "ACTIVE", "DONE")) + "\n")
-	for i, brd := range m.boards {
-		isSelected := i == m.boardCursor
-		cursor := "  "
-		if isSelected {
-			cursor = cursorIndicator + " "
-		}
-		counts := brd.StatusCounts()
-		row := fmt.Sprintf("%-32s  %-8d  %-8d  %-8d",
-			truncate(brd.Name, 32),
-			counts["todo"], counts["in-progress"], counts["done"])
-		if isSelected {
-			row = selectedRowStyle.Width(m.width - 6).Render(row)
-		}
-		b.WriteString("  " + cursor + row + "\n")
-	}
-
-	b.WriteString("\n" + helpKeyStyle.Render("enter") + helpStyle.Render(" tasks  ") +
-		helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
-	return b.String()
-}
-
-func (m Model) renderBoardTasks() string {
-	if len(m.boards) == 0 || m.boardCursor >= len(m.boards) {
-		return ""
-	}
-	brd := m.boards[m.boardCursor]
-	tasks := brd.ActiveTasks()
-
-	var b strings.Builder
-	b.WriteString(logoStyle.Render("  "+brd.Name) + "\n")
-	if brd.Project != "" {
-		b.WriteString(dimText.Render("  "+brd.Project) + "\n")
-	}
-	b.WriteString("\n")
-
-	if len(tasks) == 0 {
-		b.WriteString(dimText.Render("  No tasks."))
-		b.WriteString("\n\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
-		return b.String()
-	}
-
-	b.WriteString(columnHeaderStyle.Render(fmt.Sprintf("  %-12s  %-8s  %s", "STATUS", "PRIORITY", "TITLE")) + "\n")
-
-	statusStyle := map[string]lipgloss.Style{
-		"in-progress": lipgloss.NewStyle().Foreground(green),
-		"done":        dimText,
-	}
-	vh := max(3, m.height-12)
-	start := 0
-	if m.taskCursor >= vh {
-		start = m.taskCursor - vh + 1
-	}
-	end := min(start+vh, len(tasks))
-	for i := start; i < end; i++ {
-		t := tasks[i]
-		isSelected := i == m.taskCursor
-		cursor := "  "
-		if isSelected {
-			cursor = cursorIndicator + " "
-		}
-		st := t.Status
-		if ss, ok := statusStyle[st]; ok {
-			st = ss.Render(fmt.Sprintf("%-12s", st))
-		} else {
-			st = fmt.Sprintf("%-12s", st)
-		}
-		title := truncate(t.Title, m.width-28)
-		row := fmt.Sprintf("%s  %-8s  %s", st, truncate(t.Priority, 8), title)
-		if isSelected {
-			row = selectedRowStyle.Width(m.width - 6).Render(row)
-		}
-		b.WriteString("  " + cursor + row + "\n")
-	}
-
-	b.WriteString("\n" + helpKeyStyle.Render("esc") + helpStyle.Render(" back"))
-	return b.String()
-}
-
-func (m Model) renderModelPicker() string {
-	if m.cursor < 0 || m.cursor >= len(m.filtered) {
-		return ""
-	}
-	s := m.filtered[m.cursor]
-	models := m.modelOptions(s.Model)
-
-	var rows strings.Builder
-	for i, mo := range models {
-		cursor := "  "
-		if i == m.modelCursor {
-			cursor = cursorIndicator + " "
-		}
-		label := mo
-		if mo == s.Model {
-			label += dimText.Render(" (current)")
-		}
-		style := normalRowStyle
-		if i == m.modelCursor {
-			style = selectedRowStyle
-		}
-		rows.WriteString("  " + style.Render(cursor+label) + "\n")
-	}
-
-	content := logoStyle.Render("Resume with Model") + "\n" +
-		dimText.Render("Session: "+truncate(s.ProjectName, 30)) + "\n\n" +
-		rows.String() + "\n" +
-		helpKeyStyle.Render("enter") + helpStyle.Render(" launch  ") +
-		helpKeyStyle.Render("esc") + helpStyle.Render(" cancel")
-	box := settingsStyle.Width(50).Render(content)
-	return lipgloss.Place(m.width, m.height-6, lipgloss.Center, lipgloss.Center, box)
 }
 
 func (m Model) renderNewProject() string {

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/NJannasch/vibecockpit/releases"><img src="https://img.shields.io/github/v/release/NJannasch/vibecockpit?style=flat-square&color=7c3aed" alt="Release"></a>
-  <img src="https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
+  <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/Svelte-5-ff3e00?style=flat-square&logo=svelte&logoColor=white" alt="Svelte">
   <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS-lightgrey?style=flat-square" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License"></a>
@@ -70,12 +70,12 @@ See [format, privacy, setup, and validation details](docs/deepseek-harness.md).
 
 - **Dashboard** — overview of all tools with session counts, active indicators, and recent activity
 - **Cross-tool memory** — full-text search across the *content* of every transcript across every tool (FTS5-backed), exposed via the web UI, the `vibecockpit memory search` CLI, and the `search_memory` MCP tool. Any agent connected via MCP can recall what you (or a past agent) said in any prior conversation — Claude Code → Cursor → Codex all share the same memory substrate. Index file (`~/.config/vibecockpit/cache/memory.db`) can be `export`ed and `import`ed to ship your memory to another machine.
-- **Cost tracking** — see what your AI coding tools cost you across all providers. Heatmap, trend charts, per-project breakdown, and plan recommendations that tell you which subscription tier actually fits your usage
+- **Usage** — GitHub-style session activity heatmap with tool filters and daily tool counts, token/message trends, project breakdowns, and estimated API-equivalent costs
+- **Adoption timeline** — see when each tool first appears in your available session history and inspect configuration, extension, and memory milestones
 - **Fuzzy search** — type `hermes` or `model:opus branch:main active` to find anything
 - **Filter chips** — click to filter by tool, model, or active status
 - **Group by** tool, project, or date — collapsible sections
 - **File tree view** — see all projects as a filesystem tree, tool-agnostic
-- **Model picker** — resume with a different model (including 1M context variants)
 - **Remote SSH scanning** — scan sessions on remote machines, resume via SSH terminal
 - **Dark / light theme** — persisted to config
 - **Plugin architecture** — extensible for custom tools and agents
@@ -111,7 +111,7 @@ PREFIX=/opt curl -fsSL https://raw.githubusercontent.com/NJannasch/vibecockpit/m
 git clone https://github.com/NJannasch/vibecockpit && cd vibecockpit
 ./build.sh                   # Docker handles Node + Go inside the container
 
-# Or build with your own toolchain (Node 22+ and Go 1.24+ required)
+# Or build with your own toolchain (Node 22+ and Go 1.25+ required)
 ./build.sh local
 
 # Download binary directly
@@ -158,7 +158,6 @@ remote_sources:
 |-----|--------|
 | `↑` `↓` `j` `k` | Navigate |
 | `Enter` | Resume session |
-| `m` | Pick model, then resume |
 | `/` | Fuzzy search + filters |
 | `s` | Cycle sort |
 | `Tab` | Cycle grouping |
@@ -187,26 +186,31 @@ VibeCockpit reads session data directly from each tool's local storage. It **nev
 
 For remote machines, it runs scan commands over SSH — no agent installation required on the remote.
 
-## Cost Tracking
+## Usage and Adoption
 
-VibeCockpit extracts token usage from your session files and estimates costs using current API pricing. No API keys or billing access needed — it's all computed locally from the data already on your machine.
+The Usage page defaults to a GitHub-style session heatmap. Filter by tool and
+hover a day to see which tools contributed. It also retains token/message
+metrics, trend charts, project breakdowns, and the adoption timeline.
 
-**What you get:**
-- Per-session cost estimates on every session card (`$12.40` or `~$3.50` for estimates)
-- GitHub-style activity heatmap — switch between cost, tokens, messages, or session count
-- Stacked trend chart — daily, weekly, or monthly, grouped by tool or project
-- **Plan recommendations** — compares your actual usage against Claude Max 5x/20x, ChatGPT Pro, Gemini Ultra, and tells you which tier fits. Includes estimated API-equivalent value per plan so you can right-size.
-- Model mix analysis — flags if you're spending 90% on Opus when Sonnet would work for routine tasks
-- Week-over-week trends, top projects by cost, unused tool alerts
+Activity is reconstructed from each session's latest known activity timestamp,
+using your browser's local dates. A long-lived session is counted on its latest
+activity day; this is not a complete per-day transcript event history. Daily
+message, token, and cost charts attribute session totals to that same date.
+Adoption means first use visible in the available history; file milestones use
+modification dates, not proven creation dates.
+
+Cost numbers are estimated API-equivalent values from the bundled pricing table,
+not invoices or subscription charges. Subscription advice and model selection
+are outside this product's scope.
 
 **Supported token sources:**
 
-| Provider | Token data | Cost accuracy |
+| Provider | Token data | API cost estimate basis |
 |----------|-----------|---------------|
-| Claude Code | Input, output, cache read/write per message | Exact |
-| OpenCode | Input, output, reasoning, cache per message | Exact |
-| Gemini CLI | Input, output, cached, thoughts per message | Exact |
-| Kimi Code | Input, output, cache read/write per turn | Exact |
+| Claude Code | Input, output, cache read/write per message | Recorded tokens; estimated API cost |
+| OpenCode | Input, output, reasoning, cache per message | Recorded tokens; estimated API cost |
+| Gemini CLI | Input, output, cached, thoughts per message | Recorded tokens; estimated API cost |
+| Kimi Code | Input, output, cache read/write per turn | Recorded tokens; estimated API cost |
 | Codex CLI | Total tokens per session | Estimated (70/30 split) |
 | Copilot CLI | No token data (flat subscription) | N/A |
 | Cursor Agent (CLI) | Estimated from message blob sizes | Estimated |
@@ -308,6 +312,7 @@ internal/
     opencode/         OpenCode (SQLite)
     gemini/           Gemini CLI (JSON)
     kimi/             Kimi Code (JSONL event log)
+    dsh/              DeepSeek Harness (native v4 JSONL/zstd)
   search/             Fuzzy matching + filter parsing
   tui/                Terminal UI (bubbletea)
   web/                HTTP server, embeds Svelte build
@@ -315,6 +320,14 @@ internal/
   launcher/           Terminal-aware process launching
   install/            Binary install, desktop entry, autostart
 ```
+
+## Product Scope
+
+VibeCockpit discovers sessions, recalls prior context, shows usage and tool
+adoption, and opens the original coding tool to continue work. It does not run
+headless agents, schedule jobs, manage task boards, host agent chat, override
+models, or recommend subscriptions. Existing saved boards/jobs/chats are left
+on disk. See [scope and compatibility notes](docs/product-scope.md).
 
 ## CLI Reference
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"vibecockpit/internal/provider"
 )
 
 func TestExtractModelFromTail_Normal(t *testing.T) {
@@ -247,5 +248,13 @@ func TestScanProject_WithSessionsIndex(t *testing.T) {
 	}
 	if s.Model != "claude-sonnet-4-20250514" {
 		t.Errorf("Model: got %q, want claude-sonnet-4-20250514", s.Model)
+	}
+}
+
+// Resuming delegates model choice to Claude's native session state.
+func TestResumeCommandDoesNotOverrideSessionModel(t *testing.T) {
+	bin, args := New().ResumeCommand(provider.Session{ID: "original-session", Model: "historical-model"})
+	if bin != "claude" || len(args) != 2 || args[0] != "--resume" || args[1] != "original-session" {
+		t.Fatalf("unexpected native resume command: %s %v", bin, args)
 	}
 }

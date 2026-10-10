@@ -104,8 +104,8 @@ func TestCompute(t *testing.T) {
 		if types["extension-install"] != 1 {
 			t.Errorf("expected 1 extension-install event, got %d", types["extension-install"])
 		}
-		if types["memory-created"] != 1 {
-			t.Errorf("expected 1 memory-created event, got %d", types["memory-created"])
+		if types["memory-updated"] != 1 {
+			t.Errorf("expected 1 memory-updated event, got %d", types["memory-updated"])
 		}
 	})
 

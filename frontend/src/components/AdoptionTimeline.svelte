@@ -74,7 +74,7 @@
   <div class="stats-header">
     <div>
       <h2>Adoption Timeline</h2>
-      <p class="stats-subtitle">Your AI tooling journey — a forensic view</p>
+      <p class="stats-subtitle">Observed tool use and workspace milestones. File milestones use modification dates and can reflect later edits.</p>
     </div>
   </div>
 

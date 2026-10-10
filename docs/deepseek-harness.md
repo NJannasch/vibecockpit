@@ -46,7 +46,7 @@ and returns redacted findings. Native logs themselves remain unchanged.
 ## Operations and limits
 
 The integration is read-only. It never deletes, rewrites, recovers, or truncates
-Harness files. Dashboard native-delete and model-override actions are hidden;
+Harness files. Dashboard native-delete actions are hidden;
 provider deletion requests return an unsupported-operation error. Removing a
 session from Vibecockpit's memory index does not delete its Harness log.
 

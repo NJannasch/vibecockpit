@@ -26,11 +26,7 @@ func (c *Claude) Name() string { return "claude" }
 func (c *Claude) Icon() string { return "●" }
 
 func (c *Claude) ResumeCommand(s provider.Session) (string, []string) {
-	args := []string{"--resume", s.ID}
-	if s.Model != "" {
-		args = append(args, "--model", s.Model)
-	}
-	return "claude", args
+	return "claude", []string{"--resume", s.ID}
 }
 
 func (c *Claude) NewCommand(dir string) (string, []string) {
@@ -302,10 +298,10 @@ func scanJSONLStats(path string) sessionStats {
 			var entry struct {
 				Message struct {
 					Usage struct {
-						InputTokens            int64 `json:"input_tokens"`
-						OutputTokens           int64 `json:"output_tokens"`
-						CacheReadInputTokens   int64 `json:"cache_read_input_tokens"`
-						CacheCreationTokens    int64 `json:"cache_creation_input_tokens"`
+						InputTokens          int64 `json:"input_tokens"`
+						OutputTokens         int64 `json:"output_tokens"`
+						CacheReadInputTokens int64 `json:"cache_read_input_tokens"`
+						CacheCreationTokens  int64 `json:"cache_creation_input_tokens"`
 					} `json:"usage"`
 				} `json:"message"`
 			}

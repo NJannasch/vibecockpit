@@ -1,7 +1,7 @@
 BINARY := vibecockpit
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build run clean docker dist frontend lint lint-go lint-frontend test check
+.PHONY: build run clean docker dist frontend lint lint-go lint-frontend test test-go test-frontend check
 
 frontend:
 	cd frontend && npm ci && npm run build
@@ -26,8 +26,13 @@ lint-go:
 lint-frontend:
 	cd frontend && npx eslint .
 
-test:
+test: test-go test-frontend
+
+test-go:
 	go test -race ./...
+
+test-frontend:
+	cd frontend && npm test
 
 check: lint test
 	@echo "All checks passed."

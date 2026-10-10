@@ -39,7 +39,7 @@ jobs:
           install-mode: goinstall
 
       - name: Test
-        run: go test -race ./...
+        run: make test
 
   build:
     needs: test

@@ -37,12 +37,10 @@ Always run `make check` locally before pushing.
 
 ```
 internal/
-├── board/       # YAML kanban boards, task CRUD, history, discovery
-├── runner/      # Agent spawning, ralph loop, worktree isolation, tracker
-├── mcp/         # MCP server (14+ tools: sessions, boards, costs, inventory, search_memory)
+├── mcp/         # MCP server (10 tools: sessions, memory, costs, stats, inventory, rescan)
 ├── memory/      # FTS5 cross-tool transcript index (search_memory + /api/memory/search)
 ├── web/         # HTTP server, REST API, scan cache, SPA handler
-├── provider/    # Session scanners (claude, claude-desktop, codex, copilot, gemini, opencode, cursor, antigravity, kimi)
+├── provider/    # Session scanners (claude, claude-desktop, codex, copilot, gemini, opencode, cursor, antigravity, kimi, dsh)
 ├── costs/       # Token pricing, cost estimation, aggregation
 ├── inventory/   # Tool/extension/MCP/config scanning
 ├── audit/       # MCP tool call audit log
@@ -55,9 +53,8 @@ frontend/src/
 ├── App.svelte          # Main app, routing, sidebar, page bars
 ├── components/
 │   ├── Dashboard.svelte    # Metric cards, active sessions, tool chips
-│   ├── BoardView.svelte    # Kanban boards, task modal, drag-and-drop
-│   ├── AgentMonitor.svelte # Agent runs, log viewer, diff/merge
-│   ├── CostsDashboard.svelte
+│   ├── CostsDashboard.svelte # Usage heatmap, charts, API cost estimates
+│   ├── AdoptionTimeline.svelte # Available-history adoption milestones
 │   ├── ToolInventory.svelte
 │   └── Settings.svelte
 └── lib/
@@ -68,21 +65,14 @@ frontend/src/
 
 ## Key subsystems
 
-### Board system (`internal/board/`)
-- YAML-based kanban boards at `~/.config/vibecockpit/boards/` or `.vibecockpit/board.yaml` per project
-- Tasks with status, priority, tool, model, acceptance criteria, history, cost tracking
-- CLI: `vibecockpit board {list,show,create,add,move}`
-
-### Agent spawning (`internal/runner/`)
-- `vibecockpit run <task-id>`: spawn headless agents on board tasks
-- Git worktree isolation for every run
-- Ralph loop: auto-retry on failed `run:` acceptance criteria
-- Tool-native configs: MCP + permissions per tool (Claude/Codex/Gemini/OpenCode)
-- Agent tracker with PID, elapsed time, log tailing, kill support
+### Product boundary
+- Session discovery/search, cross-tool transcript memory, native resume/open, inventory, usage, and adoption.
+- No agent runner, task boards, scheduler, built-in chat, model overrides, or subscription advice.
+- Preserve legacy saved boards/jobs/chats on disk; never migrate them into executable work.
+- Usage day buckets represent session last-activity snapshots, not a complete per-message activity history.
 
 ### MCP server (`internal/mcp/`)
-- 14+ tools: sessions, boards, costs, stats, inventory, rescan, search_memory, get_session_context
-- Board tools: list_boards, list_tasks, get_task, update_task, create_task
+- 10 tools: list_sessions, search_sessions, search_memory, get_session_context, get_session_detail, scan_secrets, get_costs, get_stats, get_inventory, rescan
 - Inventory filtering by type and query
 - Two transports, same Server, same toolset:
   - Stdio: `vibecockpit --mcp` (one process per client, JSON-RPC over stdin/stdout)
@@ -91,7 +81,7 @@ frontend/src/
 ### Scan cache (`internal/web/scancache.go`)
 - Directory mtime-based invalidation
 - Disk persistence at `~/.config/vibecockpit/cache/sessions.json`
-- All handlers use the cache (sessions, costs, inventory, stats, boards)
+- All handlers use the cache (sessions, costs, inventory, stats)
 
 ## Adding a provider
 
@@ -108,4 +98,3 @@ frontend/src/
 - Every `{#each}` block needs a key expression
 - `{@const}` must be inside `{#if}`, `{#each}`, or `{#snippet}` — use `$derived` at script level instead
 - Cost values labeled as "est." or "~" (estimated API cost, not actual charges)
-- Board tasks track cost via snapshot deltas (costAtStart/costAtEnd)
