@@ -182,6 +182,15 @@ VibeCockpit reads session data directly from each tool's local storage. It **nev
 | Antigravity | `~/.gemini/antigravity/brain/*/task.md.metadata.json` |
 | Kimi Code | `~/.kimi-code/session_index.jsonl` + `sessions/*/*/agents/main/wire.jsonl` |
 
+OpenCode scanning supports both V1 (`session` / `message`) and V2
+(`session_v2` / `session_message`) in the same SQLite database. Migrated session
+IDs appear once: the most recently updated record wins, with V2 preferred on a
+tie. V2 lifecycle records are excluded from message counts; prompts, model IDs,
+and available session usage/cost totals are read from the V2 schema. Older V2
+schemas without aggregate columns fall back to the latest assistant metadata.
+V2 sessions must be deleted in OpenCode; the legacy deletion path is blocked for
+IDs present in V2 to prevent partial deletion.
+
 > Resuming a Claude Desktop session uses the `claude://resume?session=…` deep link, opening the conversation back in the Claude Desktop app. Sessions deduped across the standalone CLI and the desktop wrapper so each appears once.
 
 For remote machines, it runs scan commands over SSH — no agent installation required on the remote.
