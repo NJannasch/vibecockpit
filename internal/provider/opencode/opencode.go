@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -48,6 +49,66 @@ func (o *OpenCode) ScanSessions(ctx context.Context) ([]provider.Session, error)
 	}
 	defer db.Close()
 
+	tables, err := schemaTables(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]provider.Session{}
+	if tables["session"] {
+		sessions, err := scanV1(ctx, db)
+		if err != nil {
+			return nil, fmt.Errorf("OpenCode V1: %w", err)
+		}
+		for _, session := range sessions {
+			byID[session.ID] = session
+		}
+	}
+	if tables["session_v2"] {
+		sessions, err := scanV2(ctx, db)
+		if err != nil {
+			return nil, fmt.Errorf("OpenCode V2: %w", err)
+		}
+		for _, session := range sessions {
+			old, exists := byID[session.ID]
+			if !exists || !session.Modified.Before(old.Modified) {
+				byID[session.ID] = session
+			}
+		}
+	}
+	if !tables["session"] && !tables["session_v2"] {
+		return nil, fmt.Errorf("OpenCode: no supported session tables")
+	}
+	sessions := make([]provider.Session, 0, len(byID))
+	for _, session := range byID {
+		sessions = append(sessions, session)
+	}
+	sort.Slice(sessions, func(i, j int) bool {
+		if sessions[i].Modified.Equal(sessions[j].Modified) {
+			return sessions[i].ID < sessions[j].ID
+		}
+		return sessions[i].Modified.After(sessions[j].Modified)
+	})
+	return sessions, nil
+}
+
+func schemaTables(ctx context.Context, db *sql.DB) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type = 'table'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tables := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		tables[name] = true
+	}
+	return tables, rows.Err()
+}
+
+func scanV1(ctx context.Context, db *sql.DB) ([]provider.Session, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT
 			s.id, s.title, s.directory, s.time_created, s.time_updated,
@@ -78,7 +139,7 @@ func (o *OpenCode) ScanSessions(ctx context.Context) ([]provider.Session, error)
 		)
 		if err := rows.Scan(&id, &title, &directory, &timeCreated, &timeUpdated,
 			&worktree, &msgCount, &lastAssistantData, &firstUserData); err != nil {
-			continue
+			return nil, err
 		}
 
 		projectPath := directory.String
@@ -109,7 +170,7 @@ func (o *OpenCode) ScanSessions(ctx context.Context) ([]provider.Session, error)
 		sessions = append(sessions, s)
 	}
 
-	return sessions, nil
+	return sessions, rows.Err()
 }
 
 func (o *OpenCode) DeleteSession(sessionID string) error {
@@ -119,6 +180,21 @@ func (o *OpenCode) DeleteSession(sessionID string) error {
 	}
 	defer db.Close()
 
+	// V2 has additional relationships and event state. Never partially delete
+	// a migrated session through the legacy deletion path.
+	tables, err := schemaTables(context.Background(), db)
+	if err != nil {
+		return err
+	}
+	if tables["session_v2"] {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM session_v2 WHERE id = ?)", sessionID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("delete this OpenCode V2 session in OpenCode; V2 deletion is not supported")
+		}
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -155,6 +231,7 @@ func extractModel(data sql.NullString) string {
 		Model      struct {
 			ProviderID string `json:"providerID"`
 			ModelID    string `json:"modelID"`
+			ID         string `json:"id"`
 		} `json:"model"`
 	}
 	if json.Unmarshal([]byte(data.String), &msg) != nil {
@@ -165,6 +242,9 @@ func extractModel(data sql.NullString) string {
 	if mid == "" {
 		pid = msg.Model.ProviderID
 		mid = msg.Model.ModelID
+		if mid == "" {
+			mid = msg.Model.ID
+		}
 	}
 	if mid == "" {
 		return ""
@@ -210,8 +290,12 @@ func extractPrompt(data sql.NullString) string {
 	}
 	var msg struct {
 		Content string `json:"content"`
+		Text    string `json:"text"`
 	}
-	if json.Unmarshal([]byte(data.String), &msg) == nil && msg.Content != "" {
+	if json.Unmarshal([]byte(data.String), &msg) == nil {
+		if msg.Text != "" {
+			return msg.Text
+		}
 		return msg.Content
 	}
 	return ""
