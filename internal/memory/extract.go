@@ -83,6 +83,12 @@ func extractJSONLMessages(path string) ([]Message, error) {
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(first, &header) == nil && header.Type == "session" {
+		if bytes.Contains(first, []byte(`"cwd"`)) && bytes.Contains(first, []byte(`"createdAt"`)) {
+			return extractDSHMessages(path)
+		}
+		if bytes.Contains(first, []byte(`"cwd"`)) {
+			return extractPiMessages(first, scanner), nil
+		}
 		return extractDSHMessages(path)
 	}
 
@@ -95,6 +101,45 @@ func extractJSONLMessages(path string) ([]Message, error) {
 	}
 
 	return extractClaudeMessages(first, scanner), nil
+}
+
+// extractPiMessages reads Pi's JSONL entry stream. Pi records branched history
+// in one append-only file, so retain message entries in file order for search.
+func extractPiMessages(firstLine []byte, scanner *bufio.Scanner) []Message {
+	var msgs []Message
+	process := func(line []byte) {
+		if len(msgs) >= MaxMessagesPerSession || !bytes.Contains(line, []byte(`"message"`)) {
+			return
+		}
+		var entry struct {
+			Type      string `json:"type"`
+			Timestamp string `json:"timestamp"`
+			Message   struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &entry) != nil || entry.Type != "message" {
+			return
+		}
+		if entry.Message.Role != "user" && entry.Message.Role != "assistant" {
+			return
+		}
+		text := decodeContent(entry.Message.Content)
+		if text == "" {
+			return
+		}
+		if len(text) > MaxMessageBytes {
+			text = text[:MaxMessageBytes]
+		}
+		ts, _ := time.Parse(time.RFC3339Nano, entry.Timestamp)
+		msgs = append(msgs, Message{Idx: len(msgs), Role: entry.Message.Role, Timestamp: ts, Content: sanitize.Text(text)})
+	}
+	process(firstLine)
+	for scanner.Scan() {
+		process(scanner.Bytes())
+	}
+	return msgs
 }
 
 func extractClaudeMessages(firstLine []byte, scanner *bufio.Scanner) []Message {

@@ -79,6 +79,9 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 	}
 	if !changed {
 		for _, p := range sc.providers {
+			if _, ok := stamps[p.Name()]; ok {
+				continue
+			}
 			dir := providerDir(p.Name())
 			if dir == "" {
 				continue
@@ -112,6 +115,7 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 		all = append(all, sessions...)
 		if stamp, ok := stamps[p.Name()]; ok {
 			sc.sourceStamps[p.Name()] = stamp
+			continue
 		}
 
 		dir := providerDir(p.Name())
@@ -212,10 +216,10 @@ func transcriptStamp(root string) (string, error) {
 		if err != nil {
 			return err
 		}
-		depth := strings.Count(relative, string(filepath.Separator)) + 1
 		if relative == "." {
-			depth = 0
+			return nil
 		}
+		depth := strings.Count(relative, string(filepath.Separator)) + 1
 		if entry.IsDir() {
 			if depth >= 3 {
 				return filepath.SkipDir
@@ -242,6 +246,10 @@ func transcriptStamp(root string) (string, error) {
 }
 
 func canonicalTranscriptName(name string) bool {
+	if strings.HasSuffix(name, ".jsonl") {
+		base := strings.TrimSuffix(name, ".jsonl")
+		return strings.Contains(base, "_") && strings.Contains(base, "T")
+	}
 	if !strings.HasPrefix(name, "session.v") {
 		return false
 	}
@@ -280,6 +288,12 @@ func providerDir(name string) string {
 		return filepath.Join(home, ".opencode")
 	case "cursor":
 		return filepath.Join(home, ".cursor")
+	case "pi":
+		base := os.Getenv("PI_CODING_AGENT_DIR")
+		if base == "" {
+			base = filepath.Join(home, ".pi", "agent")
+		}
+		return filepath.Join(base, "sessions")
 	default:
 		return ""
 	}

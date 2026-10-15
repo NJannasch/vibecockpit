@@ -32,6 +32,7 @@ import (
 	"vibecockpit/internal/provider/gemini"
 	"vibecockpit/internal/provider/kimi"
 	"vibecockpit/internal/provider/opencode"
+	"vibecockpit/internal/provider/pi"
 	"vibecockpit/internal/tui"
 	"vibecockpit/internal/web"
 )
@@ -229,6 +230,8 @@ func buildRegistry(cfg *config.Config) *plugin.Registry {
 	reg.Register(builtin.New("kimi", "Kimi Code", "☾", k, k.Available))
 	ds := dsh.New()
 	reg.Register(builtin.New("dsh", "DeepSeek Harness", "◒", ds, ds.Available))
+	piProvider := pi.New()
+	reg.Register(builtin.New("pi", "Pi", "π", piProvider, piProvider.Available))
 
 	for i, src := range cfg.RemoteSources {
 		id := fmt.Sprintf("remote-%d", i)

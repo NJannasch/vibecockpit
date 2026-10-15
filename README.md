@@ -55,6 +55,7 @@ That's it. VibeCockpit auto-detects which tools you have installed and shows all
 | [Antigravity](https://idx.google.com/) (Google) | ✅ | ✅ | — |
 | [Kimi Code](https://www.kimi.com/) | ✅ | ✅ | ✅ |
 | DeepSeek Harness (native v4 filesystem logs) | ✅ | Web selector | — |
+| Pi (pi-coding-agent) | ✅ | ✅ | — |
 | Custom agents (Hermes, etc.) | via SSH | — | ✅ |
 
 > **Zero config required.** If the tool's data directory exists (`~/.claude`, `~/.codex`, etc.), VibeCockpit finds it.
@@ -181,6 +182,7 @@ VibeCockpit reads session data directly from each tool's local storage. It **nev
 | Cursor Agent (IDE) | `~/.config/Cursor/User/globalStorage/state.vscdb` |
 | Antigravity | `~/.gemini/antigravity/brain/*/task.md.metadata.json` |
 | Kimi Code | `~/.kimi-code/session_index.jsonl` + `sessions/*/*/agents/main/wire.jsonl` |
+| Pi | `~/.pi/agent/sessions/` (or `PI_CODING_AGENT_DIR/sessions/`) |
 
 OpenCode scanning supports both V1 (`session` / `message`) and V2
 (`session_v2` / `session_message`) in the same SQLite database. Migrated session

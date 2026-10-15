@@ -16,12 +16,12 @@ type transcriptCacheProvider struct {
 	count int
 }
 
-func (p *transcriptCacheProvider) Name() string        { return "dsh" }
+func (p *transcriptCacheProvider) Name() string        { return "pi" }
 func (p *transcriptCacheProvider) Icon() string        { return "" }
 func (p *transcriptCacheProvider) SessionRoot() string { return p.root }
 func (p *transcriptCacheProvider) ScanSessions(context.Context) ([]provider.Session, error) {
 	p.calls++
-	return []provider.Session{{ID: "session-test", Provider: "dsh", MessageCount: p.count}}, nil
+	return []provider.Session{{ID: "session-test", Provider: "pi", MessageCount: p.count}}, nil
 }
 func (p *transcriptCacheProvider) ResumeCommand(provider.Session) (string, []string) {
 	return "", nil
@@ -31,8 +31,8 @@ func (p *transcriptCacheProvider) DeleteSession(string) error           { return
 
 func cacheForTranscripts(t *testing.T) (*scanCache, *transcriptCacheProvider, string) {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "custom-dsh-home", "sessions")
-	path := filepath.Join(root, "--project--", "session-test", "session.v4.jsonl.zstd")
+	root := filepath.Join(t.TempDir(), "custom-pi-home", "sessions")
+	path := filepath.Join(root, "--project--", "session-test", "2026-10-12T15-12-10-396Z_session.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestScanCacheSkipsUnchangedTranscriptTree(t *testing.T) {
 func TestScanCacheDetectsNestedTranscriptAddAndDelete(t *testing.T) {
 	cache, p, path := cacheForTranscripts(t)
 	cache.getSessions(false)
-	newPath := filepath.Join(filepath.Dir(path), "session.v5.jsonl")
+	newPath := filepath.Join(filepath.Dir(path), "2026-10-12T15-16-00-000Z_new-session.jsonl")
 	if err := os.WriteFile(newPath, []byte("new generation"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestScanCacheDetectsNestedTranscriptAddAndDelete(t *testing.T) {
 	if p.calls != 3 {
 		t.Fatalf("deleted transcript did not refresh: %d scans", p.calls)
 	}
-	newSession := filepath.Join(p.root, "--project--", "session-new", "session.v4.jsonl.zstd")
+	newSession := filepath.Join(p.root, "--project--", "session-new", "2026-10-12T15-17-00-000Z_session.jsonl")
 	if err := os.Mkdir(filepath.Dir(newSession), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestScanCachePersistsTranscriptStamps(t *testing.T) {
 	if p.calls != 2 {
 		t.Fatalf("changed persisted stamp did not cause a cold scan: %d", p.calls)
 	}
-	// Older cache files predate sourceStamps. They must not hide DSH sessions.
+	// Older cache files predate sourceStamps. They must not hide Pi sessions.
 	cold.sourceStamps = nil
 	cold.saveToDisk()
 	cold = newScanCache([]provider.Provider{p})
@@ -179,15 +179,28 @@ func TestScanCachePersistsTranscriptStamps(t *testing.T) {
 	}
 }
 
+func TestCanonicalTranscriptNameAcceptsPiJSONL(t *testing.T) {
+	for _, name := range []string{"2026-10-12T15-12-10-396Z_session.jsonl", "session.v4.jsonl.zstd"} {
+		if !canonicalTranscriptName(name) {
+			t.Errorf("canonicalTranscriptName(%q) = false", name)
+		}
+	}
+	for _, name := range []string{"notes.txt", "session.vx.jsonl.zstd"} {
+		if canonicalTranscriptName(name) {
+			t.Errorf("canonicalTranscriptName(%q) = true", name)
+		}
+	}
+}
+
 func TestTranscriptStampIgnoresNoncanonicalFilesAndSymlinks(t *testing.T) {
 	_, p, path := cacheForTranscripts(t)
 	before, err := transcriptStamp(p.root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"session.lock", "session.v4.jsonl.zstd.tmp", "session.vx.jsonl", "session.v.jsonl", "session.v5.jsonl"} {
+	for _, name := range []string{"session.lock", "session.v4.jsonl.zstd.tmp", "session.vx.jsonl", "session.v.jsonl", "notes.txt"} {
 		candidate := filepath.Join(filepath.Dir(path), name)
-		if name == "session.v5.jsonl" {
+		if name == "notes.txt" {
 			if err := os.Symlink(path, candidate); err != nil {
 				t.Fatal(err)
 			}
