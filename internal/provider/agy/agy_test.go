@@ -1,11 +1,15 @@
 package agy
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"vibecockpit/internal/provider"
 )
@@ -246,5 +250,124 @@ func TestLoadBrainSummary(t *testing.T) {
 	got := loadBrainSummary(dir)
 	if got != "This is a test summary" {
 		t.Errorf("got %q, want 'This is a test summary'", got)
+	}
+}
+
+func TestLoadHistory_SkipsSlashCommands(t *testing.T) {
+	dir := t.TempDir()
+	a := &Agy{baseDir: dir}
+
+	lines := []string{
+		`{"display":"/model","timestamp":1700000000000,"workspace":"/home/user/project","type":"slash_command"}`,
+		`{"display":"/quota","timestamp":1700000001000,"workspace":"/home/user/project","conversationId":"conv-1","type":"slash_command"}`,
+		`{"display":"hi there","timestamp":1700000002000,"workspace":"/home/user/project","conversationId":"conv-1"}`,
+	}
+	var content []byte
+	for _, l := range lines {
+		content = append(content, []byte(l+"\n")...)
+	}
+	os.WriteFile(filepath.Join(dir, "history.jsonl"), content, 0644)
+
+	history := a.loadHistory()
+	conv1 := history["conv-1"]
+	if conv1 == nil {
+		t.Fatal("conv-1 not found")
+	}
+	if conv1.firstPrompt != "hi there" {
+		t.Errorf("firstPrompt: got %q, want %q", conv1.firstPrompt, "hi there")
+	}
+}
+
+func TestScanSessions_DBAndSummaries(t *testing.T) {
+	dir := t.TempDir()
+	convDir := filepath.Join(dir, "conversations")
+	os.MkdirAll(convDir, 0755)
+
+	// .db session with -wal and -shm sidecars (sidecars must not produce extra sessions)
+	os.WriteFile(filepath.Join(convDir, "sess-db.db"), []byte("sqlite"), 0644)
+	os.WriteFile(filepath.Join(convDir, "sess-db.db-wal"), []byte("wal"), 0644)
+	os.WriteFile(filepath.Join(convDir, "sess-db.db-shm"), []byte("shm"), 0644)
+
+	// Legacy .pb session
+	os.WriteFile(filepath.Join(convDir, "sess-pb.pb"), []byte("pb"), 0644)
+
+	// Duplicate ID with both .pb and .db should deduplicate to 1 session
+	os.WriteFile(filepath.Join(convDir, "sess-both.pb"), []byte("pb"), 0644)
+	os.WriteFile(filepath.Join(convDir, "sess-both.db"), []byte("sqlite"), 0644)
+
+	// Create conversation_summaries.db
+	dbPath := filepath.Join(dir, "conversation_summaries.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	_, err = db.Exec(`CREATE TABLE conversation_summaries (
+		conversation_id text PRIMARY KEY,
+		title text NOT NULL DEFAULT "",
+		preview text NOT NULL DEFAULT "",
+		step_count integer NOT NULL DEFAULT 0,
+		last_modified_time datetime NOT NULL,
+		workspace_uris text NOT NULL
+	)`)
+	if err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	_, err = db.Exec(`INSERT INTO conversation_summaries VALUES
+		('sess-db', 'DB Session Title', 'DB preview', 12, '2026-11-13 15:55:42+00:00', '["file:///tmp/my-workspace"]')`)
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	db.Close()
+
+	a := &Agy{baseDir: dir}
+	sessions, err := a.ScanSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ScanSessions: %v", err)
+	}
+	if len(sessions) != 3 {
+		t.Fatalf("expected 3 deduplicated sessions, got %d", len(sessions))
+	}
+
+	var foundDB *provider.Session
+	for i := range sessions {
+		if sessions[i].ID == "sess-db" {
+			foundDB = &sessions[i]
+			break
+		}
+	}
+	if foundDB == nil {
+		t.Fatal("sess-db not found")
+	}
+	if foundDB.Summary != "DB Session Title" {
+		t.Errorf("Summary: got %q, want %q", foundDB.Summary, "DB Session Title")
+	}
+	if foundDB.ProjectPath != "/tmp/my-workspace" {
+		t.Errorf("ProjectPath: got %q, want %q", foundDB.ProjectPath, "/tmp/my-workspace")
+	}
+	if foundDB.MessageCount != 12 {
+		t.Errorf("MessageCount: got %d, want 12", foundDB.MessageCount)
+	}
+	if filepath.Base(foundDB.DataPath) != "sess-db.db" {
+		t.Errorf("DataPath: got %q, want sess-db.db", foundDB.DataPath)
+	}
+}
+
+func TestDeleteSession_RemovesDBFiles(t *testing.T) {
+	dir := t.TempDir()
+	a := &Agy{baseDir: dir}
+
+	convDir := filepath.Join(dir, "conversations")
+	os.MkdirAll(convDir, 0755)
+	for _, ext := range []string{".db", ".db-wal", ".db-shm"} {
+		os.WriteFile(filepath.Join(convDir, "sess-db"+ext), []byte("data"), 0644)
+	}
+
+	if err := a.DeleteSession("sess-db"); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	for _, ext := range []string{".db", ".db-wal", ".db-shm"} {
+		if _, err := os.Stat(filepath.Join(convDir, "sess-db"+ext)); !os.IsNotExist(err) {
+			t.Errorf("%s file should be deleted", ext)
+		}
 	}
 }

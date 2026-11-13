@@ -3,15 +3,20 @@ package agy
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"vibecockpit/internal/provider"
 )
@@ -47,14 +52,24 @@ func (a *Agy) NewCommand(_ string) (string, []string) {
 }
 
 func (a *Agy) DeleteSession(id string) error {
-	_ = os.Remove(filepath.Join(a.baseDir, "conversations", id+".pb"))
+	convDir := filepath.Join(a.baseDir, "conversations")
+	for _, ext := range []string{".pb", ".db", ".db-wal", ".db-shm"} {
+		_ = os.Remove(filepath.Join(convDir, id+ext))
+	}
 	_ = os.RemoveAll(filepath.Join(a.baseDir, "brain", id))
 	return nil
+}
+
+type convFile struct {
+	id       string
+	path     string
+	modified time.Time
 }
 
 func (a *Agy) ScanSessions(_ context.Context) ([]provider.Session, error) {
 	model := a.loadModel()
 	history := a.loadHistory()
+	summaries := a.loadSummaries()
 	active := scanActivePIDs()
 
 	convDir := filepath.Join(a.baseDir, "conversations")
@@ -63,17 +78,49 @@ func (a *Agy) ScanSessions(_ context.Context) ([]provider.Session, error) {
 		return nil, err
 	}
 
-	var sessions []provider.Session
+	byID := make(map[string]convFile)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".pb") {
+		if entry.IsDir() {
 			continue
 		}
-		id := strings.TrimSuffix(entry.Name(), ".pb")
+		name := entry.Name()
+		var id string
+		switch {
+		case strings.HasSuffix(name, ".db"):
+			id = strings.TrimSuffix(name, ".db")
+		case strings.HasSuffix(name, ".pb"):
+			id = strings.TrimSuffix(name, ".pb")
+		default:
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		sessions = append(sessions, a.buildSession(id, info, model, history, active))
+		mod := info.ModTime()
+		if strings.HasSuffix(name, ".db") {
+			if walInfo, err := os.Stat(filepath.Join(convDir, name+"-wal")); err == nil && walInfo.ModTime().After(mod) {
+				mod = walInfo.ModTime()
+			}
+		}
+		path := filepath.Join(convDir, name)
+		if prev, ok := byID[id]; ok {
+			if mod.After(prev.modified) {
+				prev.modified = mod
+			}
+			// Prefer .db over .pb as the primary conversation file.
+			if strings.HasSuffix(name, ".db") {
+				prev.path = path
+			}
+			byID[id] = prev
+			continue
+		}
+		byID[id] = convFile{id: id, path: path, modified: mod}
+	}
+
+	sessions := make([]provider.Session, 0, len(byID))
+	for _, cf := range byID {
+		sessions = append(sessions, a.buildSession(cf, model, history, summaries[cf.id], active))
 	}
 
 	sort.Slice(sessions, func(i, j int) bool {
@@ -93,6 +140,15 @@ type historyEntry struct {
 	Timestamp      int64  `json:"timestamp"`
 	Workspace      string `json:"workspace"`
 	ConversationID string `json:"conversationId"`
+	Type           string `json:"type"`
+}
+
+type summaryMeta struct {
+	title     string
+	preview   string
+	workspace string
+	stepCount int
+	modified  time.Time
 }
 
 type transcriptEntry struct {
@@ -137,19 +193,31 @@ func (a *Agy) loadHistory() map[string]*convMeta {
 				continue
 			}
 			if entry.ConversationID == "" {
-				pending = &entry
+				if entry.Type != "slash_command" {
+					pending = &entry
+				}
 				continue
 			}
-			if _, ok := result[entry.ConversationID]; !ok {
-				meta := &convMeta{workspace: entry.Workspace}
-				if pending != nil && pending.Workspace == entry.Workspace {
-					meta.firstPrompt = truncate(pending.Display, 200)
-					meta.created = time.UnixMilli(pending.Timestamp)
-				} else {
-					meta.firstPrompt = truncate(entry.Display, 200)
-					meta.created = time.UnixMilli(entry.Timestamp)
+			meta, ok := result[entry.ConversationID]
+			if !ok {
+				meta = &convMeta{
+					workspace: entry.Workspace,
+					created:   time.UnixMilli(entry.Timestamp),
 				}
 				result[entry.ConversationID] = meta
+			}
+			if meta.workspace == "" && entry.Workspace != "" {
+				meta.workspace = entry.Workspace
+			}
+			if meta.firstPrompt == "" && entry.Type != "slash_command" {
+				if pending != nil && pending.Workspace == entry.Workspace {
+					meta.firstPrompt = truncate(pending.Display, 200)
+					if pending.Timestamp > 0 {
+						meta.created = time.UnixMilli(pending.Timestamp)
+					}
+				} else if entry.Display != "" {
+					meta.firstPrompt = truncate(entry.Display, 200)
+				}
 			}
 			pending = nil
 		}
@@ -169,8 +237,84 @@ func (a *Agy) loadHistory() map[string]*convMeta {
 	return result
 }
 
-func (a *Agy) buildSession(id string, convInfo os.FileInfo, model string, history map[string]*convMeta, active map[string]int) provider.Session {
-	modified := convInfo.ModTime()
+func (a *Agy) loadSummaries() map[string]*summaryMeta {
+	result := make(map[string]*summaryMeta)
+	dbPath := filepath.Join(a.baseDir, "conversation_summaries.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return result
+	}
+
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_busy_timeout=1000")
+	if err != nil {
+		return result
+	}
+	defer db.Close()
+
+	rows, err := db.Query(`SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris FROM conversation_summaries`)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id, title, preview, modStr, urisJSON string
+		var stepCount int
+		if err := rows.Scan(&id, &title, &preview, &stepCount, &modStr, &urisJSON); err != nil || id == "" {
+			continue
+		}
+		meta := &summaryMeta{
+			title:     strings.TrimSpace(title),
+			preview:   strings.TrimSpace(preview),
+			stepCount: stepCount,
+			workspace: parseFirstWorkspaceURI(urisJSON),
+			modified:  parseSQLiteTime(modStr),
+		}
+		result[id] = meta
+	}
+	return result
+}
+
+func parseFirstWorkspaceURI(urisJSON string) string {
+	if urisJSON == "" {
+		return ""
+	}
+	var uris []string
+	if json.Unmarshal([]byte(urisJSON), &uris) != nil || len(uris) == 0 {
+		return ""
+	}
+	raw := uris[0]
+	if strings.HasPrefix(raw, "file://") {
+		if u, err := url.Parse(raw); err == nil && u.Path != "" {
+			return u.Path
+		}
+		return strings.TrimPrefix(raw, "file://")
+	}
+	return raw
+}
+
+func parseSQLiteTime(s string) time.Time {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.HasPrefix(s, "0001-") {
+		return time.Time{}
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func (a *Agy) buildSession(cf convFile, model string, history map[string]*convMeta, sm *summaryMeta, active map[string]int) provider.Session {
+	id := cf.id
+	modified := cf.modified
 	created := modified
 
 	var projectPath, firstPrompt, summary string
@@ -181,6 +325,15 @@ func (a *Agy) buildSession(id string, convInfo os.FileInfo, model string, histor
 		firstPrompt = meta.firstPrompt
 		if !meta.created.IsZero() {
 			created = meta.created
+		}
+	}
+
+	if sm != nil {
+		if projectPath == "" && sm.workspace != "" {
+			projectPath = sm.workspace
+		}
+		if sm.modified.After(modified) {
+			modified = sm.modified
 		}
 	}
 
@@ -197,6 +350,13 @@ func (a *Agy) buildSession(id string, convInfo os.FileInfo, model string, histor
 
 	brainDir := filepath.Join(a.baseDir, "brain", id)
 	summary = loadBrainSummary(brainDir)
+	if summary == "" && sm != nil {
+		if sm.title != "" {
+			summary = sm.title
+		} else {
+			summary = sm.preview
+		}
+	}
 
 	if messageCount == 0 {
 		if entries, err := os.ReadDir(brainDir); err == nil {
@@ -206,6 +366,9 @@ func (a *Agy) buildSession(id string, convInfo os.FileInfo, model string, histor
 				}
 			}
 		}
+	}
+	if messageCount == 0 && sm != nil && sm.stepCount > 0 {
+		messageCount = sm.stepCount
 	}
 
 	if projectPath == "" {
@@ -235,7 +398,7 @@ func (a *Agy) buildSession(id string, convInfo os.FileInfo, model string, histor
 
 	dataPath := transcriptPath
 	if _, err := os.Stat(dataPath); err != nil {
-		dataPath = filepath.Join(a.baseDir, "conversations", id+".pb")
+		dataPath = cf.path
 	}
 
 	return provider.Session{
@@ -499,6 +662,9 @@ func detectGitBranch(dir string) string {
 
 // scanActivePIDs finds running agy processes and maps conversation IDs to PIDs.
 func scanActivePIDs() map[string]int {
+	if runtime.GOOS == "darwin" {
+		return scanActivePIDsPS()
+	}
 	result := make(map[string]int)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -531,6 +697,34 @@ func scanActivePIDs() map[string]int {
 		for i, arg := range args {
 			if arg == "--conversation" && i+1 < len(args) {
 				result[args[i+1]] = pid
+				break
+			}
+		}
+	}
+	return result
+}
+
+func scanActivePIDsPS() map[string]int {
+	result := make(map[string]int)
+	out, err := exec.Command("ps", "-ax", "-o", "pid=,args=").Output()
+	if err != nil {
+		return result
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		if filepath.Base(fields[1]) != "agy" {
+			continue
+		}
+		for i := 2; i+1 < len(fields); i++ {
+			if fields[i] == "--conversation" {
+				result[fields[i+1]] = pid
 				break
 			}
 		}
