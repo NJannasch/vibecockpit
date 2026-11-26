@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"vibecockpit/internal/provider"
@@ -23,8 +24,9 @@ func localHost() string {
 // keeps a single-flight lock so concurrent rescans don't fight each
 // other for the writer connection.
 type Indexer struct {
-	idx *Index
-	mu  sync.Mutex // serializes IndexAll runs
+	idx      *Index
+	mu       sync.Mutex // serializes IndexAll runs
+	inFlight atomic.Bool
 
 	lastRunMu sync.Mutex
 	lastRun   IndexRun
@@ -44,6 +46,11 @@ type IndexRun struct {
 
 func NewIndexer(idx *Index) *Indexer { return &Indexer{idx: idx} }
 
+// InFlight reports whether an IndexAll pass is currently running.
+func (in *Indexer) InFlight() bool {
+	return in.inFlight.Load()
+}
+
 // LastRun returns a copy of the most recent run summary.
 func (in *Indexer) LastRun() IndexRun {
 	in.lastRunMu.Lock()
@@ -61,7 +68,11 @@ func (in *Indexer) IndexAll(ctx context.Context, providers []provider.Provider) 
 		// caller has something to surface.
 		return in.LastRun()
 	}
-	defer in.mu.Unlock()
+	in.inFlight.Store(true)
+	defer func() {
+		in.inFlight.Store(false)
+		in.mu.Unlock()
+	}()
 
 	run := IndexRun{StartedAt: time.Now()}
 	defer func() {

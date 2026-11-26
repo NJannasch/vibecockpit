@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"vibecockpit/internal/audit"
@@ -22,24 +24,34 @@ import (
 	"vibecockpit/internal/stats"
 )
 
+type cachedProviderSessions struct {
+	sessions  []provider.Session
+	scannedAt time.Time
+}
+
 type Server struct {
-	providers    []provider.Provider
-	version      string
-	workspaceDir string
-	audit        *audit.Logger
-	mem          *memory.Index // nil if init failed; search_memory still responds, just with no hits
-	memIndexer   *memory.Indexer
+	providers     []provider.Provider
+	version       string
+	workspaceDir  string
+	audit         *audit.Logger
+	mem           *memory.Index // nil if init failed; search_memory still responds, just with no hits
+	memIndexer    *memory.Indexer
+	cacheMu       sync.Mutex
+	providerCache map[string]cachedProviderSessions
+	cacheTTL      time.Duration
 }
 
 // NewServer wires up the MCP handlers. Pass mem=nil when the memory
 // index is unavailable; the server still serves the rest of the API.
 func NewServer(providers []provider.Provider, version, workspaceDir string, mem *memory.Index) *Server {
 	s := &Server{
-		providers:    providers,
-		version:      version,
-		workspaceDir: workspaceDir,
-		audit:        audit.NewLogger(),
-		mem:          mem,
+		providers:     providers,
+		version:       version,
+		workspaceDir:  workspaceDir,
+		audit:         audit.NewLogger(),
+		mem:           mem,
+		providerCache: make(map[string]cachedProviderSessions),
+		cacheTTL:      10 * time.Second,
 	}
 	if mem != nil {
 		s.memIndexer = memory.NewIndexer(mem)
@@ -75,6 +87,9 @@ func (s *Server) HandleHTTPRequest(body []byte) []byte {
 
 // Run starts the MCP server, reading JSON-RPC from stdin and writing to stdout.
 func (s *Server) Run() error {
+	if s.memIndexer != nil {
+		go s.memIndexer.IndexAll(context.Background(), s.providers)
+	}
 	reader := bufio.NewReader(os.Stdin)
 	writer := os.Stdout
 
@@ -131,13 +146,21 @@ func (s *Server) toolDefinitions() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "list_sessions",
-			"description": "List all AI coding sessions across all detected tools (Claude Code, Codex, Copilot, Gemini, OpenCode, remote). Returns sanitized session metadata.",
+			"description": "List all AI coding sessions across all detected tools (Claude Code, Codex, Copilot, Gemini, OpenCode, Agy, DSH, Pi, remote). Returns sanitized session metadata sorted by most recently modified.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"provider": map[string]any{
 						"type":        "string",
-						"description": "Filter by provider name (e.g. 'claude', 'codex'). Omit for all.",
+						"description": "Filter by provider name (e.g. 'claude', 'codex', 'agy'). Omit for all.",
+					},
+					"project": map[string]any{
+						"type":        "string",
+						"description": "Filter by case-insensitive substring match against project name or path.",
+					},
+					"days": map[string]any{
+						"type":        "integer",
+						"description": "Only include sessions modified within the last N days. Omit or 0 for all.",
 					},
 					"limit": map[string]any{
 						"type":        "integer",
@@ -313,16 +336,18 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 	case "list_sessions":
 		var args struct {
 			Provider string `json:"provider"`
+			Project  string `json:"project"`
+			Days     int    `json:"days"`
 			Limit    int    `json:"limit"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
 			return
 		}
-		if args.Limit == 0 {
+		if args.Limit <= 0 {
 			args.Limit = 20
 		}
-		result, count = s.listSessions(args.Provider, args.Limit)
+		result, count = s.listSessions(args.Provider, args.Project, args.Days, args.Limit)
 
 	case "search_sessions":
 		var args struct {
@@ -523,11 +548,19 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 		}
 
 		out := map[string]any{"scope": args.Scope}
-		all := s.allSessions()
+		var all []provider.Session
+		if args.Scope == "sessions" && args.Provider != "" {
+			all = s.scanProviders(args.Provider, true)
+		} else {
+			all = s.scanProviders("", true)
+		}
+		if s.memIndexer != nil {
+			go s.memIndexer.IndexAll(context.Background(), s.providers)
+		}
 
 		switch args.Scope {
 		case "sessions":
-			sessions, _ := s.listSessions(args.Provider, 1000)
+			sessions, _ := s.listSessions(args.Provider, "", 0, 1000)
 			out["sessions"] = sessions
 			count = len(all)
 		case "inventory":
@@ -545,7 +578,7 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 			out["costs"] = costs.Aggregate(all, since)
 			count = len(all)
 		default: // "all"
-			sessions, _ := s.listSessions(args.Provider, 1000)
+			sessions, _ := s.listSessions(args.Provider, "", 0, 1000)
 			for i := range all {
 				all[i].EstCostUSD = costs.EstimateCost(all[i].Model, all[i].Tokens)
 			}
@@ -576,28 +609,101 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 }
 
 func (s *Server) allSessions() []provider.Session {
-	var all []provider.Session
+	return s.scanProviders("", false)
+}
+
+// scanProviders scans matching providers concurrently and caches each
+// provider's results for cacheTTL. When providerFilter is non-empty, only
+// providers with a matching Name() are scanned.
+func (s *Server) scanProviders(providerFilter string, forceRefresh bool) []provider.Session {
+	var targets []provider.Provider
 	for _, p := range s.providers {
-		sessions, err := p.ScanSessions(context.Background())
-		if err != nil {
+		if providerFilter != "" && p.Name() != providerFilter {
 			continue
 		}
-		all = append(all, sessions...)
+		targets = append(targets, p)
 	}
+	if len(targets) == 0 {
+		return nil
+	}
+
+	now := time.Now()
+	var (
+		all    []provider.Session
+		toScan []provider.Provider
+	)
+
+	s.cacheMu.Lock()
+	if s.providerCache == nil {
+		s.providerCache = make(map[string]cachedProviderSessions)
+	}
+	ttl := s.cacheTTL
+	if ttl <= 0 {
+		ttl = 10 * time.Second
+	}
+	for _, p := range targets {
+		if !forceRefresh {
+			if entry, ok := s.providerCache[p.Name()]; ok && now.Sub(entry.scannedAt) < ttl {
+				all = append(all, entry.sessions...)
+				continue
+			}
+		}
+		toScan = append(toScan, p)
+	}
+	s.cacheMu.Unlock()
+
+	if len(toScan) > 0 {
+		var (
+			wg      sync.WaitGroup
+			resMu   sync.Mutex
+			scanned = make(map[string][]provider.Session, len(toScan))
+		)
+		for _, p := range toScan {
+			wg.Add(1)
+			go func(prov provider.Provider) {
+				defer wg.Done()
+				sessions, err := prov.ScanSessions(context.Background())
+				if err != nil {
+					return
+				}
+				resMu.Lock()
+				scanned[prov.Name()] = sessions
+				resMu.Unlock()
+			}(p)
+		}
+		wg.Wait()
+
+		scannedAt := time.Now()
+		s.cacheMu.Lock()
+		for name, sessions := range scanned {
+			cp := append([]provider.Session(nil), sessions...)
+			s.providerCache[name] = cachedProviderSessions{
+				sessions:  cp,
+				scannedAt: scannedAt,
+			}
+			all = append(all, cp...)
+		}
+		s.cacheMu.Unlock()
+	}
+
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].Modified.After(all[j].Modified)
+	})
 	return all
 }
 
 type sessionSummary struct {
-	ID           string `json:"id"`
-	Provider     string `json:"provider"`
-	ProjectName  string `json:"projectName"`
-	ProjectPath  string `json:"projectPath,omitempty"`
-	Summary      string `json:"summary,omitempty"`
-	Model        string `json:"model,omitempty"`
-	GitBranch    string `json:"gitBranch,omitempty"`
-	MessageCount int    `json:"messageCount"`
-	Modified     string `json:"modified,omitempty"`
-	IsActive     bool   `json:"isActive,omitempty"`
+	ID              string `json:"id"`
+	Provider        string `json:"provider"`
+	ProjectName     string `json:"projectName"`
+	ProjectPath     string `json:"projectPath,omitempty"`
+	Summary         string `json:"summary,omitempty"`
+	Model           string `json:"model,omitempty"`
+	GitBranch       string `json:"gitBranch,omitempty"`
+	MessageCount    int    `json:"messageCount"`
+	Modified        string `json:"modified,omitempty"`
+	IsActive        bool   `json:"isActive,omitempty"`
+	ClientUserAgent string `json:"clientUserAgent,omitempty"`
 }
 
 func sanitizeSession(sess provider.Session) sessionSummary {
@@ -615,25 +721,41 @@ func sanitizeSession(sess provider.Session) sessionSummary {
 	}
 
 	return sessionSummary{
-		ID:           sess.ID,
-		Provider:     sess.Provider,
-		ProjectName:  sess.ProjectName,
-		ProjectPath:  path,
-		Summary:      summary,
-		Model:        sess.Model,
-		GitBranch:    sess.GitBranch,
-		MessageCount: sess.MessageCount,
-		Modified:     sess.Modified.Format("2006-01-02T15:04:05Z"),
-		IsActive:     sess.IsActive,
+		ID:              sess.ID,
+		Provider:        sess.Provider,
+		ProjectName:     sess.ProjectName,
+		ProjectPath:     path,
+		Summary:         summary,
+		Model:           sess.Model,
+		GitBranch:       sess.GitBranch,
+		MessageCount:    sess.MessageCount,
+		Modified:        sess.Modified.Format("2006-01-02T15:04:05Z"),
+		IsActive:        sess.IsActive,
+		ClientUserAgent: sanitize.Text(sess.ClientUserAgent),
 	}
 }
 
-func (s *Server) listSessions(providerFilter string, limit int) (any, int) {
-	all := s.allSessions()
-	var filtered []sessionSummary
+func (s *Server) listSessions(providerFilter, projectFilter string, days, limit int) (any, int) {
+	all := s.scanProviders(providerFilter, false)
+	projectLower := strings.ToLower(strings.TrimSpace(projectFilter))
+	var cutoff time.Time
+	if days > 0 {
+		cutoff = time.Now().AddDate(0, 0, -days)
+	}
+
+	filtered := make([]sessionSummary, 0)
 	for _, sess := range all {
 		if providerFilter != "" && sess.Provider != providerFilter {
 			continue
+		}
+		if !cutoff.IsZero() && sess.Modified.Before(cutoff) {
+			continue
+		}
+		if projectLower != "" {
+			if !strings.Contains(strings.ToLower(sess.ProjectName), projectLower) &&
+				!strings.Contains(strings.ToLower(sess.ProjectPath), projectLower) {
+				continue
+			}
 		}
 		filtered = append(filtered, sanitizeSession(sess))
 		if len(filtered) >= limit {
@@ -675,11 +797,26 @@ func (s *Server) searchMemory(query, providerCSV, project string, limit int) (an
 	if results == nil {
 		results = []memory.Result{}
 	}
-	return map[string]any{
+	resp := map[string]any{
 		"available": true,
 		"query":     query,
 		"results":   results,
-	}, len(results)
+	}
+	indexMeta := map[string]any{}
+	if st, err := s.mem.Stats(); err == nil {
+		indexMeta["sessions"] = st.Sessions
+		indexMeta["messages"] = st.Messages
+	}
+	if s.memIndexer != nil {
+		indexMeta["indexing"] = s.memIndexer.InFlight()
+		if lr := s.memIndexer.LastRun(); !lr.StartedAt.IsZero() {
+			indexMeta["lastRunAt"] = lr.StartedAt.UTC().Format(time.RFC3339)
+		}
+	}
+	if len(indexMeta) > 0 {
+		resp["index"] = indexMeta
+	}
+	return resp, len(results)
 }
 
 // getSessionContext fetches a ±window message window from a session.

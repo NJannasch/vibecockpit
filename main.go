@@ -6,6 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
+	"sync"
 	"text/tabwriter"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -252,50 +254,69 @@ func buildRegistry(cfg *config.Config) *plugin.Registry {
 	return reg
 }
 
+func scanAllConcurrent(providers []provider.Provider, logErrors bool) []provider.Session {
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		all []provider.Session
+	)
+	for _, prov := range providers {
+		wg.Add(1)
+		go func(p provider.Provider) {
+			defer wg.Done()
+			sessions, err := p.ScanSessions(context.Background())
+			if err != nil {
+				if logErrors {
+					fmt.Fprintf(os.Stderr, "Error scanning %s: %v\n", p.Name(), err)
+				}
+				return
+			}
+			mu.Lock()
+			all = append(all, sessions...)
+			mu.Unlock()
+		}(prov)
+	}
+	wg.Wait()
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].Modified.After(all[j].Modified)
+	})
+	return all
+}
+
 func printSessions(providers []provider.Provider) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "PROVIDER\tPROJECT\tSUMMARY\tMODEL\tBRANCH\tMSGS\tMODIFIED\tACTIVE")
-	for _, prov := range providers {
-		sessions, err := prov.ScanSessions(context.Background())
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error scanning %s: %v\n", prov.Name(), err)
-			continue
+	for _, s := range scanAllConcurrent(providers, true) {
+		summary := s.Summary
+		if summary == "" {
+			summary = s.FirstPrompt
 		}
-		for _, s := range sessions {
-			summary := s.Summary
-			if summary == "" {
-				summary = s.FirstPrompt
-			}
-			if len(summary) > 50 {
-				summary = summary[:47] + "..."
-			}
-			active := ""
-			if s.IsActive {
+		if len(summary) > 50 {
+			summary = summary[:47] + "..."
+		}
+		active := ""
+		if s.IsActive {
+			if s.ActivePID > 0 {
 				active = fmt.Sprintf("PID %d", s.ActivePID)
+			} else {
+				active = "active"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
-				prov.Name(), s.ProjectName, summary, s.Model,
-				s.GitBranch, s.MessageCount, s.Modified.Format("2006-01-02 15:04"), active)
 		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
+			s.Provider, s.ProjectName, summary, s.Model,
+			s.GitBranch, s.MessageCount, s.Modified.Format("2006-01-02 15:04"), active)
 	}
 	_ = w.Flush()
 }
 
 func printSessionsJSON(providers []provider.Provider) {
-	var all []provider.Session
-	for _, prov := range providers {
-		sessions, err := prov.ScanSessions(context.Background())
-		if err != nil {
-			continue
-		}
-		for i := range sessions {
-			sessions[i].EstCostUSD = costs.EstimateCost(sessions[i].Model, sessions[i].Tokens)
-		}
-		all = append(all, sessions...)
+	all := scanAllConcurrent(providers, false)
+	for i := range all {
+		all[i].EstCostUSD = costs.EstimateCost(all[i].Model, all[i].Tokens)
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	enc.Encode(all)
+	_ = enc.Encode(all)
 }
 
 func findProvider(providers []provider.Provider, name string) provider.Provider {

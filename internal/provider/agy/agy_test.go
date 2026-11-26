@@ -371,3 +371,91 @@ func TestDeleteSession_RemovesDBFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractClientUserAgent(t *testing.T) {
+	mobileUA := "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+	raw := append([]byte("\x0a\x10prefix\x00o"), []byte(mobileUA)...)
+	raw = append(raw, 0x00, 0x12, 0x04, 't', 'a', 'i', 'l')
+
+	if got := extractClientUserAgent(raw); got != mobileUA {
+		t.Errorf("got %q, want %q", got, mobileUA)
+	}
+	if got := extractClientUserAgent([]byte("no browser ua here")); got != "" {
+		t.Errorf("expected empty UA, got %q", got)
+	}
+	if got := extractClientUserAgent(nil); got != "" {
+		t.Errorf("expected empty UA for nil, got %q", got)
+	}
+}
+
+func TestScanSessions_ClientUserAgentAndActiveStatus(t *testing.T) {
+	dir := t.TempDir()
+	convDir := filepath.Join(dir, "conversations")
+	os.MkdirAll(convDir, 0755)
+
+	os.WriteFile(filepath.Join(convDir, "sess-mobile.db"), []byte("sqlite"), 0644)
+	os.WriteFile(filepath.Join(convDir, "sess-stale.db"), []byte("sqlite"), 0644)
+	os.WriteFile(filepath.Join(convDir, "sess-cli.db"), []byte("sqlite"), 0644)
+
+	staleTime := time.Now().UTC().Add(-2 * time.Hour)
+	os.Chtimes(filepath.Join(convDir, "sess-stale.db"), staleTime, staleTime)
+
+	dbPath := filepath.Join(dir, "conversation_summaries.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	_, err = db.Exec(`CREATE TABLE conversation_summaries (
+		conversation_id text PRIMARY KEY,
+		title text NOT NULL DEFAULT "",
+		preview text NOT NULL DEFAULT "",
+		step_count integer NOT NULL DEFAULT 0,
+		last_modified_time datetime NOT NULL,
+		workspace_uris text NOT NULL,
+		status text NOT NULL DEFAULT "",
+		raw_summary blob
+	)`)
+	if err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	mobileUA := "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+	blob := append([]byte("\x01\x02o"), []byte(mobileUA)...)
+	blob = append(blob, 0x00, 0x99)
+	recentStr := time.Now().UTC().Format("2006-01-02 15:04:05+00:00")
+	staleStr := staleTime.Format("2006-01-02 15:04:05+00:00")
+	_, err = db.Exec(`INSERT INTO conversation_summaries VALUES
+		('sess-mobile', 'Mobile Session', '', 5, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_RUNNING', ?),
+		('sess-stale', 'Stale Running', '', 4, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_RUNNING', ?),
+		('sess-cli', 'CLI Session', '', 3, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_IDLE', ?)`,
+		recentStr, blob, staleStr, blob, recentStr, []byte("\x01\x02plain cli metadata"))
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	db.Close()
+
+	a := &Agy{baseDir: dir}
+	sessions, err := a.ScanSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ScanSessions: %v", err)
+	}
+
+	byID := make(map[string]provider.Session)
+	for _, s := range sessions {
+		byID[s.ID] = s
+	}
+	if byID["sess-mobile"].ClientUserAgent != mobileUA {
+		t.Errorf("sess-mobile ClientUserAgent: got %q, want %q", byID["sess-mobile"].ClientUserAgent, mobileUA)
+	}
+	if !byID["sess-mobile"].IsActive {
+		t.Errorf("sess-mobile IsActive: got false, want true")
+	}
+	if byID["sess-stale"].IsActive {
+		t.Errorf("sess-stale IsActive: got true, want false (stale >10m)")
+	}
+	if byID["sess-cli"].ClientUserAgent != "" {
+		t.Errorf("sess-cli ClientUserAgent: got %q, want empty", byID["sess-cli"].ClientUserAgent)
+	}
+	if byID["sess-cli"].IsActive {
+		t.Errorf("sess-cli IsActive: got true, want false")
+	}
+}

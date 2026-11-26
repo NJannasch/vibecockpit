@@ -144,11 +144,13 @@ type historyEntry struct {
 }
 
 type summaryMeta struct {
-	title     string
-	preview   string
-	workspace string
-	stepCount int
-	modified  time.Time
+	title           string
+	preview         string
+	workspace       string
+	stepCount       int
+	modified        time.Time
+	status          string
+	clientUserAgent string
 }
 
 type transcriptEntry struct {
@@ -250,28 +252,66 @@ func (a *Agy) loadSummaries() map[string]*summaryMeta {
 	}
 	defer db.Close()
 
-	rows, err := db.Query(`SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris FROM conversation_summaries`)
+	hasExtendedCols := true
+	rows, err := db.Query(`SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, raw_summary FROM conversation_summaries`)
 	if err != nil {
-		return result
+		hasExtendedCols = false
+		rows, err = db.Query(`SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris FROM conversation_summaries`)
+		if err != nil {
+			return result
+		}
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var id, title, preview, modStr, urisJSON string
+		var id, title, preview, modStr, urisJSON, status string
 		var stepCount int
-		if err := rows.Scan(&id, &title, &preview, &stepCount, &modStr, &urisJSON); err != nil || id == "" {
-			continue
+		var rawSummary []byte
+		if hasExtendedCols {
+			if err := rows.Scan(&id, &title, &preview, &stepCount, &modStr, &urisJSON, &status, &rawSummary); err != nil || id == "" {
+				continue
+			}
+		} else {
+			if err := rows.Scan(&id, &title, &preview, &stepCount, &modStr, &urisJSON); err != nil || id == "" {
+				continue
+			}
 		}
 		meta := &summaryMeta{
-			title:     strings.TrimSpace(title),
-			preview:   strings.TrimSpace(preview),
-			stepCount: stepCount,
-			workspace: parseFirstWorkspaceURI(urisJSON),
-			modified:  parseSQLiteTime(modStr),
+			title:           strings.TrimSpace(title),
+			preview:         strings.TrimSpace(preview),
+			stepCount:       stepCount,
+			workspace:       parseFirstWorkspaceURI(urisJSON),
+			modified:        parseSQLiteTime(modStr),
+			status:          strings.TrimSpace(status),
+			clientUserAgent: extractClientUserAgent(rawSummary),
 		}
 		result[id] = meta
 	}
 	return result
+}
+
+func extractClientUserAgent(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	const prefix = "Mozilla/"
+	idx := strings.Index(string(raw), prefix)
+	if idx < 0 {
+		return ""
+	}
+	end := idx
+	for end < len(raw) && end-idx < 256 {
+		b := raw[end]
+		if b < 0x20 || b > 0x7e {
+			break
+		}
+		end++
+	}
+	ua := strings.TrimSpace(string(raw[idx:end]))
+	if len(ua) <= len(prefix) {
+		return ""
+	}
+	return ua
 }
 
 func parseFirstWorkspaceURI(urisJSON string) string {
@@ -394,6 +434,8 @@ func (a *Agy) buildSession(cf convFile, model string, history map[string]*convMe
 	if pid, ok := active[id]; ok {
 		isActive = true
 		activePID = pid
+	} else if sm != nil && sm.status == "CASCADE_RUN_STATUS_RUNNING" && time.Since(modified) <= 10*time.Minute {
+		isActive = true
 	}
 
 	dataPath := transcriptPath
@@ -401,21 +443,27 @@ func (a *Agy) buildSession(cf convFile, model string, history map[string]*convMe
 		dataPath = cf.path
 	}
 
+	var clientUserAgent string
+	if sm != nil {
+		clientUserAgent = sm.clientUserAgent
+	}
+
 	return provider.Session{
-		ID:           id,
-		Provider:     "agy",
-		ProjectName:  projectName,
-		ProjectPath:  projectPath,
-		Summary:      truncate(summary, 200),
-		FirstPrompt:  firstPrompt,
-		Model:        model,
-		GitBranch:    gitBranch,
-		MessageCount: messageCount,
-		Created:      created,
-		Modified:     modified,
-		IsActive:     isActive,
-		ActivePID:    activePID,
-		DataPath:     dataPath,
+		ID:              id,
+		Provider:        "agy",
+		ProjectName:     projectName,
+		ProjectPath:     projectPath,
+		Summary:         truncate(summary, 200),
+		FirstPrompt:     firstPrompt,
+		Model:           model,
+		GitBranch:       gitBranch,
+		MessageCount:    messageCount,
+		Created:         created,
+		Modified:        modified,
+		IsActive:        isActive,
+		ActivePID:       activePID,
+		ClientUserAgent: clientUserAgent,
+		DataPath:        dataPath,
 	}
 }
 

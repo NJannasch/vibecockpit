@@ -103,22 +103,41 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 		return sc.sessions
 	}
 
+	type providerScan struct {
+		name     string
+		sessions []provider.Session
+		ok       bool
+	}
+	results := make([]providerScan, len(sc.providers))
+	var wg sync.WaitGroup
+	for i, p := range sc.providers {
+		wg.Add(1)
+		go func(idx int, prov provider.Provider) {
+			defer wg.Done()
+			sessions, err := prov.ScanSessions(context.Background())
+			if err != nil {
+				return
+			}
+			for j := range sessions {
+				sessions[j].EstCostUSD = costs.EstimateCost(sessions[j].Model, sessions[j].Tokens)
+			}
+			results[idx] = providerScan{name: prov.Name(), sessions: sessions, ok: true}
+		}(i, p)
+	}
+	wg.Wait()
+
 	var all []provider.Session
-	for _, p := range sc.providers {
-		sessions, err := p.ScanSessions(context.Background())
-		if err != nil {
+	for _, r := range results {
+		if !r.ok {
 			continue
 		}
-		for i := range sessions {
-			sessions[i].EstCostUSD = costs.EstimateCost(sessions[i].Model, sessions[i].Tokens)
-		}
-		all = append(all, sessions...)
-		if stamp, ok := stamps[p.Name()]; ok {
-			sc.sourceStamps[p.Name()] = stamp
+		all = append(all, r.sessions...)
+		if stamp, ok := stamps[r.name]; ok {
+			sc.sourceStamps[r.name] = stamp
 			continue
 		}
 
-		dir := providerDir(p.Name())
+		dir := providerDir(r.name)
 		if dir != "" {
 			if info, err := os.Stat(dir); err == nil {
 				sc.dirModTimes[dir] = info.ModTime()
