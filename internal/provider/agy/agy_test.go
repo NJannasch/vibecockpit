@@ -413,6 +413,7 @@ func TestScanSessions_ClientUserAgentAndActiveStatus(t *testing.T) {
 		last_modified_time datetime NOT NULL,
 		workspace_uris text NOT NULL,
 		status text NOT NULL DEFAULT "",
+		parent_conversation_id text NOT NULL DEFAULT "",
 		raw_summary blob
 	)`)
 	if err != nil {
@@ -424,9 +425,9 @@ func TestScanSessions_ClientUserAgentAndActiveStatus(t *testing.T) {
 	recentStr := time.Now().UTC().Format("2006-01-02 15:04:05+00:00")
 	staleStr := staleTime.Format("2006-01-02 15:04:05+00:00")
 	_, err = db.Exec(`INSERT INTO conversation_summaries VALUES
-		('sess-mobile', 'Mobile Session', '', 5, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_RUNNING', ?),
-		('sess-stale', 'Stale Running', '', 4, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_RUNNING', ?),
-		('sess-cli', 'CLI Session', '', 3, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_IDLE', ?)`,
+		('sess-mobile', 'Mobile Session', '', 5, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_RUNNING', '', ?),
+		('sess-stale', 'Stale Running', '', 4, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_RUNNING', '', ?),
+		('sess-cli', 'CLI Session', '', 3, ?, '["file:///tmp/ws"]', 'CASCADE_RUN_STATUS_IDLE', 'sess-mobile', ?)`,
 		recentStr, blob, staleStr, blob, recentStr, []byte("\x01\x02plain cli metadata"))
 	if err != nil {
 		t.Fatalf("insert: %v", err)
@@ -457,5 +458,35 @@ func TestScanSessions_ClientUserAgentAndActiveStatus(t *testing.T) {
 	}
 	if byID["sess-cli"].IsActive {
 		t.Errorf("sess-cli IsActive: got true, want false")
+	}
+	if byID["sess-cli"].ParentSessionID != "sess-mobile" {
+		t.Errorf("sess-cli ParentSessionID: got %q, want sess-mobile", byID["sess-cli"].ParentSessionID)
+	}
+}
+
+func TestParseTranscript_TokensAndExtractModelFromBlob(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript.jsonl")
+	lines := []string{
+		`{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"hi","created_at":"2026-11-26T22:00:00Z"}`,
+		`{"source":"MODEL","type":"PLANNER_RESPONSE","input_tokens":1000,"output_tokens":200,"cache_read_tokens":5000}`,
+		`{"source":"MODEL","type":"PLANNER_RESPONSE","input_tokens":500,"output_tokens":100,"cache_read_tokens":2500}`,
+	}
+	os.WriteFile(path, []byte(lines[0]+"\n"+lines[1]+"\n"+lines[2]+"\n"), 0644)
+
+	info := parseTranscript(path)
+	if info == nil {
+		t.Fatal("expected non-nil info")
+	}
+	if info.tokens.InputTokens != 1500 || info.tokens.OutputTokens != 300 || info.tokens.CacheReadTokens != 7500 || info.tokens.TotalTokens != 9300 {
+		t.Errorf("unexpected tokens: %+v", info.tokens)
+	}
+
+	blob := []byte("\x00\x12\x0dgemini-4-neon\x00request_id")
+	if got := extractModelFromBlob(blob); got != "gemini-4-neon" {
+		t.Errorf("extractModelFromBlob: got %q, want gemini-4-neon", got)
+	}
+	if got := extractModelFromBlob([]byte("no model here")); got != "" {
+		t.Errorf("extractModelFromBlob empty: got %q", got)
 	}
 }

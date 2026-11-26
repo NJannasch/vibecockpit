@@ -83,6 +83,15 @@ func TestListSessions_ProviderFirstFilteringCachingAndFilters(t *testing.T) {
 				ClientUserAgent: "Mozilla/5.0 (Linux; Android 10; K) Chrome/158.0.0.0 Mobile Safari/537.36",
 			},
 			{
+				ID:              "agy-subagent",
+				Provider:        "agy",
+				ProjectName:     "Workspace",
+				ProjectPath:     "/home/nils/Documents/Workspace",
+				Summary:         "Subagent run",
+				Modified:        now.Add(-30 * time.Minute),
+				ParentSessionID: "agy-recent",
+			},
+			{
 				ID:          "agy-old",
 				Provider:    "agy",
 				ProjectName: "other-app",
@@ -133,16 +142,22 @@ func TestListSessions_ProviderFirstFilteringCachingAndFilters(t *testing.T) {
 		return out
 	}
 
-	// 1. Provider-first filtering: slowProv must NOT be scanned.
+	// 1. Provider-first filtering: slowProv must NOT be scanned, subagent hidden by default.
 	got := callList(map[string]any{"provider": "agy"})
 	if len(got) != 2 {
-		t.Fatalf("expected 2 agy sessions, got %d", len(got))
+		t.Fatalf("expected 2 non-subagent agy sessions, got %d", len(got))
 	}
 	if slowProv.scans.Load() != 0 {
 		t.Fatalf("expected claude provider not to be scanned, got %d scans", slowProv.scans.Load())
 	}
 	if got[0].ID != "agy-recent" || got[0].ClientUserAgent == "" || !got[0].IsActive {
 		t.Fatalf("unexpected first session: %+v", got[0])
+	}
+
+	// 1b. include_subagents=true surfaces the subagent session with parentSessionId.
+	gotWithSub := callList(map[string]any{"provider": "agy", "include_subagents": true})
+	if len(gotWithSub) != 3 {
+		t.Fatalf("expected 3 agy sessions with include_subagents=true, got %d", len(gotWithSub))
 	}
 
 	// 2. Cached second call within TTL: agyProv scan count stays at 1.

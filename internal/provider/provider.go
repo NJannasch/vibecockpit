@@ -31,6 +31,7 @@ type Session struct {
 	IsActive        bool       `json:"isActive"`
 	ActivePID       int        `json:"activePID,omitempty"`
 	ClientUserAgent string     `json:"clientUserAgent,omitempty"`
+	ParentSessionID string     `json:"parentSessionId,omitempty"`
 	DataPath        string     `json:"-"`
 }
 

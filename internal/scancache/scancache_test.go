@@ -1,4 +1,4 @@
-package web
+package scancache
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func (p *transcriptCacheProvider) ResumeCommand(provider.Session) (string, []str
 func (p *transcriptCacheProvider) NewCommand(string) (string, []string) { return "", nil }
 func (p *transcriptCacheProvider) DeleteSession(string) error           { return nil }
 
-func cacheForTranscripts(t *testing.T) (*scanCache, *transcriptCacheProvider, string) {
+func cacheForTranscripts(t *testing.T) (*Cache, *transcriptCacheProvider, string) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "custom-pi-home", "sessions")
 	path := filepath.Join(root, "--project--", "session-test", "2026-10-12T15-12-10-396Z_session.jsonl")
@@ -40,12 +40,12 @@ func cacheForTranscripts(t *testing.T) (*scanCache, *transcriptCacheProvider, st
 		t.Fatal(err)
 	}
 	p := &transcriptCacheProvider{root: root, count: 1}
-	cache := newScanCache([]provider.Provider{p})
+	cache := New([]provider.Provider{p})
 	cache.cachePath = filepath.Join(t.TempDir(), "sessions.json")
 	return cache, p, path
 }
 
-func expireScanCache(cache *scanCache) {
+func expireScanCache(cache *Cache) {
 	cache.lastScan = time.Now().Add(-11 * time.Second)
 }
 
@@ -55,7 +55,7 @@ func TestScanCacheDetectsTranscriptAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if err := os.WriteFile(path, []byte("original plus appended event"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestScanCacheDetectsTranscriptAppend(t *testing.T) {
 	expireScanCache(cache)
 	refreshed := make(chan []provider.Session, 1)
 	cache.onRefresh = func(sessions []provider.Session) { refreshed <- sessions }
-	sessions := cache.getSessions(false)
+	sessions := cache.GetSessions(false)
 	if p.calls != 2 || len(sessions) != 1 || sessions[0].MessageCount != 2 {
 		t.Fatalf("append did not refresh metadata: scans=%d sessions=%+v", p.calls, sessions)
 	}
@@ -82,7 +82,7 @@ func TestScanCacheDetectsTranscriptAppend(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("refresh callback was not invoked")
 	}
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if p.calls != 2 {
 		t.Fatal("ten-second throttle did not suppress a repeat scan")
 	}
@@ -90,9 +90,9 @@ func TestScanCacheDetectsTranscriptAppend(t *testing.T) {
 
 func TestScanCacheSkipsUnchangedTranscriptTree(t *testing.T) {
 	cache, p, _ := cacheForTranscripts(t)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	expireScanCache(cache)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if p.calls != 1 {
 		t.Fatalf("unchanged transcript tree caused %d scans", p.calls)
 	}
@@ -100,13 +100,13 @@ func TestScanCacheSkipsUnchangedTranscriptTree(t *testing.T) {
 
 func TestScanCacheDetectsNestedTranscriptAddAndDelete(t *testing.T) {
 	cache, p, path := cacheForTranscripts(t)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	newPath := filepath.Join(filepath.Dir(path), "2026-10-12T15-16-00-000Z_new-session.jsonl")
 	if err := os.WriteFile(newPath, []byte("new generation"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	expireScanCache(cache)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if p.calls != 2 {
 		t.Fatalf("new transcript generation did not refresh: %d scans", p.calls)
 	}
@@ -114,7 +114,7 @@ func TestScanCacheDetectsNestedTranscriptAddAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	expireScanCache(cache)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if p.calls != 3 {
 		t.Fatalf("deleted transcript did not refresh: %d scans", p.calls)
 	}
@@ -126,7 +126,7 @@ func TestScanCacheDetectsNestedTranscriptAddAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	expireScanCache(cache)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if p.calls != 4 {
 		t.Fatalf("new nested session did not refresh: %d scans", p.calls)
 	}
@@ -134,7 +134,7 @@ func TestScanCacheDetectsNestedTranscriptAddAndDelete(t *testing.T) {
 
 func TestScanCacheDetectsTranscriptMtimeChange(t *testing.T) {
 	cache, p, path := cacheForTranscripts(t)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestScanCacheDetectsTranscriptMtimeChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	expireScanCache(cache)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if p.calls != 2 {
 		t.Fatalf("mtime-only transcript change did not refresh: %d scans", p.calls)
 	}
@@ -152,28 +152,28 @@ func TestScanCacheDetectsTranscriptMtimeChange(t *testing.T) {
 
 func TestScanCachePersistsTranscriptStamps(t *testing.T) {
 	cache, p, path := cacheForTranscripts(t)
-	cache.getSessions(false)
-	cold := newScanCache([]provider.Provider{p})
+	cache.GetSessions(false)
+	cold := New([]provider.Provider{p})
 	cold.cachePath = cache.cachePath
-	cold.getSessions(false)
+	cold.GetSessions(false)
 	if p.calls != 1 {
 		t.Fatalf("unchanged persisted stamp caused a cold scan: %d", p.calls)
 	}
 	if err := os.WriteFile(path, []byte("changed after previous process exited"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cold = newScanCache([]provider.Provider{p})
+	cold = New([]provider.Provider{p})
 	cold.cachePath = cache.cachePath
-	cold.getSessions(false)
+	cold.GetSessions(false)
 	if p.calls != 2 {
 		t.Fatalf("changed persisted stamp did not cause a cold scan: %d", p.calls)
 	}
 	// Older cache files predate sourceStamps. They must not hide Pi sessions.
 	cold.sourceStamps = nil
 	cold.saveToDisk()
-	cold = newScanCache([]provider.Provider{p})
+	cold = New([]provider.Provider{p})
 	cold.cachePath = cache.cachePath
-	cold.getSessions(false)
+	cold.GetSessions(false)
 	if p.calls != 3 {
 		t.Fatalf("missing persisted stamp did not force a scan: %d", p.calls)
 	}
@@ -229,10 +229,10 @@ func TestTranscriptStampIgnoresNoncanonicalFilesAndSymlinks(t *testing.T) {
 
 func TestScanCacheDetectsCustomRootChange(t *testing.T) {
 	cache, p, _ := cacheForTranscripts(t)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	p.root = filepath.Join(t.TempDir(), "different-home", "sessions")
 	expireScanCache(cache)
-	cache.getSessions(false)
+	cache.GetSessions(false)
 	if p.calls != 2 {
 		t.Fatalf("changing the configured session root did not refresh: %d scans", p.calls)
 	}

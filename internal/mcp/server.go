@@ -19,6 +19,7 @@ import (
 	"vibecockpit/internal/memory"
 	"vibecockpit/internal/provider"
 	"vibecockpit/internal/sanitize"
+	"vibecockpit/internal/scancache"
 	"vibecockpit/internal/scanner"
 	"vibecockpit/internal/search"
 	"vibecockpit/internal/stats"
@@ -39,6 +40,15 @@ type Server struct {
 	cacheMu       sync.Mutex
 	providerCache map[string]cachedProviderSessions
 	cacheTTL      time.Duration
+	diskCache     *scancache.Cache
+}
+
+// SetDiskCache attaches a shared disk-backed scan cache used for unfiltered
+// multi-provider scans so MCP cold starts reuse recent Web/CLI scans.
+func (s *Server) SetDiskCache(c *scancache.Cache) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	s.diskCache = c
 }
 
 // NewServer wires up the MCP handlers. Pass mem=nil when the memory
@@ -165,6 +175,10 @@ func (s *Server) toolDefinitions() []map[string]any {
 					"limit": map[string]any{
 						"type":        "integer",
 						"description": "Maximum number of sessions to return. Default 20.",
+					},
+					"include_subagents": map[string]any{
+						"type":        "boolean",
+						"description": "Include child/subagent sessions (e.g. Agy subagents). Default false.",
 					},
 				},
 			},
@@ -335,10 +349,11 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 	switch call.Name {
 	case "list_sessions":
 		var args struct {
-			Provider string `json:"provider"`
-			Project  string `json:"project"`
-			Days     int    `json:"days"`
-			Limit    int    `json:"limit"`
+			Provider         string `json:"provider"`
+			Project          string `json:"project"`
+			Days             int    `json:"days"`
+			Limit            int    `json:"limit"`
+			IncludeSubagents bool   `json:"include_subagents"`
 		}
 		if err := json.Unmarshal(call.Arguments, &args); err != nil {
 			writeError(w, req.ID, -32602, "Invalid arguments: "+err.Error())
@@ -347,7 +362,7 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 		if args.Limit <= 0 {
 			args.Limit = 20
 		}
-		result, count = s.listSessions(args.Provider, args.Project, args.Days, args.Limit)
+		result, count = s.listSessions(args.Provider, args.Project, args.Days, args.Limit, args.IncludeSubagents)
 
 	case "search_sessions":
 		var args struct {
@@ -560,7 +575,7 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 
 		switch args.Scope {
 		case "sessions":
-			sessions, _ := s.listSessions(args.Provider, "", 0, 1000)
+			sessions, _ := s.listSessions(args.Provider, "", 0, 1000, false)
 			out["sessions"] = sessions
 			count = len(all)
 		case "inventory":
@@ -578,7 +593,7 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 			out["costs"] = costs.Aggregate(all, since)
 			count = len(all)
 		default: // "all"
-			sessions, _ := s.listSessions(args.Provider, "", 0, 1000)
+			sessions, _ := s.listSessions(args.Provider, "", 0, 1000, false)
 			for i := range all {
 				all[i].EstCostUSD = costs.EstimateCost(all[i].Model, all[i].Tokens)
 			}
@@ -616,6 +631,20 @@ func (s *Server) allSessions() []provider.Session {
 // provider's results for cacheTTL. When providerFilter is non-empty, only
 // providers with a matching Name() are scanned.
 func (s *Server) scanProviders(providerFilter string, forceRefresh bool) []provider.Session {
+	if providerFilter == "" {
+		s.cacheMu.Lock()
+		dc := s.diskCache
+		s.cacheMu.Unlock()
+		if dc != nil {
+			sessions := dc.GetSessions(forceRefresh)
+			cp := append([]provider.Session(nil), sessions...)
+			sort.Slice(cp, func(i, j int) bool {
+				return cp[i].Modified.After(cp[j].Modified)
+			})
+			return cp
+		}
+	}
+
 	var targets []provider.Provider
 	for _, p := range s.providers {
 		if providerFilter != "" && p.Name() != providerFilter {
@@ -704,6 +733,7 @@ type sessionSummary struct {
 	Modified        string `json:"modified,omitempty"`
 	IsActive        bool   `json:"isActive,omitempty"`
 	ClientUserAgent string `json:"clientUserAgent,omitempty"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
 }
 
 func sanitizeSession(sess provider.Session) sessionSummary {
@@ -732,10 +762,11 @@ func sanitizeSession(sess provider.Session) sessionSummary {
 		Modified:        sess.Modified.Format("2006-01-02T15:04:05Z"),
 		IsActive:        sess.IsActive,
 		ClientUserAgent: sanitize.Text(sess.ClientUserAgent),
+		ParentSessionID: sess.ParentSessionID,
 	}
 }
 
-func (s *Server) listSessions(providerFilter, projectFilter string, days, limit int) (any, int) {
+func (s *Server) listSessions(providerFilter, projectFilter string, days, limit int, includeSubagents bool) (any, int) {
 	all := s.scanProviders(providerFilter, false)
 	projectLower := strings.ToLower(strings.TrimSpace(projectFilter))
 	var cutoff time.Time
@@ -746,6 +777,9 @@ func (s *Server) listSessions(providerFilter, projectFilter string, days, limit 
 	filtered := make([]sessionSummary, 0)
 	for _, sess := range all {
 		if providerFilter != "" && sess.Provider != providerFilter {
+			continue
+		}
+		if !includeSubagents && sess.ParentSessionID != "" {
 			continue
 		}
 		if !cutoff.IsZero() && sess.Modified.Before(cutoff) {
@@ -839,7 +873,16 @@ func (s *Server) getSessionContext(sessionID string, center, window int) (any, i
 
 func (s *Server) searchSessions(query string) (any, int) {
 	q := search.ParseQuery(query)
-	all := s.allSessions()
+	providerFilter := ""
+	if pf, ok := q.Filters["provider"]; ok {
+		for _, p := range s.providers {
+			if strings.EqualFold(p.Name(), pf) {
+				providerFilter = p.Name()
+				break
+			}
+		}
+	}
+	all := s.scanProviders(providerFilter, false)
 
 	type scored struct {
 		session sessionSummary

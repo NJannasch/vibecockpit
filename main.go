@@ -35,6 +35,7 @@ import (
 	"vibecockpit/internal/provider/kimi"
 	"vibecockpit/internal/provider/opencode"
 	"vibecockpit/internal/provider/pi"
+	"vibecockpit/internal/scancache"
 	"vibecockpit/internal/tui"
 	"vibecockpit/internal/web"
 )
@@ -44,6 +45,14 @@ var version = "dev"
 func main() {
 	listFlag := flag.Bool("list", false, "list sessions non-interactively and exit")
 	jsonFlag := flag.Bool("json", false, "output as JSON (with --list)")
+	providerFlag := flag.String("provider", "", "filter sessions by provider (with --list)")
+	projectFlag := flag.String("project", "", "filter sessions by project name/path substring (with --list)")
+	cwdFlag := flag.Bool("cwd", false, "filter sessions to the current working directory (with --list)")
+	daysFlag := flag.Int("days", 0, "filter sessions modified within the last N days (with --list)")
+	activeFlag := flag.Bool("active", false, "only include active sessions (with --list)")
+	limitFlag := flag.Int("limit", 0, "maximum number of sessions to show (with --list)")
+	includeSubagentsFlag := flag.Bool("include-subagents", false, "include child/subagent sessions (with --list)")
+	noCacheFlag := flag.Bool("no-cache", false, "bypass disk scan cache (with --list)")
 	webFlag := flag.Bool("web", false, "start the web UI (opens in browser)")
 	mcpFlag := flag.Bool("mcp", false, "start as MCP server (JSON-RPC over stdio)")
 	portFlag := flag.Int("port", 3456, "port for the web UI")
@@ -58,9 +67,13 @@ func main() {
 	versionFlag := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
-	if args := flag.Args(); len(args) > 0 && args[0] != "memory" {
-		fmt.Fprintf(os.Stderr, "Unknown command: %s\nUse --help or memory {search,stats,reindex,export,import}.\n", args[0])
-		os.Exit(1)
+	if args := flag.Args(); len(args) > 0 {
+		switch args[0] {
+		case "memory", "resume", "doctor", "costs", "secrets":
+		default:
+			fmt.Fprintf(os.Stderr, "Unknown command: %s\nUse --help or subcommands: memory, resume, doctor, costs, secrets.\n", args[0])
+			os.Exit(1)
+		}
 	}
 
 	if *versionFlag {
@@ -117,10 +130,20 @@ func main() {
 	}
 
 	if *listFlag {
+		lf := listFilter{
+			Provider:         *providerFlag,
+			Project:          *projectFlag,
+			CWD:              *cwdFlag,
+			Days:             *daysFlag,
+			ActiveOnly:       *activeFlag,
+			IncludeSubagents: *includeSubagentsFlag,
+			Limit:            *limitFlag,
+			NoCache:          *noCacheFlag,
+		}
 		if *jsonFlag {
-			printSessionsJSON(providers)
+			printSessionsJSON(providers, lf)
 		} else {
-			printSessions(providers)
+			printSessions(providers, lf)
 		}
 		return
 	}
@@ -159,6 +182,7 @@ func main() {
 			}
 		}
 		srv := mcpserver.NewServer(providers, version, cfg.NewProjectDir, memIdx)
+		srv.SetDiskCache(scancache.New(providers))
 		if err := srv.Run(); err != nil {
 			fmt.Fprintf(os.Stderr, "MCP error: %v\n", err)
 			os.Exit(1)
@@ -166,8 +190,19 @@ func main() {
 		return
 	}
 
-	if args := flag.Args(); len(args) > 0 && args[0] == "memory" {
-		runMemory(providers, args[1:])
+	if args := flag.Args(); len(args) > 0 {
+		switch args[0] {
+		case "memory":
+			runMemory(providers, args[1:])
+		case "resume":
+			runResume(cfg, providers, args[1:])
+		case "doctor":
+			runDoctor(cfg, providers, args[1:])
+		case "costs":
+			runCosts(providers, args[1:])
+		case "secrets":
+			runSecrets(cfg, providers, args[1:])
+		}
 		return
 	}
 
@@ -283,10 +318,11 @@ func scanAllConcurrent(providers []provider.Provider, logErrors bool) []provider
 	return all
 }
 
-func printSessions(providers []provider.Provider) {
+func printSessions(providers []provider.Provider, lf listFilter) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "PROVIDER\tPROJECT\tSUMMARY\tMODEL\tBRANCH\tMSGS\tMODIFIED\tACTIVE")
-	for _, s := range scanAllConcurrent(providers, true) {
+	sessions := filterSessions(scanFiltered(providers, lf.Provider, lf.NoCache, true), lf)
+	for _, s := range sessions {
 		summary := s.Summary
 		if summary == "" {
 			summary = s.FirstPrompt
@@ -309,8 +345,8 @@ func printSessions(providers []provider.Provider) {
 	_ = w.Flush()
 }
 
-func printSessionsJSON(providers []provider.Provider) {
-	all := scanAllConcurrent(providers, false)
+func printSessionsJSON(providers []provider.Provider, lf listFilter) {
+	all := filterSessions(scanFiltered(providers, lf.Provider, lf.NoCache, false), lf)
 	for i := range all {
 		all[i].EstCostUSD = costs.EstimateCost(all[i].Model, all[i].Tokens)
 	}

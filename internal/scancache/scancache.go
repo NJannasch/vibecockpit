@@ -1,4 +1,4 @@
-package web
+package scancache
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +17,10 @@ import (
 	"vibecockpit/internal/provider"
 )
 
-type scanCache struct {
+// Cache caches scanned sessions in memory (10s TTL) and on disk
+// (~/.config/vibecockpit/cache/sessions.json) with directory mtime and
+// transcript-stamp invalidation. Safe for concurrent use by Web, MCP, and CLI.
+type Cache struct {
 	mu           sync.Mutex
 	providers    []provider.Provider
 	sessions     []provider.Session
@@ -38,9 +42,10 @@ type cacheFile struct {
 	CachedAt     string             `json:"cachedAt"`
 }
 
-func newScanCache(providers []provider.Provider) *scanCache {
+// New creates a Cache backed by ~/.config/vibecockpit/cache/sessions.json.
+func New(providers []provider.Provider) *Cache {
 	home, _ := os.UserHomeDir()
-	return &scanCache{
+	return &Cache{
 		providers:    providers,
 		dirModTimes:  make(map[string]time.Time),
 		sourceStamps: make(map[string]string),
@@ -48,7 +53,33 @@ func newScanCache(providers []provider.Provider) *scanCache {
 	}
 }
 
-func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
+// NewWithSessions creates a pre-populated in-memory Cache (useful for tests).
+func NewWithSessions(sessions []provider.Session, lastScan time.Time) *Cache {
+	return &Cache{
+		sessions:     sessions,
+		lastScan:     lastScan,
+		dirModTimes:  make(map[string]time.Time),
+		sourceStamps: make(map[string]string),
+	}
+}
+
+// SetCachePath overrides the on-disk cache file location.
+func (sc *Cache) SetCachePath(path string) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.cachePath = path
+}
+
+// SetOnRefresh registers a callback invoked asynchronously after a real rescan.
+func (sc *Cache) SetOnRefresh(fn func([]provider.Session)) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sc.onRefresh = fn
+}
+
+// GetSessions returns cached sessions if fresh and unchanged on disk,
+// otherwise rescans all providers concurrently and persists the cache.
+func (sc *Cache) GetSessions(forceRefresh bool) []provider.Session {
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
 
@@ -145,6 +176,10 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 		}
 	}
 
+	sort.Slice(all, func(i, j int) bool {
+		return all[i].Modified.After(all[j].Modified)
+	})
+
 	sc.sessions = all
 	sc.lastScan = time.Now()
 	sc.saveToDisk()
@@ -159,7 +194,10 @@ func (sc *scanCache) getSessions(forceRefresh bool) []provider.Session {
 	return sc.sessions
 }
 
-func (sc *scanCache) loadFromDisk() {
+func (sc *Cache) loadFromDisk() {
+	if sc.cachePath == "" {
+		return
+	}
 	data, err := os.ReadFile(sc.cachePath)
 	if err != nil {
 		return
@@ -186,7 +224,10 @@ func (sc *scanCache) loadFromDisk() {
 	sc.lastScan = cachedAt
 }
 
-func (sc *scanCache) saveToDisk() {
+func (sc *Cache) saveToDisk() {
+	if sc.cachePath == "" {
+		return
+	}
 	modTimes := make(map[string]string)
 	for k, v := range sc.dirModTimes {
 		modTimes[k] = v.Format(time.RFC3339)
@@ -303,6 +344,8 @@ func providerDir(name string) string {
 		return filepath.Join(home, ".config", "github-copilot")
 	case "gemini":
 		return filepath.Join(home, ".gemini")
+	case "agy":
+		return filepath.Join(home, ".gemini", "antigravity-cli", "conversations")
 	case "opencode":
 		return filepath.Join(home, ".opencode")
 	case "cursor":

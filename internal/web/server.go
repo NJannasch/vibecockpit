@@ -27,6 +27,7 @@ import (
 	mcpserver "vibecockpit/internal/mcp"
 	"vibecockpit/internal/memory"
 	"vibecockpit/internal/provider"
+	"vibecockpit/internal/scancache"
 	"vibecockpit/internal/scanner"
 	"vibecockpit/internal/stats"
 )
@@ -42,7 +43,7 @@ type server struct {
 	cachedAt      time.Time
 	cacheTTL      time.Duration
 	secretScanner *scanner.Scanner
-	sessionCache  *scanCache
+	sessionCache  *scancache.Cache
 
 	inventoryCache    *inventory.Inventory
 	inventoryCachedAt time.Time
@@ -134,7 +135,7 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 		bindAddr:     opts.Bind,
 		authToken:    opts.Token,
 		auditLog:     audit.NewLogger(),
-		sessionCache: newScanCache(providers),
+		sessionCache: scancache.New(providers),
 		secretScanner: func() *scanner.Scanner {
 			if cfg.EnableScanner {
 				return scanner.New(providers, scanner.Config{
@@ -158,9 +159,9 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 				// HTTP listener comes up immediately.
 				go s.memIndexer.IndexAll(context.Background(), providers)
 				// Re-index whenever a real rescan happens.
-				s.sessionCache.onRefresh = func(_ []provider.Session) {
+				s.sessionCache.SetOnRefresh(func(_ []provider.Session) {
 					_ = s.memIndexer.IndexAll(context.Background(), providers)
-				}
+				})
 			} else {
 				fmt.Fprintf(os.Stderr, "memory index disabled: %v\n", err)
 			}
@@ -388,7 +389,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	all := s.sessionCache.getSessions(forceRefresh)
+	all := s.sessionCache.GetSessions(forceRefresh)
 
 	out := make([]apiSession, 0, len(all))
 	for _, sess := range all {
@@ -774,7 +775,7 @@ func (s *server) handleCosts(w http.ResponseWriter, r *http.Request) {
 	}
 	since := time.Now().AddDate(0, 0, -days)
 
-	all := s.sessionCache.getSessions(false)
+	all := s.sessionCache.GetSessions(false)
 
 	summary := costs.Aggregate(all, since)
 	w.Header().Set("Content-Type", "application/json")
@@ -794,7 +795,7 @@ func (s *server) handleInventory(w http.ResponseWriter, r *http.Request) {
 	if s.demoMode {
 		inv = inventory.Demo()
 	} else {
-		all := s.sessionCache.getSessions(false)
+		all := s.sessionCache.GetSessions(false)
 		inv = inventory.Scan(all, s.cfg.NewProjectDir)
 	}
 
@@ -810,7 +811,7 @@ func (s *server) handleTools(w http.ResponseWriter, _ *http.Request) {
 	if s.inventoryCache != nil && time.Since(s.inventoryCachedAt) < s.inventoryTTL {
 		inv = s.inventoryCache
 	} else {
-		all := s.sessionCache.getSessions(false)
+		all := s.sessionCache.GetSessions(false)
 		inv = inventory.Scan(all, s.cfg.NewProjectDir)
 		s.inventoryCache = inv
 		s.inventoryCachedAt = time.Now()
@@ -903,7 +904,7 @@ func (s *server) handleInventoryFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleStats(w http.ResponseWriter, r *http.Request) {
-	all := s.sessionCache.getSessions(false)
+	all := s.sessionCache.GetSessions(false)
 
 	var inv *inventory.Inventory
 	if s.inventoryCache != nil && time.Since(s.inventoryCachedAt) < s.inventoryTTL {

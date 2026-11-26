@@ -14,6 +14,7 @@ import (
 	"vibecockpit/internal/config"
 	"vibecockpit/internal/inventory"
 	"vibecockpit/internal/provider"
+	"vibecockpit/internal/scancache"
 )
 
 // A route-level fixture avoids Start's disk indexing, browser launch and listener.
@@ -25,7 +26,7 @@ func focusedServer() *server {
 	}}
 	return &server{
 		cfg:               &config.Config{Terminal: "default", Theme: "dark", EnableMCP: true},
-		sessionCache:      &scanCache{sessions: sessions, lastScan: now},
+		sessionCache:      scancache.NewWithSessions(sessions, now),
 		inventoryCache:    &inventory.Inventory{Tools: []inventory.ToolInfo{{ID: "dsh", Name: "DeepSeek Harness", Installed: true}}},
 		inventoryCachedAt: now,
 		inventoryTTL:      time.Hour,
@@ -140,8 +141,10 @@ func quotedJSON(t *testing.T, value string) string {
 func TestSessionTimestampsRetainOffset(t *testing.T) {
 	s := focusedServer()
 	modified := time.Date(2026, time.October, 10, 0, 30, 0, 0, time.FixedZone("UTC+2", 2*60*60))
-	s.sessionCache.sessions[0].Modified = modified
-	s.sessionCache.sessions[0].Created = modified
+	s.sessionCache = scancache.NewWithSessions([]provider.Session{{
+		ID: "session-one", Provider: "dsh", ProjectName: "example", ProjectPath: "/example",
+		Created: modified, Modified: modified, MessageCount: 4,
+	}}, time.Now())
 	w := httptest.NewRecorder()
 	s.routes().ServeHTTP(w, httptest.NewRequest("GET", "/api/sessions", nil))
 	var sessions []apiSession
