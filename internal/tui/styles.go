@@ -3,12 +3,13 @@ package tui
 import "github.com/charmbracelet/lipgloss"
 
 var (
-	purple    = lipgloss.Color("99")
-	green     = lipgloss.Color("46")
-	cyan      = lipgloss.Color("39")
-	gray      = lipgloss.Color("242")
-	darkGray  = lipgloss.Color("236")
-	lightGray = lipgloss.Color("250")
+	// Calibrated Oscilloscope Bench palette (aligned with Web UI dark theme).
+	purple    = lipgloss.Color("#818cf8")
+	green     = lipgloss.Color("#34d399")
+	cyan      = lipgloss.Color("#60a5fa")
+	gray      = lipgloss.Color("#94a3b8")
+	darkGray  = lipgloss.Color("#1e293b")
+	lightGray = lipgloss.Color("#e2e8f0")
 
 	logoStyle = lipgloss.NewStyle().
 			Foreground(purple).
@@ -29,6 +30,7 @@ var (
 
 	selectedRowStyle = lipgloss.NewStyle().
 				Background(darkGray).
+				Foreground(lightGray).
 				Bold(true)
 
 	normalRowStyle = lipgloss.NewStyle()
@@ -72,6 +74,6 @@ var (
 			Width(40)
 
 	warningStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("203")).
+			Foreground(lipgloss.Color("#f87171")).
 			Bold(true)
 )

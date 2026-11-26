@@ -133,10 +133,16 @@ func cmdMemorySearch(idxPath string, args []string) error {
 		return nil
 	}
 	for _, r := range results {
-		snip := strings.NewReplacer("<mark>", "[", "</mark>", "]", "\n", " ").Replace(r.Snippet)
-		fmt.Printf("[%s] %-10s %-20s  id=%s idx=%d (%s)\n  %s\n\n",
-			r.Modified.Format("2006-01-02 15:04"), r.Provider, r.ProjectName,
-			r.SessionID, r.MessageIdx, r.MessageRole, strings.TrimSpace(snip))
+		snip := strings.ReplaceAll(r.Snippet, "\n", " ")
+		if cliColorEnabled() {
+			snip = strings.NewReplacer("<mark>", "\x1b[38;2;129;140;248;1m", "</mark>", "\x1b[0m").Replace(snip)
+		} else {
+			snip = strings.NewReplacer("<mark>", "[", "</mark>", "]").Replace(snip)
+		}
+		fmt.Printf("%s %-10s %-20s  %s idx=%d (%s)\n  %s\n\n",
+			styleDim("["+r.Modified.Format("2006-01-02 15:04")+"]"),
+			styleProvider(r.Provider), styleBold(r.ProjectName),
+			styleDim("id="+r.SessionID), r.MessageIdx, r.MessageRole, strings.TrimSpace(snip))
 	}
 	return nil
 }

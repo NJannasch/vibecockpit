@@ -237,18 +237,18 @@ func runDoctor(cfg *config.Config, providers []provider.Provider, args []string)
 		return
 	}
 
-	fmt.Printf("VibeCockpit %s\n", report.Version)
+	fmt.Printf("%s %s\n", styleAccent("◆ VibeCockpit"), styleDim(report.Version))
 	fmt.Printf("MCP enabled: %v\n\n", report.EnableMCP)
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PROVIDER\tSESSIONS\tACTIVE\tSCAN_MS\tSTATUS")
+	fmt.Fprintln(w, styleDim("PROVIDER\tSESSIONS\tACTIVE\tSCAN_MS\tSTATUS"))
 	total := 0
 	for _, r := range reports {
-		status := "ok"
+		status := styleGreen("ok")
 		if r.Error != "" {
-			status = "error: " + r.Error
+			status = styleRed("error: " + r.Error)
 		}
 		total += r.Sessions
-		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%s\n", r.Name, r.Sessions, r.Active, r.ScanMs, status)
+		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%s\n", styleProvider(r.Name), r.Sessions, r.Active, r.ScanMs, status)
 	}
 	_ = w.Flush()
 	fmt.Printf("\nTotal sessions: %d across %d providers\n", total, len(reports))

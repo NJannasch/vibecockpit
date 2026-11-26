@@ -320,7 +320,7 @@ func scanAllConcurrent(providers []provider.Provider, logErrors bool) []provider
 
 func printSessions(providers []provider.Provider, lf listFilter) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PROVIDER\tPROJECT\tSUMMARY\tMODEL\tBRANCH\tMSGS\tMODIFIED\tACTIVE")
+	fmt.Fprintln(w, styleDim("PROVIDER\tPROJECT\tSUMMARY\tMODEL\tBRANCH\tMSGS\tMODIFIED\tACTIVE"))
 	sessions := filterSessions(scanFiltered(providers, lf.Provider, lf.NoCache, true), lf)
 	for _, s := range sessions {
 		summary := s.Summary
@@ -333,14 +333,14 @@ func printSessions(providers []provider.Provider, lf listFilter) {
 		active := ""
 		if s.IsActive {
 			if s.ActivePID > 0 {
-				active = fmt.Sprintf("PID %d", s.ActivePID)
+				active = styleGreen(fmt.Sprintf("● PID %d", s.ActivePID))
 			} else {
-				active = "active"
+				active = styleGreen("● active")
 			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
-			s.Provider, s.ProjectName, summary, s.Model,
-			s.GitBranch, s.MessageCount, s.Modified.Format("2006-01-02 15:04"), active)
+			styleProvider(s.Provider), styleBold(s.ProjectName), summary, styleDim(s.Model),
+			s.GitBranch, s.MessageCount, styleDim(s.Modified.Format("2006-01-02 15:04")), active)
 	}
 	_ = w.Flush()
 }
