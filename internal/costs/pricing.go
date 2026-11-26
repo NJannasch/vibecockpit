@@ -17,7 +17,11 @@ type ModelPrice struct {
 
 // Pricing as of May 2026 (USD per million tokens).
 var pricing = map[string]ModelPrice{
-	// Anthropic — current generation (4.x)
+	// Anthropic — latest generation
+	"claude-opus-5-5":     {Input: 5.0, Output: 25.0, CacheRead: 0.5, CacheWrite: 6.25},
+	"claude-opus-5-5[1m]": {Input: 5.0, Output: 25.0, CacheRead: 0.5, CacheWrite: 6.25},
+	"claude-fable":        {Input: 3.0, Output: 15.0, CacheRead: 0.3, CacheWrite: 3.75},
+	// Anthropic — 4.x generation
 	"claude-opus-4-7":     {Input: 5.0, Output: 25.0, CacheRead: 0.5, CacheWrite: 6.25},
 	"claude-opus-4-6":     {Input: 5.0, Output: 25.0, CacheRead: 0.5, CacheWrite: 6.25},
 	"claude-opus-4-6[1m]": {Input: 5.0, Output: 25.0, CacheRead: 0.5, CacheWrite: 6.25},
@@ -50,6 +54,8 @@ var pricing = map[string]ModelPrice{
 	"gpt-4o-mini": {Input: 0.15, Output: 0.6},
 
 	// Google — current generation
+	"gemini-4-neon":          {Input: 2.0, Output: 12.0, CacheRead: 0.2},
+	"gemini-4-carbon":        {Input: 0.5, Output: 3.0, CacheRead: 0.05},
 	"gemini-3.1-pro":         {Input: 3.6, Output: 21.6, CacheRead: 0.36},
 	"gemini-3.1-flash":       {Input: 0.9, Output: 5.4},
 	"gemini-3-pro":           {Input: 3.6, Output: 21.6, CacheRead: 0.36},

@@ -22,7 +22,7 @@ func New() *DemoProvider {
 			{
 				ID: "demo-c1", Provider: "claude", ProjectName: "web-dashboard",
 				ProjectPath: "~/Projects/web-dashboard", Summary: "Building analytics dashboard with real-time charts",
-				Model: "claude-opus-4-6", GitBranch: "main", MessageCount: 847,
+				Model: "claude-opus-5-5", GitBranch: "main", MessageCount: 847,
 				Created: now.Add(-2 * h), Modified: now.Add(-12 * time.Minute), IsActive: true, ActivePID: 10001,
 				Tokens: provider.TokenUsage{InputTokens: 1_250_000, OutputTokens: 380_000, CacheReadTokens: 820_000, CacheWriteTokens: 95_000, TotalTokens: 2_545_000},
 				EstCostUSD: 49.28,
@@ -30,7 +30,7 @@ func New() *DemoProvider {
 			{
 				ID: "demo-c2", Provider: "claude", ProjectName: "payment-service",
 				ProjectPath: "~/Projects/payment-service", Summary: "Fix Stripe webhook retry logic — idempotency keys missing",
-				Model: "claude-sonnet-4-6", GitBranch: "fix/webhooks", MessageCount: 312,
+				Model: "claude-fable", GitBranch: "fix/webhooks", MessageCount: 312,
 				Created: now.Add(-4 * h), Modified: now.Add(-2 * h), IsActive: true, ActivePID: 10002,
 				Tokens: provider.TokenUsage{InputTokens: 480_000, OutputTokens: 145_000, CacheReadTokens: 310_000, CacheWriteTokens: 42_000, TotalTokens: 977_000},
 				EstCostUSD: 3.77,
@@ -38,7 +38,7 @@ func New() *DemoProvider {
 			{
 				ID: "demo-c3", Provider: "claude", ProjectName: "recommendation-engine",
 				ProjectPath: "~/Projects/recommendation-engine", Summary: "Implement embedding pipeline for content-based filtering",
-				Model: "claude-opus-4-6[1m]", GitBranch: "feat/embeddings", MessageCount: 1523,
+				Model: "claude-opus-5-5[1m]", GitBranch: "feat/embeddings", MessageCount: 1523,
 				Created: now.Add(-3 * d), Modified: now.Add(-5 * h),
 				Tokens: provider.TokenUsage{InputTokens: 3_800_000, OutputTokens: 920_000, CacheReadTokens: 2_100_000, CacheWriteTokens: 280_000, TotalTokens: 7_100_000},
 				EstCostUSD: 131.40,
@@ -46,8 +46,8 @@ func New() *DemoProvider {
 			{
 				ID: "demo-c4", Provider: "claude", ProjectName: "auth-service",
 				ProjectPath: "~/Projects/auth-service", Summary: "Add OAuth2 PKCE flow for mobile clients",
-				Model: "claude-opus-4-6", GitBranch: "feat/pkce", MessageCount: 204,
-				Created: now.Add(-120 * d), Modified: now.Add(-1 * d),
+				Model: "claude-fable", GitBranch: "feat/pkce", MessageCount: 204,
+				Created: now.Add(-120 * d), Modified: now.Add(-4 * d),
 				Tokens: provider.TokenUsage{InputTokens: 310_000, OutputTokens: 85_000, CacheReadTokens: 190_000, CacheWriteTokens: 28_000, TotalTokens: 613_000},
 				EstCostUSD: 11.53,
 			},
@@ -92,22 +92,30 @@ func New() *DemoProvider {
 				Created: now.Add(-200 * d), Modified: now.Add(-1 * d),
 			},
 
-			// Gemini CLI
+			// Gemini CLI & Agy
 			{
 				ID: "demo-g1", Provider: "gemini", ProjectName: "doc-generator",
 				ProjectPath: "~/Projects/doc-generator", Summary: "Generate architecture diagrams from codebase analysis",
-				Model: "gemini-3-pro", MessageCount: 203,
+				Model: "gemini-4-neon", MessageCount: 203,
 				Created: now.Add(-40 * d), Modified: now.Add(-4 * h),
 				Tokens: provider.TokenUsage{InputTokens: 620_000, OutputTokens: 185_000, CacheReadTokens: 140_000, TotalTokens: 945_000},
-				EstCostUSD: 1.72,
+				EstCostUSD: 3.49,
 			},
 			{
 				ID: "demo-g2", Provider: "gemini", ProjectName: "email-classifier",
 				ProjectPath: "~/Projects/email-classifier", Summary: "Auto-label inbox with custom rules and ML categorization",
-				Model: "gemini-3-flash", MessageCount: 156,
-				Created: now.Add(-50 * d), Modified: now.Add(-1 * d),
+				Model: "gemini-4-carbon", MessageCount: 156,
+				Created: now.Add(-50 * d), Modified: now.Add(-7 * d),
 				Tokens: provider.TokenUsage{InputTokens: 410_000, OutputTokens: 120_000, CacheReadTokens: 95_000, TotalTokens: 625_000},
-				EstCostUSD: 0.07,
+				EstCostUSD: 0.57,
+			},
+			{
+				ID: "demo-a1", Provider: "agy", ProjectName: "vibecockpit",
+				ProjectPath: "~/Projects/vibecockpit", Summary: "Add concurrent MCP scanning and CLI subcommands",
+				Model: "gemini-4-neon", GitBranch: "feat/mcp-perf", MessageCount: 48,
+				Created: now.Add(-3 * h), Modified: now.Add(-8 * time.Minute), IsActive: true,
+				Tokens: provider.TokenUsage{InputTokens: 540_000, OutputTokens: 82_000, CacheReadTokens: 1_900_000, TotalTokens: 2_522_000},
+				EstCostUSD: 2.44,
 			},
 
 			// OpenCode
@@ -132,7 +140,7 @@ func New() *DemoProvider {
 			{
 				ID: "demo-r1", Provider: "remote-gpu-box", ProjectName: "model-training",
 				ProjectPath: "/home/deploy/training", Summary: "Fine-tune LoRA adapter on support ticket dataset",
-				Model: "claude-opus-4-6", GitBranch: "experiment/lora-v3", MessageCount: 89,
+				Model: "claude-opus-5-5", GitBranch: "experiment/lora-v3", MessageCount: 89,
 				Created: now.Add(-5 * d), Modified: now.Add(-12 * h),
 				Tokens: provider.TokenUsage{InputTokens: 195_000, OutputTokens: 52_000, CacheReadTokens: 88_000, TotalTokens: 335_000},
 				EstCostUSD: 6.96,
