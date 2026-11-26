@@ -106,7 +106,7 @@ code{
   align-items:center;justify-content:center;transition:all .15s;text-decoration:none}
 .sidebar-btn-icon:hover{background:var(--surface-hover);color:var(--text)}
 .sidebar-version{padding:.3rem .7rem;text-align:center}
-.version{font-family:var(--font-mono);font-size:.68rem;font-weight:500;color:var(--text-secondary);background:var(--well);border:1px solid var(--border);padding:.16rem .5rem;border-radius:6px;letter-spacing:.01em;text-decoration:none}
+.version{display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;font-family:var(--font-mono);font-size:.68rem;font-weight:500;color:var(--text-secondary);background:var(--well);border:1px solid var(--border);padding:.16rem .5rem;border-radius:6px;letter-spacing:.01em;text-decoration:none}
 .version-update{color:#fff;background:var(--primary);cursor:pointer}
 .version-update:hover{filter:brightness(1.1)}
 
@@ -556,6 +556,7 @@ main.chat-main-container{padding:0;overflow:hidden}
 }
 .badge-active{background:var(--success-dim);color:var(--success);border-color:color-mix(in srgb,var(--success) 30%,transparent)}
 .badge-model{background:var(--primary-glow);color:var(--primary);border-color:color-mix(in srgb,var(--primary) 22%,transparent)}
+.badge-client{background:var(--well);color:var(--text-secondary);border-color:var(--border)}
 .card-time{color:var(--text-muted);font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:.73rem;text-align:right;white-space:nowrap;min-width:5rem}
 .card-actions{display:flex;gap:.3rem;opacity:0;transition:opacity var(--transition)}
 .card:hover .card-actions{opacity:1}

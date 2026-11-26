@@ -114,6 +114,7 @@ func New() *DemoProvider {
 				ProjectPath: "~/Projects/vibecockpit", Summary: "Add concurrent MCP scanning and CLI subcommands",
 				Model: "gemini-4-neon", GitBranch: "feat/mcp-perf", MessageCount: 48,
 				Created: now.Add(-3 * h), Modified: now.Add(-8 * time.Minute), IsActive: true,
+				ClientUserAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
 				Tokens: provider.TokenUsage{InputTokens: 540_000, OutputTokens: 82_000, CacheReadTokens: 1_900_000, TotalTokens: 2_522_000},
 				EstCostUSD: 2.44,
 			},

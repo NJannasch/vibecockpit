@@ -194,10 +194,26 @@
 
   // ─── Keyboard Shortcuts ───
 
+  function clientKind(ua) {
+    if (!ua) return "";
+    const low = ua.toLowerCase();
+    if (low.includes("mobile") || low.includes("android") || low.includes("iphone") || low.includes("ipad")) return "mobile";
+    if (low.includes("mozilla/")) return "web";
+    return "";
+  }
+
   function handleKeydown(e) {
-    if (e.key === "/" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
+    const inInput = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
+    if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !inInput)) {
       e.preventDefault();
-      document.querySelector(".search-box input")?.focus();
+      if (page !== "sessions" && page !== "memory") {
+        navigateTo("sessions");
+        setTimeout(() => document.querySelector(".search-box input")?.focus(), 20);
+      } else if (page === "memory") {
+        document.querySelector(".memory-input")?.focus();
+      } else {
+        document.querySelector(".search-box input")?.focus();
+      }
     }
     if (e.key === "Escape") {
       if (openModal) {
@@ -712,7 +728,13 @@
       <span class="sidebar-label">New Project</span>
     </button>
     <div class="sidebar-row-inline">
-      <button class="sidebar-btn-icon" onclick={toggleTheme} title="Toggle theme">{themeIcon}</button>
+      <button class="sidebar-btn-icon" onclick={toggleTheme} title={themeIcon === "☀️" ? "Switch to light mode" : "Switch to dark mode"} aria-label="Toggle theme">
+        {#if themeIcon === "☀️"}
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        {:else}
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+        {/if}
+      </button>
       <a href="https://github.com/njannasch/vibecockpit" target="_blank" class="sidebar-btn-icon" title="GitHub" aria-label="GitHub">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.438 9.8 8.205 11.385.6.111.82-.26.82-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.807 1.305 3.492.998.108-.776.418-1.305.762-1.605-2.665-.305-5.467-1.334-5.467-5.93 0-1.31.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.5 11.5 0 0112 5.803c1.02.005 2.045.138 3.003.404 2.291-1.552 3.297-1.23 3.297-1.23.654 1.652.243 2.873.119 3.176.77.84 1.235 1.911 1.235 3.221 0 4.61-2.807 5.624-5.479 5.92.43.372.823 1.102.823 2.222v3.293c0 .319.218.694.825.576C20.565 21.796 24 17.298 24 12c0-6.63-5.37-12-12-12z"/>
@@ -782,7 +804,7 @@
       <circle cx="11" cy="11" r="8" />
       <line x1="21" y1="21" x2="16.65" y2="16.65" />
     </svg>
-    <input type="text" placeholder="Search sessions...  ( / )" autocomplete="off" value={searchVal} oninput={onSearchInput} />
+    <input type="text" placeholder="Search sessions...  ( / or ⌘K )" autocomplete="off" value={searchVal} oninput={onSearchInput} />
   </div>
   <div class="search-right">
     <div class="view-toggle">
@@ -836,11 +858,25 @@
     {/if}
     {#if chipData.models.length > 1}
       <div class="chip-sep"></div>
-      {#each chipData.models as m (m)}
-        <button class="chip chip-model" class:on={activeFiltersVal.model === m} onclick={() => toggleChip("model", m)}>
-          {m}
-        </button>
-      {/each}
+      <select
+        class="sort-select"
+        aria-label="Filter by model"
+        value={activeFiltersVal.model || ""}
+        onchange={(e) => {
+          const v = e.target.value;
+          activeFilters.update((f) => {
+            const next = { ...f };
+            if (v) next.model = v;
+            else delete next.model;
+            return next;
+          });
+        }}
+      >
+        <option value="">All models</option>
+        {#each chipData.models as m (m)}
+          <option value={m}>{m}</option>
+        {/each}
+      </select>
     {/if}
   </div>
   <div class="filter-hint">Tip: type <b>model:</b>opus or <b>branch:</b>main in search</div>
@@ -962,6 +998,7 @@
               </div>
               <div class="card-meta">
                 {#if model !== "-"}<span class="badge badge-model">{model}</span>{/if}
+                {#if clientKind(s.clientUserAgent)}<span class="badge badge-client" title={s.clientUserAgent}>{clientKind(s.clientUserAgent)}</span>{/if}
                 {#if s.gitBranch}<span>{s.gitBranch}</span>{/if}
                 {#if s.messageCount}<span>{s.messageCount} msgs</span>{/if}
                 {#if s.isActive}<span class="badge badge-active">active</span>{/if}
@@ -1012,6 +1049,7 @@
           </div>
           <div class="card-meta">
             {#if model !== "-"}<span class="badge badge-model">{model}</span>{/if}
+            {#if clientKind(s.clientUserAgent)}<span class="badge badge-client" title={s.clientUserAgent}>{clientKind(s.clientUserAgent)}</span>{/if}
             {#if s.gitBranch}<span>{s.gitBranch}</span>{/if}
             {#if s.messageCount}<span>{s.messageCount} msgs</span>{/if}
             {#if s.isActive}<span class="badge badge-active">active</span>{/if}

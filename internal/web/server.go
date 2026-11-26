@@ -76,11 +76,13 @@ type apiSession struct {
 	GitBranch    string              `json:"gitBranch"`
 	MessageCount int                 `json:"messageCount"`
 	Tokens       provider.TokenUsage `json:"tokens,omitempty"`
-	EstCostUSD   float64             `json:"estCostUsd,omitempty"`
-	Modified     string              `json:"modified,omitempty"`
-	Created      string              `json:"created,omitempty"`
-	IsActive     bool                `json:"isActive"`
-	ActivePID    int                 `json:"activePID,omitempty"`
+	EstCostUSD      float64             `json:"estCostUsd,omitempty"`
+	Modified        string              `json:"modified,omitempty"`
+	Created         string              `json:"created,omitempty"`
+	IsActive        bool                `json:"isActive"`
+	ActivePID       int                 `json:"activePID,omitempty"`
+	ClientUserAgent string              `json:"clientUserAgent,omitempty"`
+	ParentSessionID string              `json:"parentSessionId,omitempty"`
 }
 
 type apiConfig struct {
@@ -409,9 +411,11 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 			GitBranch:    sess.GitBranch,
 			MessageCount: sess.MessageCount,
 			Tokens:       sess.Tokens,
-			EstCostUSD:   estCost,
-			IsActive:     sess.IsActive,
-			ActivePID:    sess.ActivePID,
+			EstCostUSD:      estCost,
+			IsActive:        sess.IsActive,
+			ActivePID:       sess.ActivePID,
+			ClientUserAgent: sess.ClientUserAgent,
+			ParentSessionID: sess.ParentSessionID,
 		}
 		if !sess.Modified.IsZero() {
 			as.Modified = sess.Modified.Format(time.RFC3339)
