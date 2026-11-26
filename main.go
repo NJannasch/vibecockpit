@@ -138,7 +138,7 @@ func main() {
 			ActiveOnly:       *activeFlag,
 			IncludeSubagents: *includeSubagentsFlag,
 			Limit:            *limitFlag,
-			NoCache:          *noCacheFlag,
+			NoCache:          *noCacheFlag || *demoFlag,
 		}
 		if *jsonFlag {
 			printSessionsJSON(providers, lf)

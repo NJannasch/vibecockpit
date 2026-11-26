@@ -147,6 +147,10 @@ func Start(cfg *config.Config, providers []provider.Provider, opts StartOpts) er
 		}(),
 	}
 
+	if isDemo {
+		s.sessionCache.SetCachePath("")
+	}
+
 	// Memory index — best-effort. If it can't open we log once and let
 	// /api/memory/search return an empty result set; the rest of the
 	// server keeps working.
