@@ -76,7 +76,7 @@
   let notInstalledTools = $derived((inventory?.tools ?? []).filter(t => !t.installed && invMatch(t.name, t.id)));
   let filteredMcp = $derived((inventory?.mcpServers ?? []).filter(m => invMatch(m.name, m.command, m.source, m.sourcePath, m.scope)));
   let filteredInstr = $derived((inventory?.instructionFiles ?? []).filter(f => invMatch(f.type, f.path, f.projectName)));
-  let filteredSkills = $derived((inventory?.skills ?? []).filter(s => invMatch(s.name, s.source, s.path)));
+  let filteredSkills = $derived((inventory?.skills ?? []).filter(s => invMatch(s.name, s.description, s.source, s.path)));
   let filteredMemories = $derived((inventory?.memories ?? []).filter(m => invMatch(m.name, m.description, m.path, m.projectName)));
   let filteredSensitive = $derived((inventory?.sensitiveFiles ?? []).filter(f => invMatch(f.name, f.path, f.projectName)));
   let filteredExt = $derived((inventory?.ideExtensions ?? []).filter(e => invMatch(e.name, e.id, e.publisher, e.ide)));
@@ -479,17 +479,18 @@
     <!-- SKILLS -->
     {:else if tab === "skills"}
       {#if skillCount === 0}
-        <div class="empty">No custom skills or commands detected. Add files to <code>~/.claude/commands/</code> or project <code>.claude/commands/</code>.</div>
+        <div class="empty">No custom skills or commands detected. Add <code>SKILL.md</code> files under <code>~/.agents/skills/</code>, <code>~/.claude/skills/</code>, or project <code>.agents/skills/</code>.</div>
       {:else}
         <div class="table-wrap">
           <table class="inv-table">
-            <thead><tr><th>Name</th><th>Type</th><th>Source</th><th></th></tr></thead>
+            <thead><tr><th>Name</th><th>Type</th><th>Source</th><th>Description</th><th></th></tr></thead>
             <tbody>
               {#each filteredSkills as s, si (s.name + '-' + s.path + '-' + si)}
                 <tr>
                   <td><code>/{s.name}</code></td>
                   <td><span class="type-badge {s.type}">{s.type}</span></td>
                   <td class="muted">{s.source}</td>
+                  <td class="muted">{s.description || "—"}</td>
                   <td>{#if s.path}<button class="link-btn" onclick={() => openFile(s.path)}>View</button>{/if}</td>
                 </tr>
               {/each}

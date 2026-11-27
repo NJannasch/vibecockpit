@@ -38,7 +38,8 @@ Query cross-tool AI coding session history and full-text transcript memory via
    vibecockpit --list --cwd --days 14 --limit 20 --json
    vibecockpit --list --provider claude --days 7 --limit 20 --json
 
-   # Usage, secret scan, and environment health
+   # Inventory, usage, secret scan, and environment health
+   vibecockpit inventory --type skills,instructions --json
    vibecockpit costs --days 30 --json
    vibecockpit secrets --provider claude --json
    vibecockpit doctor --json

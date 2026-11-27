@@ -15,6 +15,7 @@ import (
 
 	"vibecockpit/internal/config"
 	"vibecockpit/internal/costs"
+	"vibecockpit/internal/inventory"
 	"vibecockpit/internal/launcher"
 	"vibecockpit/internal/memory"
 	"vibecockpit/internal/provider"
@@ -385,4 +386,270 @@ func runSecrets(cfg *config.Config, providers []provider.Provider, args []string
 	if status.FindingCount > 0 {
 		os.Exit(1)
 	}
+}
+
+func runInventory(cfg *config.Config, providers []provider.Provider, args []string) {
+	if err := dispatchInventory(cfg, providers, args); err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		os.Exit(1)
+	}
+}
+
+func dispatchInventory(cfg *config.Config, providers []provider.Provider, args []string) error {
+	fs := flag.NewFlagSet("inventory", flag.ContinueOnError)
+	typeFlag := fs.String("type", "", "filter categories (comma-separated: skills, instructions, mcp, tools, models, memories, sensitive, extensions)")
+	queryFlag := fs.String("query", "", "case-insensitive substring filter")
+	dirFlag := fs.String("dir", "", "workspace directory to scan (defaults to configured workspace or current directory)")
+	noCacheFlag := fs.Bool("no-cache", false, "bypass disk session cache and scan local providers")
+	jsonFlag := fs.Bool("json", false, "output as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	// Fast path: reuse cached sessions without stalling on unreachable SSH remotes.
+	var sessions []provider.Session
+	if !*noCacheFlag {
+		sessions = scancache.New(providers).LoadCachedOnly()
+	}
+	if len(sessions) == 0 {
+		var local []provider.Provider
+		for _, p := range providers {
+			if !strings.HasPrefix(p.Name(), "remote-") {
+				local = append(local, p)
+			}
+		}
+		sessions = scanAllConcurrent(local, false)
+	}
+
+	workspaceDir := strings.TrimSpace(*dirFlag)
+	if workspaceDir == "" {
+		workspaceDir = strings.TrimSpace(cfg.NewProjectDir)
+	}
+	if workspaceDir == "" {
+		if wd, err := os.Getwd(); err == nil {
+			workspaceDir = wd
+		}
+	}
+
+	inv := inventory.Scan(sessions, workspaceDir)
+	filtered, want := filterInventory(inv, *typeFlag, *queryFlag)
+
+	if *jsonFlag {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(filtered)
+	}
+
+	if len(want) == 0 {
+		fmt.Printf("VibeCockpit Inventory (%dms)\n", filtered.ScanDurationMs)
+		fmt.Printf("  Skills:            %d\n", len(filtered.Skills))
+		fmt.Printf("  Instruction files: %d\n", len(filtered.InstructionFiles))
+		fmt.Printf("  MCP servers:       %d\n", len(filtered.MCPServers))
+		fmt.Printf("  Installed tools:   %d\n", countInstalledTools(filtered.Tools))
+		fmt.Printf("  Memories:          %d\n", len(filtered.Memories))
+		fmt.Printf("  IDE extensions:    %d\n", len(filtered.IDEExtensions))
+		fmt.Printf("  Sensitive files:   %d\n", len(filtered.SensitiveFiles))
+		fmt.Println("\nTip: pass --type skills,instructions (or --json) for detailed entries.")
+		return nil
+	}
+
+	if want["skills"] {
+		fmt.Printf("Skills (%d)\n", len(filtered.Skills))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tTYPE\tSOURCE\tPATH")
+		for _, sk := range filtered.Skills {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", sk.Name, sk.Type, sk.Source, sk.Path)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+	if want["instructions"] {
+		fmt.Printf("Instruction files (%d)\n", len(filtered.InstructionFiles))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "TYPE\tPROJECT\tPATH")
+		for _, f := range filtered.InstructionFiles {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", f.Type, f.ProjectName, f.Path)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+	if want["mcp"] {
+		fmt.Printf("MCP servers (%d)\n", len(filtered.MCPServers))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tSOURCE\tSCOPE\tCOMMAND/URL")
+		for _, m := range filtered.MCPServers {
+			target := m.Command
+			if target == "" {
+				target = m.URL
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", m.Name, m.Source, m.Scope, target)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+	if want["tools"] {
+		fmt.Printf("Tools (%d)\n", len(filtered.Tools))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tNAME\tINSTALLED\tVERSION\tPATH")
+		for _, t := range filtered.Tools {
+			fmt.Fprintf(w, "%s\t%s\t%v\t%s\t%s\n", t.ID, t.Name, t.Installed, t.Version, t.BinaryPath)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+	if want["models"] {
+		fmt.Printf("Models (%d)\n", len(filtered.Models))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "PROVIDER\tMODEL\tSESSIONS\tLAST USED")
+		for _, m := range filtered.Models {
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", m.Provider, m.Model, m.SessionCount, m.LastUsed)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+	if want["memories"] {
+		fmt.Printf("Memories (%d)\n", len(filtered.Memories))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tPROJECT\tPATH")
+		for _, m := range filtered.Memories {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", m.Name, m.ProjectName, m.Path)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+	if want["sensitive"] {
+		fmt.Printf("Sensitive files (%d)\n", len(filtered.SensitiveFiles))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "RISK\tPROJECT\tNAME\tPATH")
+		for _, sf := range filtered.SensitiveFiles {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", sf.Risk, sf.ProjectName, sf.Name, sf.Path)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+	if want["extensions"] {
+		fmt.Printf("IDE extensions (%d)\n", len(filtered.IDEExtensions))
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "IDE\tNAME\tID\tVERSION")
+		for _, e := range filtered.IDEExtensions {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.IDE, e.Name, e.ID, e.Version)
+		}
+		_ = w.Flush()
+		fmt.Println()
+	}
+
+	return nil
+}
+
+func filterInventory(inv *inventory.Inventory, typeSpec, query string) (*inventory.Inventory, map[string]bool) {
+	want := map[string]bool{}
+	for _, raw := range strings.Split(typeSpec, ",") {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "":
+		case "skill", "skills":
+			want["skills"] = true
+		case "instruction", "instructions", "instructionfiles", "agents":
+			want["instructions"] = true
+		case "mcp", "mcpservers":
+			want["mcp"] = true
+		case "tool", "tools":
+			want["tools"] = true
+		case "model", "models":
+			want["models"] = true
+		case "memory", "memories":
+			want["memories"] = true
+		case "sensitive", "sensitivefiles":
+			want["sensitive"] = true
+		case "ext", "extension", "extensions", "ideextensions":
+			want["extensions"] = true
+		}
+	}
+
+	q := strings.ToLower(strings.TrimSpace(query))
+	matchStr := func(fields ...string) bool {
+		if q == "" {
+			return true
+		}
+		for _, f := range fields {
+			if strings.Contains(strings.ToLower(f), q) {
+				return true
+			}
+		}
+		return false
+	}
+	include := func(cat string) bool {
+		return len(want) == 0 || want[cat]
+	}
+
+	out := &inventory.Inventory{
+		ScanDurationMs: inv.ScanDurationMs,
+		ScannedAt:      inv.ScannedAt,
+	}
+	if include("tools") {
+		for _, t := range inv.Tools {
+			if matchStr(t.Name, t.ID, t.BinaryPath) {
+				out.Tools = append(out.Tools, t)
+			}
+		}
+	}
+	if include("models") {
+		for _, m := range inv.Models {
+			if matchStr(m.Model, m.Provider) {
+				out.Models = append(out.Models, m)
+			}
+		}
+	}
+	if include("mcp") {
+		for _, m := range inv.MCPServers {
+			if matchStr(m.Name, m.Command, m.URL, m.Source, m.SourcePath, m.Scope) {
+				out.MCPServers = append(out.MCPServers, m)
+			}
+		}
+	}
+	if include("instructions") {
+		for _, f := range inv.InstructionFiles {
+			if matchStr(f.Type, f.Path, f.ProjectName) {
+				out.InstructionFiles = append(out.InstructionFiles, f)
+			}
+		}
+	}
+	if include("skills") {
+		for _, sk := range inv.Skills {
+			if matchStr(sk.Name, sk.Description, sk.Source, sk.Path) {
+				out.Skills = append(out.Skills, sk)
+			}
+		}
+	}
+	if include("memories") {
+		for _, m := range inv.Memories {
+			if matchStr(m.Name, m.Description, m.Path, m.ProjectName) {
+				out.Memories = append(out.Memories, m)
+			}
+		}
+	}
+	if include("sensitive") {
+		for _, sf := range inv.SensitiveFiles {
+			if matchStr(sf.Name, sf.Path, sf.ProjectName, sf.Risk) {
+				out.SensitiveFiles = append(out.SensitiveFiles, sf)
+			}
+		}
+	}
+	if include("extensions") {
+		for _, e := range inv.IDEExtensions {
+			if matchStr(e.Name, e.ID, e.Publisher, e.IDE) {
+				out.IDEExtensions = append(out.IDEExtensions, e)
+			}
+		}
+	}
+	return out, want
+}
+
+func countInstalledTools(tools []inventory.ToolInfo) int {
+	n := 0
+	for _, t := range tools {
+		if t.Installed {
+			n++
+		}
+	}
+	return n
 }

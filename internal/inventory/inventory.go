@@ -40,10 +40,11 @@ type InstructionFile struct {
 }
 
 type Skill struct {
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	Source string `json:"source"`
-	Path   string `json:"path"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Type        string `json:"type"`
+	Source      string `json:"source"`
+	Path        string `json:"path"`
 }
 
 type MemoryFile struct {

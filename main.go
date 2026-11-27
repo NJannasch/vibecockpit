@@ -69,9 +69,9 @@ func main() {
 
 	if args := flag.Args(); len(args) > 0 {
 		switch args[0] {
-		case "memory", "resume", "doctor", "costs", "secrets":
+		case "memory", "resume", "doctor", "costs", "secrets", "inventory":
 		default:
-			fmt.Fprintf(os.Stderr, "Unknown command: %s\nUse --help or subcommands: memory, resume, doctor, costs, secrets.\n", args[0])
+			fmt.Fprintf(os.Stderr, "Unknown command: %s\nUse --help or subcommands: memory, resume, doctor, costs, secrets, inventory.\n", args[0])
 			os.Exit(1)
 		}
 	}
@@ -202,6 +202,8 @@ func main() {
 			runCosts(providers, args[1:])
 		case "secrets":
 			runSecrets(cfg, providers, args[1:])
+		case "inventory":
+			runInventory(cfg, providers, args[1:])
 		}
 		return
 	}

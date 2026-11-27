@@ -448,7 +448,7 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 		count = len(all)
 
 	case "get_stats":
-		all := s.allSessions()
+		all := s.inventorySessions()
 		inv := inventory.Scan(all, s.workspaceDir)
 		result = stats.Compute(all, inv)
 		count = len(all)
@@ -461,7 +461,7 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 		if len(call.Arguments) > 0 {
 			_ = json.Unmarshal(call.Arguments, &args)
 		}
-		all := s.allSessions()
+		all := s.inventorySessions()
 		inv := inventory.Scan(all, s.workspaceDir)
 		q := strings.ToLower(args.Query)
 		matchStr := func(fields ...string) bool {
@@ -507,7 +507,7 @@ func (s *Server) handleToolCall(w io.Writer, req *jsonRPCRequest) {
 			}
 			if args.Type == "" || args.Type == "skills" {
 				for _, sk := range inv.Skills {
-					if matchStr(sk.Name, sk.Source, sk.Path) {
+					if matchStr(sk.Name, sk.Description, sk.Source, sk.Path) {
 						filtered.Skills = append(filtered.Skills, sk)
 					}
 				}
@@ -718,6 +718,47 @@ func (s *Server) scanProviders(providerFilter string, forceRefresh bool) []provi
 	sort.Slice(all, func(i, j int) bool {
 		return all[i].Modified.After(all[j].Modified)
 	})
+	return all
+}
+
+// inventorySessions returns sessions for inventory discovery without blocking
+// on slow or unreachable remote SSH providers. It prefers the on-disk/in-memory
+// cache and falls back to scanning local providers concurrently.
+func (s *Server) inventorySessions() []provider.Session {
+	s.cacheMu.Lock()
+	dc := s.diskCache
+	s.cacheMu.Unlock()
+	if dc != nil {
+		if cached := dc.LoadCachedOnly(); len(cached) > 0 {
+			return cached
+		}
+	}
+	var local []provider.Provider
+	for _, p := range s.providers {
+		if strings.HasPrefix(p.Name(), "remote-") {
+			continue
+		}
+		local = append(local, p)
+	}
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		all []provider.Session
+	)
+	for _, p := range local {
+		wg.Add(1)
+		go func(prov provider.Provider) {
+			defer wg.Done()
+			sessions, err := prov.ScanSessions(context.Background())
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			all = append(all, sessions...)
+			mu.Unlock()
+		}(p)
+	}
+	wg.Wait()
 	return all
 }
 

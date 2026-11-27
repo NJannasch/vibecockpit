@@ -18,14 +18,20 @@ func Scan(sessions []provider.Session, workspaceDir string) *Inventory {
 	start := time.Now()
 	scanLog = nil
 	projectPaths := collectProjectPaths(sessions, workspaceDir)
+	scanPaths := projectPaths
+	if workspaceDir != "" {
+		if info, err := os.Stat(workspaceDir); err == nil && info.IsDir() {
+			scanPaths = append([]string{workspaceDir}, projectPaths...)
+		}
+	}
 
 	inv := &Inventory{
 		Tools:            scanTools(),
 		Models:           aggregateModels(sessions),
-		MCPServers:       scanMCPServers(projectPaths),
-		InstructionFiles: append(scanInstructionFiles(projectPaths), scanRuleDirs(projectPaths)...),
-		Skills:           scanSkills(projectPaths),
-		Memories:         scanMemories(projectPaths),
+		MCPServers:       scanMCPServers(scanPaths),
+		InstructionFiles: append(scanInstructionFiles(scanPaths), scanRuleDirs(scanPaths)...),
+		Skills:           scanSkills(scanPaths),
+		Memories:         scanMemories(scanPaths),
 		SensitiveFiles:   scanSensitiveFiles(projectPaths),
 		IDEExtensions:    scanIDEExtensions(),
 		ScanLog:          scanLog,

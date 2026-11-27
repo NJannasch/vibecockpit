@@ -77,6 +77,20 @@ func (sc *Cache) SetOnRefresh(fn func([]provider.Session)) {
 	sc.onRefresh = fn
 }
 
+// LoadCachedOnly returns sessions already in memory or in the on-disk cache
+// file without triggering a live provider or remote SSH rescan.
+func (sc *Cache) LoadCachedOnly() []provider.Session {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if sc.sessions == nil {
+		sc.loadFromDisk()
+	}
+	if len(sc.sessions) == 0 {
+		return nil
+	}
+	return append([]provider.Session(nil), sc.sessions...)
+}
+
 // GetSessions returns cached sessions if fresh and unchanged on disk,
 // otherwise rescans all providers concurrently and persists the cache.
 func (sc *Cache) GetSessions(forceRefresh bool) []provider.Session {
