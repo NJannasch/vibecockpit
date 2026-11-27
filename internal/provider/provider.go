@@ -28,9 +28,11 @@ type Session struct {
 	EstCostUSD   float64    `json:"estCostUsd,omitempty"`
 	Modified     time.Time  `json:"modified"`
 	Created      time.Time  `json:"created"`
-	IsActive     bool       `json:"isActive"`
-	ActivePID    int        `json:"activePID,omitempty"`
-	DataPath     string     `json:"-"`
+	IsActive        bool       `json:"isActive"`
+	ActivePID       int        `json:"activePID,omitempty"`
+	ClientUserAgent string     `json:"clientUserAgent,omitempty"`
+	ParentSessionID string     `json:"parentSessionId,omitempty"`
+	DataPath        string     `json:"-"`
 }
 
 type Provider interface {

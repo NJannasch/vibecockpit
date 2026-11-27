@@ -144,18 +144,24 @@ type historyEntry struct {
 }
 
 type summaryMeta struct {
-	title     string
-	preview   string
-	workspace string
-	stepCount int
-	modified  time.Time
+	title                string
+	preview              string
+	workspace            string
+	stepCount            int
+	modified             time.Time
+	status               string
+	parentConversationID string
+	clientUserAgent      string
 }
 
 type transcriptEntry struct {
-	Source    string `json:"source"`
-	Type     string `json:"type"`
-	Content  string `json:"content"`
-	CreatedAt string `json:"created_at"`
+	Source          string `json:"source"`
+	Type            string `json:"type"`
+	Content         string `json:"content"`
+	CreatedAt       string `json:"created_at"`
+	InputTokens     int64  `json:"input_tokens"`
+	OutputTokens    int64  `json:"output_tokens"`
+	CacheReadTokens int64  `json:"cache_read_tokens"`
 }
 
 type brainMeta struct {
@@ -250,28 +256,67 @@ func (a *Agy) loadSummaries() map[string]*summaryMeta {
 	}
 	defer db.Close()
 
-	rows, err := db.Query(`SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris FROM conversation_summaries`)
+	hasExtendedCols := true
+	rows, err := db.Query(`SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, parent_conversation_id, raw_summary FROM conversation_summaries`)
 	if err != nil {
-		return result
+		hasExtendedCols = false
+		rows, err = db.Query(`SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris FROM conversation_summaries`)
+		if err != nil {
+			return result
+		}
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var id, title, preview, modStr, urisJSON string
+		var id, title, preview, modStr, urisJSON, status, parentID string
 		var stepCount int
-		if err := rows.Scan(&id, &title, &preview, &stepCount, &modStr, &urisJSON); err != nil || id == "" {
-			continue
+		var rawSummary []byte
+		if hasExtendedCols {
+			if err := rows.Scan(&id, &title, &preview, &stepCount, &modStr, &urisJSON, &status, &parentID, &rawSummary); err != nil || id == "" {
+				continue
+			}
+		} else {
+			if err := rows.Scan(&id, &title, &preview, &stepCount, &modStr, &urisJSON); err != nil || id == "" {
+				continue
+			}
 		}
 		meta := &summaryMeta{
-			title:     strings.TrimSpace(title),
-			preview:   strings.TrimSpace(preview),
-			stepCount: stepCount,
-			workspace: parseFirstWorkspaceURI(urisJSON),
-			modified:  parseSQLiteTime(modStr),
+			title:                strings.TrimSpace(title),
+			preview:              strings.TrimSpace(preview),
+			stepCount:            stepCount,
+			workspace:            parseFirstWorkspaceURI(urisJSON),
+			modified:             parseSQLiteTime(modStr),
+			status:               strings.TrimSpace(status),
+			parentConversationID: strings.TrimSpace(parentID),
+			clientUserAgent:      extractClientUserAgent(rawSummary),
 		}
 		result[id] = meta
 	}
 	return result
+}
+
+func extractClientUserAgent(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	const prefix = "Mozilla/"
+	idx := strings.Index(string(raw), prefix)
+	if idx < 0 {
+		return ""
+	}
+	end := idx
+	for end < len(raw) && end-idx < 256 {
+		b := raw[end]
+		if b < 0x20 || b > 0x7e {
+			break
+		}
+		end++
+	}
+	ua := strings.TrimSpace(string(raw[idx:end]))
+	if len(ua) <= len(prefix) {
+		return ""
+	}
+	return ua
 }
 
 func parseFirstWorkspaceURI(urisJSON string) string {
@@ -319,6 +364,7 @@ func (a *Agy) buildSession(cf convFile, model string, history map[string]*convMe
 
 	var projectPath, firstPrompt, summary string
 	var messageCount int
+	var tokens provider.TokenUsage
 
 	if meta, ok := history[id]; ok {
 		projectPath = meta.workspace
@@ -340,6 +386,7 @@ func (a *Agy) buildSession(cf convFile, model string, history map[string]*convMe
 	transcriptPath := filepath.Join(a.baseDir, "brain", id, ".system_generated", "logs", "transcript.jsonl")
 	if tc := parseTranscript(transcriptPath); tc != nil {
 		messageCount = tc.messageCount
+		tokens = tc.tokens
 		if firstPrompt == "" && tc.firstPrompt != "" {
 			firstPrompt = tc.firstPrompt
 		}
@@ -394,6 +441,8 @@ func (a *Agy) buildSession(cf convFile, model string, history map[string]*convMe
 	if pid, ok := active[id]; ok {
 		isActive = true
 		activePID = pid
+	} else if sm != nil && sm.status == "CASCADE_RUN_STATUS_RUNNING" && time.Since(modified) <= 10*time.Minute {
+		isActive = true
 	}
 
 	dataPath := transcriptPath
@@ -401,28 +450,84 @@ func (a *Agy) buildSession(cf convFile, model string, history map[string]*convMe
 		dataPath = cf.path
 	}
 
-	return provider.Session{
-		ID:           id,
-		Provider:     "agy",
-		ProjectName:  projectName,
-		ProjectPath:  projectPath,
-		Summary:      truncate(summary, 200),
-		FirstPrompt:  firstPrompt,
-		Model:        model,
-		GitBranch:    gitBranch,
-		MessageCount: messageCount,
-		Created:      created,
-		Modified:     modified,
-		IsActive:     isActive,
-		ActivePID:    activePID,
-		DataPath:     dataPath,
+	var clientUserAgent, parentSessionID string
+	if sm != nil {
+		clientUserAgent = sm.clientUserAgent
+		parentSessionID = sm.parentConversationID
 	}
+
+	sessionModel := model
+	if strings.HasSuffix(cf.path, ".db") {
+		if m := extractSessionModel(cf.path); m != "" {
+			sessionModel = m
+		}
+	}
+
+	return provider.Session{
+		ID:              id,
+		Provider:        "agy",
+		ProjectName:     projectName,
+		ProjectPath:     projectPath,
+		Summary:         truncate(summary, 200),
+		FirstPrompt:     firstPrompt,
+		Model:           sessionModel,
+		GitBranch:       gitBranch,
+		MessageCount:    messageCount,
+		Tokens:          tokens,
+		Created:         created,
+		Modified:        modified,
+		IsActive:        isActive,
+		ActivePID:       activePID,
+		ClientUserAgent: clientUserAgent,
+		ParentSessionID: parentSessionID,
+		DataPath:        dataPath,
+	}
+}
+
+func extractSessionModel(dbPath string) string {
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_busy_timeout=200")
+	if err != nil {
+		return ""
+	}
+	defer db.Close()
+
+	var data []byte
+	if err := db.QueryRow(`SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 1`).Scan(&data); err != nil || len(data) == 0 {
+		return ""
+	}
+	return extractModelFromBlob(data)
+}
+
+func extractModelFromBlob(data []byte) string {
+	prefixes := []string{"gemini-", "claude-", "gpt-", "o1-", "o3-", "o4-", "deepseek-", "kimi-"}
+	s := string(data)
+	for _, prefix := range prefixes {
+		idx := strings.Index(s, prefix)
+		if idx < 0 {
+			continue
+		}
+		end := idx
+		for end < len(data) && end-idx < 64 {
+			b := data[end]
+			if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' {
+				end++
+				continue
+			}
+			break
+		}
+		candidate := string(data[idx:end])
+		if len(candidate) > len(prefix) {
+			return candidate
+		}
+	}
+	return ""
 }
 
 type transcriptInfo struct {
 	messageCount int
 	firstPrompt  string
 	created      time.Time
+	tokens       provider.TokenUsage
 }
 
 func parseTranscript(path string) *transcriptInfo {
@@ -440,6 +545,12 @@ func parseTranscript(path string) *transcriptInfo {
 		var entry transcriptEntry
 		if json.Unmarshal(scanner.Bytes(), &entry) != nil {
 			continue
+		}
+		if entry.InputTokens > 0 || entry.OutputTokens > 0 || entry.CacheReadTokens > 0 {
+			info.tokens.InputTokens += entry.InputTokens
+			info.tokens.OutputTokens += entry.OutputTokens
+			info.tokens.CacheReadTokens += entry.CacheReadTokens
+			info.tokens.TotalTokens = info.tokens.InputTokens + info.tokens.OutputTokens + info.tokens.CacheReadTokens
 		}
 		if entry.Source == "USER_EXPLICIT" && entry.Type == "USER_INPUT" {
 			info.messageCount++

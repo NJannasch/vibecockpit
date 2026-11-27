@@ -77,7 +77,7 @@
 
   // Stable colors for projects (hashed from name)
   const projectColorPalette = [
-    "#7c3aed", "#0284c7", "#d97706", "#db2777", "#059669",
+    "#3b5bdb", "#0284c7", "#d97706", "#db2777", "#059669",
     "#6366f1", "#dc2626", "#0891b2", "#65a30d", "#c026d3",
     "#ea580c", "#2563eb", "#4f46e5", "#0d9488", "#b91c1c",
   ];

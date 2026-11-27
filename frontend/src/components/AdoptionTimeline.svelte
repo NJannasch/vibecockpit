@@ -19,7 +19,7 @@
   });
 
   const catColors = {
-    tool: "#7c3aed",
+    tool: "#3b5bdb",
     config: "#f97316",
     extension: "#06b6d4",
     memory: "#10b981",
