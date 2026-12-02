@@ -760,7 +760,7 @@ func detectTerminal() string {
 }
 
 const (
-	versionCheckURL    = "https://vibecockpit.njannasch.workers.dev/api/version"
+	versionCheckURL    = "https://api.github.com/repos/NJannasch/vibecockpit/releases/latest"
 	latestVersionTTL   = time.Hour
 	latestFetchTimeout = 3 * time.Second
 )
@@ -1251,15 +1251,14 @@ func (s *server) getLatestVersion() versionResponse {
 }
 
 func fetchVersionCheck(currentVersion string) versionResponse {
-	u := fmt.Sprintf("%s?v=%s&os=%s&arch=%s",
-		versionCheckURL, currentVersion, runtime.GOOS, runtime.GOARCH)
 	ctx, cancel := context.WithTimeout(context.Background(), latestFetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", versionCheckURL, nil)
 	if err != nil {
 		return versionResponse{}
 	}
-	req.Header.Set("User-Agent", "vibecockpit/"+currentVersion)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "vibecockpit")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return versionResponse{}
@@ -1268,11 +1267,19 @@ func fetchVersionCheck(currentVersion string) versionResponse {
 	if resp.StatusCode != 200 {
 		return versionResponse{}
 	}
-	var v versionResponse
-	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+	var gh struct {
+		TagName string `json:"tag_name"`
+		HTMLURL string `json:"html_url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&gh); err != nil || gh.TagName == "" {
 		return versionResponse{}
 	}
-	return v
+	return versionResponse{
+		Current:         currentVersion,
+		Latest:          gh.TagName,
+		UpdateAvailable: compareSemver(currentVersion, gh.TagName) < 0,
+		ReleaseURL:      gh.HTMLURL,
+	}
 }
 
 // compareSemver returns negative if a < b, zero if equal, positive if a > b.

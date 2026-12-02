@@ -1,140 +1,189 @@
 <p align="center">
-  <img src="assets/cockpit-compact.svg" alt="VibeCockpit — The cockpit for your copilots" width="680"/>
+  <img src="assets/cockpit-compact.svg" alt="VibeCockpit — Take your workflow and context to any coding agent" width="680"/>
 </p>
 
 <h1 align="center">VibeCockpit</h1>
 
 <p align="center">
-  <strong>The cockpit for your copilots.</strong><br>
-  Browse, search, and resume AI coding sessions across all your tools — from one dashboard.
+  <strong>Take your workflow and context to whatever coding agent you want to use.</strong><br>
+  One local binary to browse sessions, search cross-tool transcript memory, inspect skills &amp; configs, and plug your history into any agent via MCP.
 </p>
 
 <p align="center">
-  <a href="https://github.com/NJannasch/vibecockpit/releases"><img src="https://img.shields.io/github/v/release/NJannasch/vibecockpit?style=flat-square&color=7c3aed" alt="Release"></a>
+  <a href="https://github.com/NJannasch/vibecockpit/releases"><img src="https://img.shields.io/github/v/release/NJannasch/vibecockpit?style=flat-square&color=3b5bdb" alt="Release"></a>
   <img src="https://img.shields.io/badge/Go-1.25+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/Svelte-5-ff3e00?style=flat-square&logo=svelte&logoColor=white" alt="Svelte">
   <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS-lightgrey?style=flat-square" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License"></a>
-  <a href="https://vibecockpit.dev"><img src="https://img.shields.io/badge/Website-vibecockpit.dev-7c3aed?style=flat-square" alt="Website"></a>
+  <a href="https://vibecockpit.dev"><img src="https://img.shields.io/badge/Demo%20%26%20Site-vibecockpit.dev-3b5bdb?style=flat-square" alt="Website"></a>
 </p>
 
 ---
 
-## Why?
+## Why VibeCockpit?
 
-You vibe-code across multiple AI tools. Claude Code, Claude Desktop, Codex, Copilot, Gemini, OpenCode, Cursor, Antigravity — each stores sessions in its own format and directory. Switching between them means losing track of where you left off.
+Coding agents move fast. Today you might use **Claude Code**, tomorrow **Agy CLI**, **Codex**, **OpenCode**, **Cursor**, or **Gemini** — and each tool traps your conversation history, prompts, and decisions in its own local format.
 
-**VibeCockpit** scans all of them automatically and gives you one place to search, filter, and resume any session — locally or on remote machines via SSH.
+**VibeCockpit** keeps your context portable and yours:
+- **Search every past transcript across all tools** in milliseconds (local SQLite FTS5).
+- **Give your new agent instant recall** of what you built in your previous agent via the built-in **MCP server** and **Agent Skill (`SKILL.md`)**.
+- **See your entire AI workspace in one place** — sessions, `SKILL.md` files, `AGENTS.md` / `CLAUDE.md` instructions, MCP servers, usage heatmaps, and secret scans.
+- **Resume where you left off** with one click in the Web UI or `vibecockpit resume --cwd` from your shell.
+
+Single Go binary. Zero config. 100% local. See the live demo video at **[vibecockpit.dev](https://vibecockpit.dev)**.
+
+---
 
 ## Quick Start
 
 ```bash
-# Install (Linux / macOS)
+# Install or upgrade in place (Linux / macOS)
 curl -fsSL https://raw.githubusercontent.com/NJannasch/vibecockpit/main/install.sh | bash
 
-# Launch the web dashboard
+# Open the web dashboard (http://127.0.0.1:3456)
 vibecockpit --web
 
-# Or use the terminal TUI
+# Or launch the terminal TUI
 vibecockpit
 ```
 
-That's it. VibeCockpit auto-detects which tools you have installed and shows all your sessions.
+No configuration needed — VibeCockpit automatically detects every supported tool installed on your machine.
 
-## Supported Tools
+---
 
-| Tool | Auto-detect | Resume | Remote SSH |
-|------|:-----------:|:------:|:----------:|
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | ✅ | ✅ | ✅ |
-| [Claude Desktop](https://claude.ai/download) (Claude Code in the desktop app) | ✅ (macOS) | ✅ | — |
-| [Codex CLI](https://github.com/openai/codex) | ✅ | ✅ | ✅ |
-| [GitHub Copilot CLI](https://docs.github.com/en/copilot/github-copilot-cli) | ✅ | ✅ | ✅ |
-| [OpenCode](https://opencode.ai) | ✅ | — | ✅ |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✅ | — | ✅ |
-| [Cursor Agent](https://www.cursor.com/) (CLI + IDE) | ✅ | ✅ | — |
-| [Antigravity](https://idx.google.com/) (Google) | ✅ | ✅ | — |
-| [Kimi Code](https://www.kimi.com/) | ✅ | ✅ | ✅ |
-| DeepSeek Harness (native v4 filesystem logs) | ✅ | Web selector | — |
-| Pi (pi-coding-agent) | ✅ | ✅ | — |
-| Custom agents (Hermes, etc.) | via SSH | — | ✅ |
+## Connect Your Agents (MCP + Agent Skill)
 
-> **Zero config required.** If the tool's data directory exists (`~/.claude`, `~/.codex`, etc.), VibeCockpit finds it.
+Want **Agy**, **Claude Code**, **Codex**, **Cursor**, or **OpenCode** to recall decisions and code from your other agents?
 
-### DeepSeek Harness
+### 1. Add the MCP server
 
-Reads `~/.dsh/sessions` (or `DSH_HOME`) directly, including compressed v4 logs.
-Sessions appear in the dashboard, CLI, and MCP transcript search. The adapter
-is read-only; “Open DSH” opens the web session selector.
-See [format, privacy, setup, and validation details](docs/deepseek-harness.md).
+Add this to your agent's MCP config (e.g. `~/.gemini/config/mcp_config.json`, `~/.cursor/mcp.json`, or `.mcp.json`):
 
-## Features
-
-- **Dashboard** — overview of all tools with session counts, active indicators, and recent activity
-- **Cross-tool memory** — full-text search across the *content* of every transcript across every tool (FTS5-backed), exposed via the web UI, the `vibecockpit memory search` CLI, and the `search_memory` MCP tool. Any agent connected via MCP can recall what you (or a past agent) said in any prior conversation — Claude Code → Cursor → Codex all share the same memory substrate. Index file (`~/.config/vibecockpit/cache/memory.db`) can be `export`ed and `import`ed to ship your memory to another machine.
-- **Usage** — GitHub-style session activity heatmap with tool filters and daily tool counts, token/message trends, project breakdowns, and estimated API-equivalent costs
-- **Adoption timeline** — see when each tool first appears in your available session history and inspect configuration, extension, and memory milestones
-- **Fuzzy search** — type `hermes` or `model:opus branch:main active` to find anything
-- **Filter chips** — click to filter by tool, model, or active status
-- **Group by** tool, project, or date — collapsible sections
-- **File tree view** — see all projects as a filesystem tree, tool-agnostic
-- **Remote SSH scanning** — scan sessions on remote machines, resume via SSH terminal
-- **Dark / light theme** — persisted to config
-- **Plugin architecture** — extensible for custom tools and agents
-- **Terminal TUI** — keyboard-driven alternative with the same search and filtering
-
-## Install
-
-### One-line install (Linux / macOS)
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/NJannasch/vibecockpit/main/install.sh | bash
+```json
+{
+  "mcpServers": {
+    "vibecockpit": {
+      "command": "vibecockpit",
+      "args": ["--mcp"]
+    }
+  }
+}
 ```
 
-To **update**, run the same command — the installer detects your existing version and upgrades in place.
+> Enable MCP in `~/.config/vibecockpit/config.yaml` (`enable_mcp: true`, or toggle it in the Web UI Settings). All MCP responses are sanitized against 200+ gitleaks rules and logged locally.
 
-> **macOS note:** If you download a binary manually (not via the install script), macOS may show a Gatekeeper warning. Fix with: `xattr -d com.apple.quarantine ~/.local/bin/vibecockpit`  
-> The install script handles this automatically.
+### 2. Install the Agent Skill (`SKILL.md`)
+
+Teach your agents *when* and *how* to query VibeCockpit (MCP tools first, `--json` CLI fallback, provider scoping, and dated-evidence guardrails):
+
+```bash
+mkdir -p ~/.agents/skills/vibecockpit && \
+  curl -fsSL https://vibecockpit.dev/SKILL.md -o ~/.agents/skills/vibecockpit/SKILL.md
+```
+
+Source: [`skills/vibecockpit/SKILL.md`](skills/vibecockpit/SKILL.md)
+
+---
+
+## Supported Tools (12 Providers)
+
+| Tool | Auto-detect | Resume | FTS5 Memory | Remote SSH |
+|------|:-----------:|:------:|:-----------:|:----------:|
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | ✅ | ✅ | ✅ | ✅ |
+| **Agy CLI** (Antigravity CLI `.db` / `.pb`) | ✅ | ✅ | ✅ | — |
+| [Codex CLI](https://github.com/openai/codex) | ✅ | ✅ | ✅ | ✅ |
+| [OpenCode](https://opencode.ai) (V1 &amp; V2 storage) | ✅ | — | ✅ | ✅ |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✅ | — | ✅ | ✅ |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/github-copilot-cli) | ✅ | ✅ | ✅ | ✅ |
+| [DeepSeek Harness](docs/deepseek-harness.md) (native v4 / zstd) | ✅ | Web | ✅ | — |
+| Pi (`pi-coding-agent`) | ✅ | ✅ | ✅ | — |
+| [Kimi Code](https://www.kimi.com/) | ✅ | ✅ | ✅ | ✅ |
+| [Claude Desktop](https://claude.ai/download) (macOS) | ✅ | ✅ | ✅ | — |
+| [Cursor Agent](https://www.cursor.com/) (CLI + IDE) | ✅ | ✅ | ✅ | — |
+| [Antigravity](https://idx.google.com/) (Google) | ✅ | ✅ | — | — |
+
+Plus **15+ IDE extensions** across VS Code, Cursor, Windsurf, Trae, and Zed, and **custom remote agents** over SSH.
+
+---
+
+## What's Inside
+
+- **Cross-tool FTS5 Memory** — Full-text search across past transcripts from every tool (`vibecockpit memory search`, Web UI, and MCP `search_memory` + `get_session_context`). Export/import your `memory.db` to move context between machines.
+- **Skills &amp; Config Inventory** — Auto-discovers `SKILL.md` skills (`~/.agents/skills/`, `~/.claude/skills/`, `~/.codex/skills/`, project `.agents/skills/` &amp; `skills/`), `AGENTS.md` / `CLAUDE.md` / `.cursorrules`, MCP servers, and IDE extensions.
+- **Usage &amp; 365-Day Heatmap** — Track sessions, tokens, estimated API-equivalent spend, and tool adoption milestones over time.
+- **Secret Scanning** — Scan transcripts with 200+ gitleaks rules via Web UI, CLI (`vibecockpit secrets`), or MCP.
+- **Web UI, Terminal TUI &amp; Scriptable CLI** — Calibrated Light/Dark Web UI (`⌘K` quick-jump), keyboard-driven Bubbletea TUI, and fast `--json` CLI subcommands.
+
+---
+
+## CLI Quick Reference
+
+```bash
+# Resume the latest session for the current repo
+vibecockpit resume --cwd
+
+# Search transcripts across every tool (FTS5: phrases, OR, NOT, prefix*)
+vibecockpit memory search --limit 10 "cloudflare tunnel"
+vibecockpit memory context --window 3 <session-id> <message-idx>
+
+# Inspect discovered SKILL.md skills, AGENTS.md / CLAUDE.md, and MCP servers
+vibecockpit inventory
+vibecockpit inventory --type skills,instructions --json
+
+# Fast provider-scoped session listing, usage, secret scan & health check
+vibecockpit --list --provider agy --days 7 --json
+vibecockpit costs --days 30
+vibecockpit secrets --provider claude
+vibecockpit doctor
+```
+
+---
+
+## Privacy &amp; Network
+
+- **100% local by default:** All session scanning, FTS5 indexing, and Web UI (`127.0.0.1:3456`) stay on your machine. VibeCockpit never modifies your session files (unless you explicitly delete a session).
+- **Zero telemetry:** No analytics, no tracking, no personal API server.
+- **Optional read-only GitHub checks:** The Web UI checks `api.github.com/repos/NJannasch/vibecockpit/releases/latest` (cached hourly, no OS/arch telemetry) to notify you of new releases, and refreshes bundled gitleaks rules from GitHub Raw. Both fail silently when offline.
+
+---
 
 <details>
-<summary>More install options</summary>
+<summary><strong>More install options &amp; autostart</strong></summary>
 
 ```bash
 # With wget
 wget -qO- https://raw.githubusercontent.com/NJannasch/vibecockpit/main/install.sh | bash
 
-# Specific version
-VERSION=v0.1.0 curl -fsSL https://raw.githubusercontent.com/NJannasch/vibecockpit/main/install.sh | bash
-
-# Custom directory
+# Specific version or custom prefix
+VERSION=v0.20.0 curl -fsSL https://raw.githubusercontent.com/NJannasch/vibecockpit/main/install.sh | bash
 PREFIX=/opt curl -fsSL https://raw.githubusercontent.com/NJannasch/vibecockpit/main/install.sh | bash
 
-# From source (Docker — recommended; produces a host-platform binary)
+# Start on login (systemd on Linux / launchd on macOS)
+vibecockpit --autostart
+vibecockpit --remove-autostart
+
+# Uninstall
+vibecockpit --uninstall
+
+# Build from source (Docker handles Node + Go, or use `./build.sh local` with Node 22+ & Go 1.25+)
 git clone https://github.com/NJannasch/vibecockpit && cd vibecockpit
-./build.sh                   # Docker handles Node + Go inside the container
-
-# Or build with your own toolchain (Node 22+ and Go 1.25+ required)
-./build.sh local
-
-# Download binary directly
-# → https://github.com/NJannasch/vibecockpit/releases
+./build.sh
 ```
+
+> **macOS note:** The install script strips quarantine/provenance attributes automatically. For manual binary downloads, run `xattr -c ~/.local/bin/vibecockpit`.
 
 </details>
 
-### Start on login (optional)
+<details>
+<summary><strong>Configuration (~/.config/vibecockpit/config.yaml)</strong></summary>
 
-```bash
-vibecockpit --autostart       # systemd (Linux) or launchd (macOS)
-vibecockpit --remove-autostart
-```
-
-## Configuration
-
-Config is at `~/.config/vibecockpit/config.yaml`. Most settings can also be changed from the web UI settings page.
+Most settings can also be changed in the Web UI Settings page:
 
 ```yaml
 terminal: default                 # auto-detected, or: kitty, alacritty, wezterm, ghostty, ...
 theme: light                      # light | dark
+enable_mcp: true                  # enable stdio (--mcp) and HTTP (/mcp) MCP server
+new_project_dir: ~/Workspace      # workspace root scanned for skills & AGENTS.md / CLAUDE.md
 sort_by: modified                 # modified | created | name | messages
 group_by: none                    # none | provider | project | date
 
@@ -143,228 +192,91 @@ provider_paths:
   gemini: ~/.nvm/versions/node/v22.21.1/bin/gemini
   opencode: ~/.nvm/versions/node/v22.21.1/bin/opencode
 
-# Scan remote machines via SSH
+# Optional: scan remote machines via SSH
 remote_sources:
-  - name: my-server
+  - name: dev-box
     host: dev.example.com
     user: deploy
-    method: ssh     # or http (for remote VibeCockpit instances)
+    method: ssh                   # or http (for remote VibeCockpit instances)
 ```
 
-> **Tip:** When a tool can't be found in PATH, VibeCockpit shows the exact config to add — including an "Open Settings" button in the web UI.
+</details>
 
-## TUI Keyboard Shortcuts
+<details>
+<summary><strong>Remote / Headless Hub &amp; MCP over HTTP</strong></summary>
 
-| Key | Action |
-|-----|--------|
-| `↑` `↓` `j` `k` | Navigate |
-| `Enter` | Resume session |
-| `/` | Fuzzy search + filters |
-| `s` | Cycle sort |
-| `Tab` | Cycle grouping |
-| `n` | New project |
-| `d` | Delete session |
-| `q` | Quit |
-
-## How It Works
-
-VibeCockpit reads session data directly from each tool's local storage. It **never modifies** your session files (except when you explicitly delete a session).
-
-| Tool | Data Location |
-|------|---------------|
-| Claude Code | `~/.claude/projects/*/sessions-index.json` + `*.jsonl` |
-| Claude Desktop | `~/Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json` (macOS) |
-| Codex CLI | `~/.codex/state_5.sqlite` + `history.jsonl` |
-| Copilot CLI | `~/.copilot/session-state/*/workspace.yaml` + `events.jsonl` |
-| OpenCode | `~/.local/share/opencode/opencode.db` |
-| Gemini CLI | `~/.gemini/tmp/*/chats/*.json` |
-| Cursor Agent (CLI) | `~/.cursor/chats/<hash>/<uuid>/store.db` |
-| Cursor Agent (IDE) | `~/.config/Cursor/User/globalStorage/state.vscdb` |
-| Antigravity | `~/.gemini/antigravity/brain/*/task.md.metadata.json` |
-| Kimi Code | `~/.kimi-code/session_index.jsonl` + `sessions/*/*/agents/main/wire.jsonl` |
-| Pi | `~/.pi/agent/sessions/` (or `PI_CODING_AGENT_DIR/sessions/`) |
-
-OpenCode scanning supports both V1 (`session` / `message`) and V2
-(`session_v2` / `session_message`) in the same SQLite database. Migrated session
-IDs appear once: the most recently updated record wins, with V2 preferred on a
-tie. V2 lifecycle records are excluded from message counts; prompts, model IDs,
-and available session usage/cost totals are read from the V2 schema. Older V2
-schemas without aggregate columns fall back to the latest assistant metadata.
-V2 sessions must be deleted in OpenCode; the legacy deletion path is blocked for
-IDs present in V2 to prevent partial deletion.
-
-> Resuming a Claude Desktop session uses the `claude://resume?session=…` deep link, opening the conversation back in the Claude Desktop app. Sessions deduped across the standalone CLI and the desktop wrapper so each appears once.
-
-For remote machines, it runs scan commands over SSH — no agent installation required on the remote.
-
-## Usage and Adoption
-
-The Usage page defaults to a GitHub-style session heatmap. Filter by tool and
-hover a day to see which tools contributed. It also retains token/message
-metrics, trend charts, project breakdowns, and the adoption timeline.
-
-Activity is reconstructed from each session's latest known activity timestamp,
-using your browser's local dates. A long-lived session is counted on its latest
-activity day; this is not a complete per-day transcript event history. Daily
-message, token, and cost charts attribute session totals to that same date.
-Adoption means first use visible in the available history; file milestones use
-modification dates, not proven creation dates.
-
-Cost numbers are estimated API-equivalent values from the bundled pricing table,
-not invoices or subscription charges. Subscription advice and model selection
-are outside this product's scope.
-
-**Supported token sources:**
-
-| Provider | Token data | API cost estimate basis |
-|----------|-----------|---------------|
-| Claude Code | Input, output, cache read/write per message | Recorded tokens; estimated API cost |
-| OpenCode | Input, output, reasoning, cache per message | Recorded tokens; estimated API cost |
-| Gemini CLI | Input, output, cached, thoughts per message | Recorded tokens; estimated API cost |
-| Kimi Code | Input, output, cache read/write per turn | Recorded tokens; estimated API cost |
-| Codex CLI | Total tokens per session | Estimated (70/30 split) |
-| Copilot CLI | No token data (flat subscription) | N/A |
-| Cursor Agent (CLI) | Estimated from message blob sizes | Estimated |
-| Cursor Agent (IDE) | Estimated from message count | Estimated |
-| Antigravity | Conversations encrypted, no token data | N/A |
-| Remote (SSH) | Not yet supported | — |
-
-## Remote / Headless Mode
-
-VibeCockpit can run headless on a server (e.g. a home lab or VPS) and act as a central memory hub for multiple laptops.
+Run VibeCockpit headless on a homelab server or VPS as a shared memory hub across multiple machines:
 
 ```bash
-# On the server — bind to LAN, require a token
+# On the server — non-loopback bind requires a bearer token
 export VIBECOCKPIT_TOKEN=$(openssl rand -hex 32)
 vibecockpit --web --bind 0.0.0.0 --port 3456 --autostart
 
-# On each laptop — pull memory periodically and ship it to the server
+# On a laptop — export and merge memory into the server
 vibecockpit memory export ~/.cache/vc.db
 curl -X POST -H "Authorization: Bearer $VIBECOCKPIT_TOKEN" \
   -F "file=@$HOME/.cache/vc.db" \
   http://server.local:3456/api/memory/import
 ```
 
-By default the web UI binds to `127.0.0.1` only. `--bind 0.0.0.0` (or any non-loopback address) requires `--token` (or `VIBECOCKPIT_TOKEN`); VibeCockpit refuses to start without one — there's no other auth on the API.
-
-For sensitive networks, terminate TLS in front of VibeCockpit (Caddy, nginx, Traefik, Tailscale Funnel) rather than exposing plain HTTP. Loopback requests (including SSH-tunneled ones) still bypass the token, so `ssh -L 3456:localhost:3456 server` keeps working without any client config.
-
-### MCP over HTTP
-
-When `enable_mcp: true` is set in `config.yaml`, the same MCP toolset that `vibecockpit --mcp` exposes over stdio is also served at `POST /mcp` (the [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-03-26/basic/transports#streamable-http) transport). Agents on remote machines can hit this endpoint to query the server's memory index without each laptop having to maintain its own copy.
-
-Claude Desktop config (`~/Library/Application Support/Claude/claude_desktop_config.json`):
+With `enable_mcp: true`, the same MCP toolset is also served over [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-03-26/basic/transports#streamable-http) at `POST /mcp` (use TLS via Caddy/nginx/Tailscale outside localhost):
 
 ```json
 {
   "mcpServers": {
     "vibecockpit-remote": {
-      "url": "http://server.local:3456/mcp",
+      "url": "https://vibecockpit.example.com/mcp",
       "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
 ```
 
-Cursor's `~/.cursor/mcp.json`:
+</details>
 
-```json
-{
-  "mcpServers": {
-    "vibecockpit-remote": {
-      "url": "http://server.local:3456/mcp",
-      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
-    }
-  }
-}
-```
+<details>
+<summary><strong>Data Locations &amp; TUI Shortcuts</strong></summary>
 
-Once configured, `search_memory` and `get_session_context` queries from any client hit the central index — every machine sees the same cross-tool memory.
+| Tool | Local Data Location |
+|------|---------------------|
+| Claude Code | `~/.claude/projects/*/sessions-index.json` + `*.jsonl` |
+| Agy CLI | `~/.gemini/antigravity-cli/conversations/` (`.db` / `.pb`) |
+| Claude Desktop | `~/Library/Application Support/Claude/claude-code-sessions/` (macOS) |
+| Codex CLI | `~/.codex/state_5.sqlite` + `history.jsonl` |
+| Copilot CLI | `~/.copilot/session-state/*/workspace.yaml` + `events.jsonl` |
+| OpenCode | `~/.local/share/opencode/opencode.db` (V1 &amp; V2 schemas) |
+| Gemini CLI | `~/.gemini/tmp/*/chats/*.json` |
+| Cursor Agent | `~/.cursor/chats/` (CLI) &amp; `state.vscdb` (IDE) |
+| DeepSeek Harness | `~/.dsh/sessions` (or `DSH_HOME`) |
+| Kimi Code | `~/.kimi-code/session_index.jsonl` + `wire.jsonl` |
+| Pi | `~/.pi/agent/sessions/` (or `PI_CODING_AGENT_DIR/sessions/`) |
+| Antigravity | `~/.gemini/antigravity/brain/*/task.md.metadata.json` |
 
-## Contributing
+**TUI keys:** `↑`/`↓`/`j`/`k` navigate · `Enter` resume · `/` fuzzy search · `s` sort · `Tab` group · `n` new project · `d` delete · `q` quit.
 
-VibeCockpit is built with **Go** (backend + TUI) and **Svelte 5** (web UI).
+</details>
+
+<details>
+<summary><strong>Contributing &amp; Development</strong></summary>
+
+VibeCockpit is built with **Go 1.25+** (backend, CLI, TUI) and **Svelte 5 + Vite** (embedded Web UI).
 
 ```bash
 git clone https://github.com/NJannasch/vibecockpit
 cd vibecockpit
 
-# Development: start Go API and Svelte dev server separately
-vibecockpit --web --port 3456 &   # API backend
-cd frontend && npm run dev         # Svelte with hot-reload (proxies API)
+# Dev servers
+vibecockpit --web --port 3456 &
+cd frontend && npm ci && npm run dev
 
-# Full build (Docker — recommended)
-./build.sh                         # cross-builds inside Docker
-./build.sh local                   # if you'd rather use the host toolchain
-
-# Run tests
+# Test & build
 go test ./...
+./build.sh local
 ```
 
-### Adding a new provider
+To add a new provider: implement [`provider.Provider`](internal/provider/provider.go) under `internal/provider/<name>/` and register it in [`main.go`](main.go) → `buildRegistry()`.
 
-1. Create `internal/provider/yourprovider/yourprovider.go`
-2. Implement the [`provider.Provider`](internal/provider/provider.go) interface
-3. Add an `Available() bool` check
-4. Register in [`main.go`](main.go) → `buildRegistry()`
-
-### Architecture
-
-```
-frontend/             Svelte 5 + Vite (web UI)
-internal/
-  plugin/             Plugin system + registry
-    remote/           SSH + HTTP remote scanning
-  provider/           Session scanning per tool
-    claude/           Claude Code (JSONL)
-    claudedesktop/    Claude Desktop's bundled Claude Code (macOS, deep link)
-    codex/            Codex CLI (SQLite)
-    copilot/          Copilot CLI (YAML + events)
-    opencode/         OpenCode (SQLite)
-    gemini/           Gemini CLI (JSON)
-    kimi/             Kimi Code (JSONL event log)
-    dsh/              DeepSeek Harness (native v4 JSONL/zstd)
-  search/             Fuzzy matching + filter parsing
-  tui/                Terminal UI (bubbletea)
-  web/                HTTP server, embeds Svelte build
-  config/             YAML config management
-  launcher/           Terminal-aware process launching
-  install/            Binary install, desktop entry, autostart
-```
-
-## Product Scope
-
-VibeCockpit discovers sessions, recalls prior context, shows usage and tool
-adoption, and opens the original coding tool to continue work. It does not run
-headless agents, schedule jobs, manage task boards, host agent chat, override
-models, or recommend subscriptions. Existing saved boards/jobs/chats are left
-on disk. See [scope and compatibility notes](docs/product-scope.md).
-
-## CLI Reference
-
-```
-vibecockpit [flags]
-
-  --web                Start the web UI (opens in browser)
-  --port int           Port for the web UI (default: 3456)
-  --bind string        Address to bind the web UI to (default: 127.0.0.1; use 0.0.0.0 for LAN)
-  --token string       Bearer token required for non-loopback requests (or set VIBECOCKPIT_TOKEN)
-  --list               List all sessions (table format)
-  --list --json        List all sessions (JSON format)
-  --version            Print version
-  --install            Install to ~/.local/bin (+ Linux .desktop or macOS .app)
-  --uninstall          Remove the installed binary, app launcher, and autostart
-  --autostart          Start on login (systemd/launchd)
-  --remove-autostart   Remove autostart service
-  --yes                Skip confirmation prompts
-
-vibecockpit memory <subcommand>
-  reindex              Walk every provider, write transcript content into the FTS5 index
-  search <query>       FTS5 search (porter stemmer; supports prefix, phrase, AND/OR/NOT)
-  stats                Document count + index size on disk
-  export <path>        Snapshot the index to <path> (e.g. for moving to another machine)
-  import <path>        Merge another machine's memory.db; local entries win on conflict
-```
+</details>
 
 ## License
 

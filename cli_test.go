@@ -13,17 +13,17 @@ func TestFilterSessions(t *testing.T) {
 	sessions := []provider.Session{
 		{
 			ID: "top-active", Provider: "agy", ProjectName: "Workspace",
-			ProjectPath: "/home/nils/Documents/Workspace",
+			ProjectPath: "/home/alice/Workspace",
 			Modified:    now.Add(-5 * time.Minute), IsActive: true,
 		},
 		{
 			ID: "subagent-1", Provider: "agy", ProjectName: "Workspace",
-			ProjectPath: "/home/nils/Documents/Workspace",
+			ProjectPath: "/home/alice/Workspace",
 			Modified:    now.Add(-4 * time.Minute), ParentSessionID: "top-active",
 		},
 		{
 			ID: "old-claude", Provider: "claude", ProjectName: "other",
-			ProjectPath: "/home/nils/Documents/other",
+			ProjectPath: "/home/alice/other",
 			Modified:    now.AddDate(0, 0, -45),
 		},
 	}

@@ -36,7 +36,7 @@ func TestDecodeClaudeProjectDir(t *testing.T) {
 		input, want string
 	}{
 		{"-home-user-project", "/home/user/project"},
-		{"-home-nils-Documents-Workspace-claude-helper", "/home/nils/Documents/Workspace/claude/helper"},
+		{"-home-alice-Documents-Workspace-claude-helper", "/home/alice/Documents/Workspace/claude/helper"},
 		{"plain", "plain"},
 		{"-", "/"},
 		{"-a", "/a"},
