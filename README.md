@@ -89,18 +89,20 @@ Source: [`skills/vibecockpit/SKILL.md`](skills/vibecockpit/SKILL.md)
 
 | Tool | Auto-detect | Resume | FTS5 Memory | Remote SSH |
 |------|:-----------:|:------:|:-----------:|:----------:|
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | ✅ | ✅ | ✅ | ✅ |
-| **Agy CLI** (Antigravity CLI `.db` / `.pb`) | ✅ | ✅ | ✅ | — |
-| [Codex CLI](https://github.com/openai/codex) | ✅ | ✅ | ✅ | ✅ |
-| [OpenCode](https://opencode.ai) (V1 &amp; V2 storage) | ✅ | — | ✅ | ✅ |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✅ | — | ✅ | ✅ |
-| [GitHub Copilot CLI](https://docs.github.com/en/copilot/github-copilot-cli) | ✅ | ✅ | ✅ | ✅ |
-| [DeepSeek Harness](docs/deepseek-harness.md) (native v4 / zstd) | ✅ | Web | ✅ | — |
-| Pi (`pi-coding-agent`) | ✅ | ✅ | ✅ | — |
-| [Kimi Code](https://www.kimi.com/) | ✅ | ✅ | ✅ | ✅ |
-| [Claude Desktop](https://claude.ai/download) (macOS) | ✅ | ✅ | ✅ | — |
-| [Cursor Agent](https://www.cursor.com/) (CLI + IDE) | ✅ | ✅ | ✅ | — |
-| [Antigravity](https://idx.google.com/) (Google) | ✅ | ✅ | — | — |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | ✅ | ✅ | ✅ Full | ✅ |
+| **Agy CLI** (Antigravity CLI `.db` / `.pb` / `transcript.jsonl`) | ✅ | ✅ | ✅ Full | — |
+| [Codex CLI](https://github.com/openai/codex) | ✅ | ✅ | Summary | ✅ |
+| [OpenCode](https://opencode.ai) (V1 &amp; V2 storage) | ✅ | — | Summary | ✅ |
+| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | ✅ | — | Summary | ✅ |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/github-copilot-cli) | ✅ | ✅ | Summary | ✅ |
+| [DeepSeek Harness](docs/deepseek-harness.md) (native v4 / zstd) | ✅ | Web | ✅ Full | — |
+| Pi (`pi-coding-agent`) | ✅ | ✅ | ✅ Full | — |
+| [Kimi Code](https://www.kimi.com/) | ✅ | ✅ | ✅ Full | ✅ |
+| [Claude Desktop](https://claude.ai/download) (macOS) | ✅ | ✅ | ✅ Full | — |
+| [Cursor Agent](https://www.cursor.com/) (CLI + IDE) | ✅ | ✅ | Summary | — |
+| [Antigravity](https://idx.google.com/) (Google) | ✅ | ✅ | Summary | — |
+
+> **FTS5 Memory:** `✅ Full` indexes full multi-turn transcripts (supporting `get_session_context`); `Summary` indexes session summary and first prompt.
 
 Plus **15+ IDE extensions** across VS Code, Cursor, Windsurf, Trae, and Zed, and **custom remote agents** over SSH.
 
