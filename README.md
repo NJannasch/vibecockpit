@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/Platforms-Linux%20%7C%20macOS-lightgrey?style=flat-square" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License"></a>
   <a href="https://vibecockpit.dev"><img src="https://img.shields.io/badge/Demo%20%26%20Site-vibecockpit.dev-3b5bdb?style=flat-square" alt="Website"></a>
+  <a href="https://njannasch.dev/blog/switching-coding-agents-without-amnesia-vibecockpit/"><img src="https://img.shields.io/badge/Deep%20Dive-njannasch.dev-10b981?style=flat-square" alt="Engineering Write-up"></a>
 </p>
 
 ---
